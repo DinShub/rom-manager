@@ -1,0 +1,37 @@
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+/**
+ * Atomic file writes (§10 Safety): write a sibling temp file, then rename over
+ * the target. A crash mid-write leaves the previous version intact instead of a
+ * truncated one — which for the settings file and the library index is the
+ * difference between "nothing happened" and "the app lost its state".
+ *
+ * The temp file is a sibling so the rename stays on one volume, where it is
+ * atomic. On Windows `rename` maps to `MoveFileEx(MOVEFILE_REPLACE_EXISTING)`,
+ * so replacing an existing file works.
+ */
+
+let counter = 0;
+
+export async function writeFileAtomic(filePath: string, contents: string): Promise<void> {
+  const directory = path.dirname(filePath);
+  await mkdir(directory, { recursive: true });
+
+  const temporaryPath = path.join(
+    directory,
+    `.${path.basename(filePath)}.${process.pid}-${counter++}.tmp`,
+  );
+
+  try {
+    await writeFile(temporaryPath, contents, 'utf8');
+    await rename(temporaryPath, filePath);
+  } catch (cause) {
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+    throw cause;
+  }
+}
+
+export async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
+  await writeFileAtomic(filePath, `${JSON.stringify(value, undefined, 2)}\n`);
+}

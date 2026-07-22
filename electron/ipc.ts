@@ -1,5 +1,5 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
-import type { IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron';
 
 import type {
   AppErrorNotice,
@@ -12,9 +12,18 @@ import type {
 import { ipcFail, ipcOk, toIpcError } from '../src/shared/ipc/errors';
 import type { IpcError, IpcResult } from '../src/shared/ipc/errors';
 import { isTaskKind } from '../src/shared/ipc/tasks';
+import type { LibraryWriteFs } from '../src/shared/library/fs';
+import { findGame } from '../src/shared/library/library-index';
+import type { IndexPatch } from '../src/shared/library/library-index';
+import { checkGameFreshness } from '../src/shared/library/staleness';
 import { isLogLevel } from '../src/shared/logging/log-level';
+import { setGamelistLocation } from '../src/shared/settings/settings';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
+import type { GamelistStore } from './library/gamelist-store';
+import type { IndexStore } from './library/index-store';
+import { openLibraryRoot } from './library/root';
 import type { Logger } from './logger';
+import type { SettingsStore } from './settings-store';
 
 /** Typed `ipcMain.handle` — the handler signature is derived from the contract. */
 function handle<C extends IpcChannel>(
@@ -63,12 +72,43 @@ export function notifyError(notice: AppErrorNotice): void {
   broadcast('app:error', notice);
 }
 
+/**
+ * Patches the index after a write the app performed and tells the renderer
+ * what changed (task 3.10). This is the seam every future file-touching
+ * feature goes through — scraping (Phase 7), editing (6), renames (8) — so
+ * that none of them has to trigger a rescan to make its own change visible.
+ */
+export async function applyIndexPatch(
+  indexes: IndexStore,
+  rootPath: string,
+  patch: IndexPatch,
+): Promise<void> {
+  const diff = await indexes.patch(rootPath, patch);
+  if (diff !== undefined) {
+    broadcast('library:patched', { rootPath, diff });
+  }
+}
+
 export interface IpcDependencies {
   readonly logger: Logger;
   readonly tasks: TaskManager;
+  readonly settings: SettingsStore;
+  readonly fs: LibraryWriteFs;
+  readonly indexes: IndexStore;
+  readonly gamelists: GamelistStore;
+  /** Starts or stops watching whichever root is open (task 3.13). */
+  readonly onRootOpened: (rootPath: string) => void;
 }
 
-export function registerIpcHandlers({ logger, tasks }: IpcDependencies): void {
+export function registerIpcHandlers({
+  logger,
+  tasks,
+  settings,
+  fs,
+  indexes,
+  gamelists,
+  onRootOpened,
+}: IpcDependencies): void {
   const rendererLog = logger.child('renderer');
 
   handle(logger, 'app:info', () => ({
@@ -109,5 +149,127 @@ export function registerIpcHandlers({ logger, tasks }: IpcDependencies): void {
       request.message,
       request.context,
     );
+  });
+
+  handle(logger, 'settings:read', () => settings.read());
+
+  handle(logger, 'settings:set-gamelist-location', async (request) => {
+    if (request === null || typeof request !== 'object') {
+      throw invalidRequest('settings:set-gamelist-location requires a location.');
+    }
+    // One authority for what a valid location is: `setGamelistLocation`
+    // normalises, so a mode this build does not know — or a custom location
+    // with no folder behind it — lands on the ES-DE default rather than
+    // splitting the rule between here and there.
+    return settings.update((current) => setGamelistLocation(current, request));
+  });
+
+  handle(logger, 'library:choose-root', async (_request, event) => {
+    const current = await settings.read();
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose your ROM library folder',
+      buttonLabel: 'Use this folder',
+      properties: ['openDirectory'],
+      ...(current.libraryRoot === undefined ? {} : { defaultPath: current.libraryRoot }),
+    };
+
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'library:open-root', async (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
+      throw invalidRequest('library:open-root requires a path.');
+    }
+    const root = await openLibraryRoot(fs, request.path);
+    if (root.createdDirectories.length > 0) {
+      logger.info('Created missing library folders', {
+        root: root.path,
+        created: root.createdDirectories,
+      });
+    }
+    const updated = await settings.rememberRoot(root.path);
+    onRootOpened(root.path);
+    return { root, settings: updated };
+  });
+
+  handle(logger, 'library:forget-root', async (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
+      throw invalidRequest('library:forget-root requires a path.');
+    }
+    // Forgetting a library means forgetting what we learned about it, too.
+    await indexes.discard(request.path);
+    return settings.forgetRoot(request.path);
+  });
+
+  handle(logger, 'library:read-index', async (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
+      throw invalidRequest('library:read-index requires a path.');
+    }
+    const index = await indexes.load(request.path);
+    onRootOpened(request.path);
+    return index === undefined ? {} : { index };
+  });
+
+  handle(logger, 'library:check-game', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      typeof request.system !== 'string' ||
+      typeof request.romPath !== 'string'
+    ) {
+      throw invalidRequest('library:check-game requires a rootPath, system and romPath.');
+    }
+
+    const index = indexes.current(request.rootPath) ?? (await indexes.load(request.rootPath));
+    const game = index === undefined ? undefined : findGame(index, request.system, request.romPath);
+    if (game === undefined) {
+      // Not indexed at all is the strongest form of stale there is.
+      return {
+        freshness: {
+          system: request.system,
+          basename: '',
+          romPath: request.romPath,
+          state: 'missing' as const,
+          rom: 'missing' as const,
+          media: [],
+          stale: true,
+        },
+      };
+    }
+    return { freshness: await checkGameFreshness(fs, game) };
+  });
+
+  handle(logger, 'library:write-metadata', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      typeof request.system !== 'string' ||
+      typeof request.romPath !== 'string' ||
+      request.metadata === null ||
+      typeof request.metadata !== 'object'
+    ) {
+      throw invalidRequest(
+        'library:write-metadata requires a rootPath, system, romPath and metadata.',
+      );
+    }
+
+    // The store patches the index and announces it itself, so a task runner
+    // calling it directly (Phases 7 and 8) gets the same behaviour (3.10).
+    return gamelists.writeMetadata({
+      rootPath: request.rootPath,
+      system: request.system,
+      romPath: request.romPath,
+      metadata: request.metadata,
+      manual: request.manual === true,
+    });
   });
 }

@@ -1,4 +1,6 @@
 import type { IpcError } from './errors';
+import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
+import type { LibraryIndex } from '../library/library-index';
 
 /**
  * Long-running work (scan, hash, scrape, export) never blocks an IPC call.
@@ -6,7 +8,43 @@ import type { IpcError } from './errors';
  */
 
 /** Task kinds grow as features land; `diagnostics:selftest` exercises the plumbing. */
-export const TASK_KINDS = ['diagnostics:selftest'] as const;
+export const TASK_KINDS = ['diagnostics:selftest', 'library:scan'] as const;
+
+/**
+ * `incremental` reuses the persisted index (§5.5) and degrades to a first scan
+ * when there is none; `rebuild` deliberately throws it away and recomputes
+ * everything, which is the escape hatch when an index has drifted.
+ */
+export type LibraryScanMode = 'incremental' | 'rebuild';
+
+/** Payload for `library:scan` — a full scan, or one scoped to systems (3.9). */
+export interface LibraryScanPayload {
+  readonly rootPath: string;
+  readonly systems?: readonly string[];
+  readonly mode?: LibraryScanMode;
+  /**
+   * The index revision the renderer currently holds. When it matches the one
+   * the scan started from, the result carries a diff instead of the whole
+   * index — a few hundred bytes rather than a few megabytes (§5.4).
+   */
+  readonly baseRevision?: string;
+}
+
+/** How a scan actually ran, which is not always how it was asked to run. */
+export type LibraryScanOutcome = 'first-scan' | 'incremental' | 'rebuild' | 'system';
+
+export interface LibraryScanResult {
+  readonly outcome: LibraryScanOutcome;
+  readonly rootPath: string;
+  readonly revision: string;
+  readonly scannedAt: string;
+  readonly durationMs: number;
+  readonly summary: LibraryChangeSummary;
+  /** The whole index — sent when the renderer has no matching base to patch. */
+  readonly index?: LibraryIndex;
+  /** Sent instead of `index` when it has: apply this and keep the UI in place. */
+  readonly diff?: LibraryDiff;
+}
 
 export type TaskKind = (typeof TASK_KINDS)[number];
 

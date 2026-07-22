@@ -1,16 +1,26 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+import type { LibraryFs } from '../src/shared/library/fs';
 import { TaskManager } from '../src/shared/tasks/task-manager';
 import type { TaskContext } from '../src/shared/tasks/task-manager';
 import { broadcast, notifyError } from './ipc';
+import type { IndexStore } from './library/index-store';
+import { createScanRunner } from './library/scan-task';
 import type { Logger } from './logger';
+import type { SettingsStore } from './settings-store';
 
 /**
  * Owns every long-running job in the main process. Feature phases register
  * their runners here (scan, hash, scrape, export); `diagnostics:selftest`
  * exercises the start → progress → cancel path end to end.
  */
-export function createTaskManager(logger: Logger): TaskManager {
+export function createTaskManager(
+  logger: Logger,
+  fs: LibraryFs,
+  indexes: IndexStore,
+  settings: SettingsStore,
+  appVersion: () => string,
+): TaskManager {
   const taskLog = logger.child('task');
 
   const manager = new TaskManager({
@@ -27,6 +37,7 @@ export function createTaskManager(logger: Logger): TaskManager {
   });
 
   manager.register('diagnostics:selftest', selfTest);
+  manager.register('library:scan', createScanRunner(fs, logger, indexes, settings, appVersion));
   return manager;
 }
 

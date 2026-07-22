@@ -1,0 +1,474 @@
+import type { TaskProgress } from '../ipc/tasks';
+import { isDirectoryLike, isFileLike, pooledMap } from './fs';
+import type { DirectoryEntry, LibraryFs } from './fs';
+import type { GamelistEntry } from './gamelist';
+import { gamelistIndex, readSystemGamelist } from './gamelist-io';
+import { DEFAULT_GAMELIST_LOCATION, libraryLayout, systemLayout } from './layout';
+import type { GamelistLocation, LibraryLayout } from './layout';
+import { readMediaCatalog } from './media-resolver';
+import type { MediaCatalog } from './media-resolver';
+import type {
+  GamelistSource,
+  MediaOnlySystem,
+  OrphanGamelistEntry,
+  OrphanMedia,
+  ScanResult,
+  ScanWarning,
+  ScannedGame,
+  SystemEntry,
+} from './model';
+import { compareNames, extensionOf, stemOf } from './paths';
+import { NON_ROM_FILE_NAMES, describeSystem } from './system-table';
+import { SYSTEM_INFO_FILE_NAME, parseSystemInfo } from './systeminfo';
+import type { SystemInfo } from './systeminfo';
+
+/**
+ * The first scan (§5.3, task 2.9).
+ *
+ * Runs entirely on the `LibraryFs` port, so the same pipeline drives the real
+ * main-process filesystem and the in-memory fixture library the tests use. It
+ * reports progress as it goes and honours an `AbortSignal` between every step,
+ * because on a full console set this is minutes of work.
+ */
+
+export interface ScanOptions {
+  readonly rootPath: string;
+  /** Restricts the scan to these system keys — the per-system rescan (3.9). */
+  readonly systems?: readonly string[];
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (progress: TaskProgress) => void;
+  /** Concurrent `stat` calls. Higher helps on SSDs, hurts on spinning disks. */
+  readonly concurrency?: number;
+  /** Where to look for `gamelist.xml` (§6, task 4.5). */
+  readonly gamelistLocation?: GamelistLocation;
+  /** Injectable clock, so tests get a deterministic `scannedAt`. */
+  readonly now?: () => Date;
+}
+
+const DEFAULT_CONCURRENCY = 32;
+
+export async function scanLibrary(fs: LibraryFs, options: ScanOptions): Promise<ScanResult> {
+  const startedAt = Date.now();
+  const now = options.now ?? ((): Date => new Date());
+  const signal = options.signal;
+  const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
+  const layout = libraryLayout(fs, options.rootPath);
+
+  const warnings: ScanWarning[] = [];
+  const systems: SystemEntry[] = [];
+  const games: Record<string, readonly ScannedGame[]> = {};
+  const emptySystems: string[] = [];
+  const orphanMedia: OrphanMedia[] = [];
+  const orphanEntries: OrphanGamelistEntry[] = [];
+  let gameCount = 0;
+
+  // A per-system rescan (3.9) must not draw conclusions about systems it never
+  // looked at, so the same restriction gates every sweep below.
+  const scope =
+    options.systems === undefined
+      ? undefined
+      : new Set(options.systems.map((key) => key.toLowerCase()));
+
+  const candidates = await listSystemDirectories(fs, layout, scope);
+  // One unit per system, plus a final unit for the media-only sweep.
+  const total = candidates.length + 1;
+  let completed = 0;
+
+  const report = (message: string): void => {
+    options.onProgress?.({ completed, total, message });
+  };
+
+  report(candidates.length === 0 ? 'No systems found' : 'Scanning systems…');
+
+  for (const key of candidates) {
+    signal?.throwIfAborted();
+    report(`Scanning ${key}…`);
+
+    const scanned = await scanSystem(fs, layout, key, {
+      concurrency,
+      signal,
+      warnings,
+      gamelistLocation: options.gamelistLocation ?? DEFAULT_GAMELIST_LOCATION,
+    });
+    if (scanned.games.length === 0) {
+      emptySystems.push(key);
+    } else {
+      systems.push(scanned.system);
+      games[key] = scanned.games;
+      gameCount += scanned.games.length;
+    }
+    orphanMedia.push(...scanned.orphans);
+    orphanEntries.push(...scanned.gamelistOrphans);
+
+    completed++;
+    report(`Scanned ${key} — ${scanned.games.length} games`);
+  }
+
+  signal?.throwIfAborted();
+  report('Checking for media without ROMs…');
+  const listed = new Set(systems.map((system) => system.key.toLowerCase()));
+  const mediaOnlySystems = await findMediaOnlySystems(fs, layout, listed, scope, {
+    concurrency,
+    ...(signal === undefined ? {} : { signal }),
+  });
+  completed++;
+
+  systems.sort((a, b) => compareNames(a.displayName, b.displayName));
+  orphanMedia.sort(
+    (a, b) => compareNames(a.system, b.system) || compareNames(a.basename, b.basename),
+  );
+  orphanEntries.sort(
+    (a, b) => compareNames(a.system, b.system) || compareNames(a.basename, b.basename),
+  );
+  report(`Found ${gameCount} games in ${systems.length} systems`);
+
+  return {
+    rootPath: options.rootPath,
+    scannedAt: now().toISOString(),
+    durationMs: Date.now() - startedAt,
+    systems,
+    games,
+    gameCount,
+    emptySystems: emptySystems.sort(compareNames),
+    mediaOnlySystems,
+    orphans: { media: orphanMedia, gamelistEntries: orphanEntries },
+    warnings,
+  };
+}
+
+interface SystemScanContext {
+  readonly concurrency: number;
+  readonly signal?: AbortSignal;
+  readonly warnings: ScanWarning[];
+  readonly gamelistLocation: GamelistLocation;
+}
+
+interface ScannedSystem {
+  readonly system: SystemEntry;
+  readonly games: readonly ScannedGame[];
+  readonly orphans: readonly OrphanMedia[];
+  readonly gamelistOrphans: readonly OrphanGamelistEntry[];
+}
+
+/** Tasks 2.5 + 2.6 + 2.7 + 4.1 for a single system. */
+async function scanSystem(
+  fs: LibraryFs,
+  layout: LibraryLayout,
+  key: string,
+  context: SystemScanContext,
+): Promise<ScannedSystem> {
+  const paths = systemLayout(fs, layout, key, context.gamelistLocation);
+  const info = await readSystemInfo(fs, paths.romPath, key, context.warnings);
+  const descriptor = describeSystem(key, info);
+
+  const entries = await fs.readDirectory(paths.romPath);
+  const romNames = selectRomFiles(entries, descriptor.extensions);
+  if (romNames.length === 0 && countCandidateFiles(entries) > 0) {
+    context.warnings.push({
+      code: 'no-matching-extensions',
+      system: key,
+      message:
+        `${key} has files but none match its extensions ` +
+        `(${descriptor.extensions.join(' ')}) — source: ${descriptor.source}.`,
+    });
+  }
+
+  const system: SystemEntry = {
+    key,
+    displayName: descriptor.displayName,
+    romPath: paths.romPath,
+    mediaPath: paths.mediaPath,
+    gamelistPath: paths.gamelistPath,
+    extensions: descriptor.extensions,
+    scrapePlatform: descriptor.scrapePlatform,
+    gameCount: romNames.length,
+    source: descriptor.source,
+  };
+
+  if (romNames.length === 0) {
+    // Not a listed system (§4.1). Any media it has is reported as a block by
+    // the media-only sweep, so there is nothing to read here.
+    return { system, games: [], orphans: [], gamelistOrphans: [] };
+  }
+
+  // Independent reads, so they wait on the disk together rather than in turn.
+  // On the first scan of a library on a slow or network drive, that is the
+  // difference between one round trip per system and two.
+  const [catalog, gamelist] = await Promise.all([
+    readMediaCatalog(fs, key, paths.mediaPath, {
+      concurrency: context.concurrency,
+      signal: context.signal,
+    }),
+    readGamelist(fs, layout, key, context),
+  ]);
+  const games = await buildGames(fs, key, paths.romPath, romNames, catalog, gamelist, context);
+
+  return {
+    system: {
+      ...system,
+      gameCount: games.length,
+      ...(gamelist?.source === undefined ? {} : { gamelist: gamelist.source }),
+    },
+    games,
+    orphans: catalog.orphans(),
+    gamelistOrphans: findOrphanEntries(gamelist, games),
+  };
+}
+
+async function buildGames(
+  fs: LibraryFs,
+  key: string,
+  romPath: string,
+  romNames: readonly string[],
+  catalog: MediaCatalog,
+  gamelist: ScannedGamelist | undefined,
+  context: SystemScanContext,
+): Promise<ScannedGame[]> {
+  const scanned = await pooledMap(
+    romNames,
+    context.concurrency,
+    async (name): Promise<ScannedGame | undefined> => {
+      const path = fs.join(romPath, name);
+      const stats = await fs.stat(path);
+      if (stats === undefined || stats.kind !== 'file') {
+        return undefined; // removed between listing and stat
+      }
+      return {
+        system: key,
+        basename: stemOf(name),
+        romPath: path,
+        extension: extensionOf(name),
+        romSize: stats.size,
+        romMtimeMs: stats.mtimeMs,
+        media: {},
+        mediaMtimeMs: {},
+      };
+    },
+    context.signal,
+  );
+
+  // Claiming happens after the concurrent pass so the catalogue is only ever
+  // mutated from one place, and so media resolution order is deterministic.
+  const games = scanned
+    .filter((game): game is ScannedGame => game !== undefined)
+    .sort((a, b) => compareNames(a.basename, b.basename));
+
+  const entries = gamelist === undefined ? undefined : gamelistIndex(gamelist.entries);
+  return games.map((game) => ({
+    ...game,
+    ...catalog.claim(game.basename),
+    // Absent `entries` means the gamelist could not be read; saying nothing
+    // about metadata is what makes the merge keep what it already had (3.4).
+    ...(entries === undefined
+      ? {}
+      : { metadata: entries.get(game.basename.toLowerCase())?.metadata ?? {} }),
+  }));
+}
+
+/**
+ * What the scan keeps of a system's gamelist: its entries and where they came
+ * from, and deliberately *not* the parsed document, which measures several
+ * times the size of the file. Holding that across the system's ROM `stat` pass
+ * would put a console's worth of DOM at the peak of every scan for no reason.
+ */
+interface ScannedGamelist {
+  readonly system: string;
+  readonly entries: readonly GamelistEntry[];
+  /** Absent when the system has no gamelist at all. */
+  readonly source?: GamelistSource;
+  readonly sourcePath: string;
+}
+
+/** Task 4.1 — reads the system's gamelist, degrading to a warning (§6). */
+async function readGamelist(
+  fs: LibraryFs,
+  layout: LibraryLayout,
+  key: string,
+  context: SystemScanContext,
+): Promise<ScannedGamelist | undefined> {
+  const gamelist = await readSystemGamelist(fs, layout, key, {
+    location: context.gamelistLocation,
+  });
+  const sourcePath = gamelist.sourcePath ?? gamelist.path;
+
+  if (gamelist.unreadable !== undefined) {
+    context.warnings.push({
+      code: 'gamelist-unreadable',
+      system: key,
+      message: `Could not read ${sourcePath}: ${gamelist.unreadable}`,
+    });
+    return undefined;
+  }
+  if (gamelist.malformed) {
+    // Recovered as far as it parsed: a broken gamelist costs one system its
+    // metadata, never the app its start (§6).
+    context.warnings.push({
+      code: 'gamelist-malformed',
+      system: key,
+      message:
+        `${sourcePath} is not valid XML; recovered ${gamelist.entries.length} ` +
+        `${gamelist.entries.length === 1 ? 'entry' : 'entries'}.`,
+    });
+  }
+
+  return {
+    system: key,
+    entries: gamelist.entries,
+    sourcePath,
+    ...(gamelist.sourcePath === undefined || gamelist.mtimeMs === undefined
+      ? {}
+      : { source: { path: gamelist.sourcePath, mtimeMs: gamelist.mtimeMs } }),
+  };
+}
+
+/**
+ * Gamelist entries whose ROM is gone (§2.3, task 2.8). Reported, never deleted
+ * — the ROM may simply be on a drive that is not plugged in today.
+ */
+function findOrphanEntries(
+  gamelist: ScannedGamelist | undefined,
+  games: readonly ScannedGame[],
+): OrphanGamelistEntry[] {
+  if (gamelist === undefined || gamelist.entries.length === 0) {
+    return [];
+  }
+  const present = new Set(games.map((game) => game.basename.toLowerCase()));
+  return gamelist.entries
+    .filter((entry) => !present.has(entry.basename.toLowerCase()))
+    .map((entry) => ({
+      system: gamelist.system,
+      basename: entry.basename,
+      path: entry.path,
+      gamelistPath: gamelist.sourcePath,
+    }));
+}
+
+/** Task 2.3 — reads and parses `systeminfo.txt`, degrading to a warning. */
+async function readSystemInfo(
+  fs: LibraryFs,
+  romPath: string,
+  key: string,
+  warnings: ScanWarning[],
+): Promise<SystemInfo | undefined> {
+  let text: string | undefined;
+  try {
+    text = await fs.readTextFile(fs.join(romPath, SYSTEM_INFO_FILE_NAME));
+  } catch (cause) {
+    warnings.push({
+      code: 'systeminfo-unreadable',
+      system: key,
+      message: `Could not read ${SYSTEM_INFO_FILE_NAME} for ${key}: ${describeCause(cause)}`,
+    });
+    return undefined;
+  }
+
+  if (text === undefined) {
+    warnings.push({
+      code: 'systeminfo-missing',
+      system: key,
+      message: `${key} has no ${SYSTEM_INFO_FILE_NAME}; using the built-in system table.`,
+    });
+    return undefined;
+  }
+
+  const info = parseSystemInfo(text);
+  if (info.systemName !== undefined && info.systemName.toLowerCase() !== key.toLowerCase()) {
+    // The folder decides — it is what every path is built from.
+    warnings.push({
+      code: 'systeminfo-key-mismatch',
+      system: key,
+      message: `${key}/${SYSTEM_INFO_FILE_NAME} calls itself "${info.systemName}".`,
+    });
+  }
+  return info;
+}
+
+async function listSystemDirectories(
+  fs: LibraryFs,
+  layout: LibraryLayout,
+  scope: ReadonlySet<string> | undefined,
+): Promise<string[]> {
+  const entries = await fs.readDirectory(layout.romsPath);
+
+  const directories: string[] = [];
+  for (const entry of entries) {
+    if (!isDirectoryLike(entry.kind) || scope?.has(entry.name.toLowerCase()) === false) {
+      continue;
+    }
+    // A junctioned system folder is a directory once followed (§10 Portability).
+    if (entry.kind === 'symlink') {
+      const stats = await fs.stat(fs.join(layout.romsPath, entry.name));
+      if (stats?.kind !== 'directory') {
+        continue;
+      }
+    }
+    directories.push(entry.name);
+  }
+  return directories.sort(compareNames);
+}
+
+/**
+ * `Data/<system>` folders with no listed system behind them (§2.3). Their
+ * media is counted, never enumerated as orphans and never deleted.
+ */
+async function findMediaOnlySystems(
+  fs: LibraryFs,
+  layout: LibraryLayout,
+  listed: ReadonlySet<string>,
+  scope: ReadonlySet<string> | undefined,
+  options: { concurrency: number; signal?: AbortSignal },
+): Promise<MediaOnlySystem[]> {
+  const { concurrency, signal } = options;
+  const entries = await fs.readDirectory(layout.dataPath);
+  const keys = entries
+    .filter(
+      (entry) =>
+        isDirectoryLike(entry.kind) &&
+        !listed.has(entry.name.toLowerCase()) &&
+        scope?.has(entry.name.toLowerCase()) !== false,
+    )
+    .map((entry) => entry.name)
+    .sort(compareNames);
+
+  const summaries = await pooledMap(
+    keys,
+    Math.min(concurrency, Math.max(1, keys.length)),
+    async (key): Promise<MediaOnlySystem> => {
+      const mediaPath = fs.join(layout.dataPath, key);
+      const catalog = await readMediaCatalog(fs, key, mediaPath, { concurrency, signal });
+      return {
+        key,
+        mediaPath,
+        fileCount: catalog.fileCount,
+        totalBytes: catalog.totalBytes,
+      };
+    },
+    signal,
+  );
+
+  return summaries.filter((summary) => summary.fileCount > 0);
+}
+
+/** Task 2.6 — only files the system's extension list accepts count as ROMs. */
+function selectRomFiles(
+  entries: readonly DirectoryEntry[],
+  extensions: readonly string[],
+): string[] {
+  const accepted = new Set(extensions);
+  return entries
+    .filter((entry) => isRomCandidate(entry) && accepted.has(extensionOf(entry.name)))
+    .map((entry) => entry.name);
+}
+
+/** Files that could plausibly have been ROMs — drives the mismatch warning. */
+function countCandidateFiles(entries: readonly DirectoryEntry[]): number {
+  return entries.filter(isRomCandidate).length;
+}
+
+function isRomCandidate(entry: DirectoryEntry): boolean {
+  return isFileLike(entry.kind) && !NON_ROM_FILE_NAMES.has(entry.name.toLowerCase());
+}
+
+function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}

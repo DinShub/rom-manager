@@ -1,4 +1,10 @@
 import type { IpcError } from './errors';
+import type { LibraryDiff } from '../library/diff';
+import type { GamelistLocation } from '../library/layout';
+import type { IndexedGame, LibraryIndex } from '../library/library-index';
+import type { GameMetadata, LibraryRoot } from '../library/model';
+import type { GameFreshness } from '../library/staleness';
+import type { AppSettings } from '../settings/settings';
 import type { TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
 /**
@@ -19,6 +25,54 @@ export interface AppInfo {
   readonly logFilePath: string;
 }
 
+/** Result of the native folder picker; `path` is absent when cancelled. */
+export interface ChosenPath {
+  readonly path?: string;
+}
+
+/** A library opened successfully, with the settings that change implied. */
+export interface LibraryOpenResult {
+  readonly root: LibraryRoot;
+  readonly settings: AppSettings;
+}
+
+/** `index` is absent on a first run, or when the stored one was unusable (3.3). */
+export interface LibraryIndexResult {
+  readonly index?: LibraryIndex;
+}
+
+/** A game re-stated against the filesystem (§5.6). */
+export interface GameFreshnessResult {
+  readonly freshness: GameFreshness;
+}
+
+/** A metadata edit on its way to `gamelist.xml` (§6, tasks 4.3 and 4.6). */
+export interface GameMetadataWrite {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  /**
+   * The game's complete new metadata. A field left out is a field the user
+   * cleared — the writer omits empty fields rather than write empty elements.
+   */
+  readonly metadata: GameMetadata;
+  /**
+   * True when a person edited this by hand, which marks the changed fields as
+   * theirs and protects them from a later scrape (§7.5, task 4.6).
+   */
+  readonly manual?: boolean;
+}
+
+export interface GameMetadataResult {
+  readonly gamelistPath: string;
+  /** The previous version of the file, kept alongside it (§6). */
+  readonly backupPath?: string;
+  /** Set when this write imported a legacy gamelist on its way (task 4.2). */
+  readonly importedFrom?: string;
+  /** The index entry as it now stands; already patched into the stored index. */
+  readonly game: IndexedGame;
+}
+
 /** Renderer → main, request/response. */
 export interface IpcContract {
   'app:info': { request: void; response: AppInfo };
@@ -29,6 +83,23 @@ export interface IpcContract {
     request: { level: RendererLogLevel; message: string; context?: unknown };
     response: void;
   };
+  'settings:read': { request: void; response: AppSettings };
+  /** Where `gamelist.xml` files live (§6, task 4.5). */
+  'settings:set-gamelist-location': { request: GamelistLocation; response: AppSettings };
+  /** Opens the native folder dialog. Does not validate or persist anything. */
+  'library:choose-root': { request: void; response: ChosenPath };
+  /** Validates, creates `Data/` and `gamelists/` if needed, and persists (2.1). */
+  'library:open-root': { request: { path: string }; response: LibraryOpenResult };
+  'library:forget-root': { request: { path: string }; response: AppSettings };
+  /** Reads the persisted index for a root — the app's startup read path (§5.4). */
+  'library:read-index': { request: { path: string }; response: LibraryIndexResult };
+  /** Re-stats one indexed game before the app acts on it (§5.6). */
+  'library:check-game': {
+    request: { rootPath: string; system: string; romPath: string };
+    response: GameFreshnessResult;
+  };
+  /** Writes one game's metadata to `gamelist.xml` and patches the index (§6). */
+  'library:write-metadata': { request: GameMetadataWrite; response: GameMetadataResult };
 }
 
 export type RendererLogLevel = 'error' | 'warn' | 'info' | 'debug';
@@ -44,7 +115,35 @@ export const IPC_CHANNELS = [
   'task:cancel',
   'task:list',
   'log:write',
+  'settings:read',
+  'settings:set-gamelist-location',
+  'library:choose-root',
+  'library:open-root',
+  'library:forget-root',
+  'library:read-index',
+  'library:check-game',
+  'library:write-metadata',
 ] as const satisfies readonly IpcChannel[];
+
+/**
+ * The library root changed on disk while the app was open (§5.6, task 3.13).
+ * Carries the system keys the watcher saw touched, so the reaction can be a
+ * per-system rescan rather than a full one.
+ */
+export interface LibraryChangedNotice {
+  readonly rootPath: string;
+  readonly systems: readonly string[];
+}
+
+/**
+ * The index was patched directly after a write the app itself performed
+ * (§5.5, task 3.10) — a scrape, an edit, a rename. The renderer applies the
+ * diff exactly as it would a rescan's, so no rescan is needed.
+ */
+export interface LibraryPatchedNotice {
+  readonly rootPath: string;
+  readonly diff: LibraryDiff;
+}
 
 /** A main-process failure the user must be told about (surfaced as a toast). */
 export interface AppErrorNotice {
@@ -59,6 +158,8 @@ export interface AppErrorNotice {
 export interface IpcEventContract {
   'task:event': TaskEvent;
   'app:error': AppErrorNotice;
+  'library:changed': LibraryChangedNotice;
+  'library:patched': LibraryPatchedNotice;
 }
 
 export type IpcEventChannel = keyof IpcEventContract;
@@ -68,6 +169,8 @@ export type IpcEventPayload<C extends IpcEventChannel> = IpcEventContract[C];
 export const IPC_EVENT_CHANNELS = [
   'task:event',
   'app:error',
+  'library:changed',
+  'library:patched',
 ] as const satisfies readonly IpcEventChannel[];
 
 /**

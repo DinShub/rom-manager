@@ -3,9 +3,16 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { toIpcError } from '../src/shared/ipc/errors';
-import { notifyError, registerIpcHandlers } from './ipc';
+import { samePath } from '../src/shared/library/paths';
+import { broadcast, notifyError, registerIpcHandlers } from './ipc';
+import { GamelistStore } from './library/gamelist-store';
+import { IndexStore } from './library/index-store';
+import { nodeLibraryFs } from './library/node-fs';
+import { watchLibrary } from './library/watcher';
+import type { LibraryWatcher } from './library/watcher';
 import { createLogger } from './logger';
 import type { Logger } from './logger';
+import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 
@@ -19,6 +26,7 @@ const isDevelopment = !app.isPackaged && process.argv.includes('--dev');
 
 let logger: Logger;
 let tasks: TaskManager;
+let watcher: LibraryWatcher | undefined;
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -70,6 +78,26 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
+/**
+ * Watches whichever library is open (task 3.13), one at a time. The renderer
+ * decides what to do about a change — the main process only reports it.
+ */
+async function startWatching(rootPath: string, settings: SettingsStore): Promise<void> {
+  if (watcher !== undefined && samePath(watcher.rootPath, rootPath)) {
+    return;
+  }
+  watcher?.close();
+  watcher = undefined;
+
+  if (!(await settings.read()).watchLibrary) {
+    return;
+  }
+  watcher = watchLibrary(rootPath, {
+    logger,
+    onChange: (systems) => broadcast('library:changed', { rootPath, systems }),
+  });
+}
+
 function installErrorBoundary(): void {
   const report = (source: string, cause: unknown, fatal: boolean): void => {
     const error = toIpcError(cause);
@@ -91,8 +119,21 @@ function bootstrap(): void {
     logFile: logger.filePath,
   });
 
-  tasks = createTaskManager(logger);
-  registerIpcHandlers({ logger, tasks });
+  const settings = new SettingsStore(app.getPath('userData'), logger);
+  const indexes = new IndexStore(app.getPath('userData'), logger);
+  const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, (rootPath, diff) =>
+    broadcast('library:patched', { rootPath, diff }),
+  );
+  tasks = createTaskManager(logger, nodeLibraryFs, indexes, settings, () => app.getVersion());
+  registerIpcHandlers({
+    logger,
+    tasks,
+    settings,
+    fs: nodeLibraryFs,
+    indexes,
+    gamelists,
+    onRootOpened: (rootPath) => void startWatching(rootPath, settings),
+  });
   createWindow();
 
   app.on('activate', () => {
@@ -128,5 +169,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   tasks?.cancelAll();
+  watcher?.close();
   logger?.info('Shutting down');
 });
