@@ -1,0 +1,42 @@
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: 2rem;
+
+  p-card {
+    width: min(36rem, 100%);
+  }
+}
+
+.welcome__header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 2rem 2rem 0;
+
+  i {
+    font-size: 2.5rem;
+    color: var(--p-primary-color);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.75rem;
+  }
+}
+
+.welcome__lead {
+  margin: 0;
+  text-align: center;
+  color: var(--p-text-muted-color);
+}
+
+.welcome__actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  flex-wrap: wrap;
+}

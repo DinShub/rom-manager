@@ -1,0 +1,22 @@
+<section class="welcome">
+  <p-card>
+    <ng-template #header>
+      <div class="welcome__header">
+        <i class="pi pi-database"></i>
+        <h1>ROM Manager</h1>
+        <p-tag value="Lara · Purple" severity="secondary" />
+      </div>
+    </ng-template>
+
+    <p class="welcome__lead">
+      Welcome. Your library lives here — organize, tag and launch your ROM collection.
+    </p>
+
+    <ng-template #footer>
+      <div class="welcome__actions">
+        <p-button label="Get started" icon="pi pi-arrow-right" iconPos="right" />
+        <p-button label="Learn more" icon="pi pi-info-circle" [outlined]="true" />
+      </div>
+    </ng-template>
+  </p-card>
+</section>

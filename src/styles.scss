@@ -1,1 +1,20 @@
-/* You can add global styles to this file, and also import other style files */
+/* Global styles. PrimeNG injects its theme into the `primeng` cascade layer. */
+@layer theme, base, primeng;
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font-family: var(--p-font-family, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
+  background: var(--p-content-background, #18181b);
+  color: var(--p-text-color, #ffffff);
+}
+
+/* App is dark-only: `.app-dark` on <html> drives PrimeNG's darkModeSelector. */
+html.app-dark {
+  color-scheme: dark;
+}
