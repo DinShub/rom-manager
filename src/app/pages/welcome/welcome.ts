@@ -10,10 +10,11 @@ import { AppErrorService } from '../../core/ipc/app-error.service';
 import { IpcService } from '../../core/ipc/ipc.service';
 import { TaskService } from '../../core/ipc/task.service';
 import type { TaskRun } from '../../core/ipc/task.service';
+import { LibraryPanel } from './library-panel/library-panel';
 
 @Component({
   selector: 'app-welcome',
-  imports: [ButtonModule, CardModule, ProgressBarModule, TagModule],
+  imports: [ButtonModule, CardModule, LibraryPanel, ProgressBarModule, TagModule],
   templateUrl: './welcome.html',
   styleUrl: './welcome.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

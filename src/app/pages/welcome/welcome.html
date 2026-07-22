@@ -46,9 +46,12 @@
       }
     </div>
 
+    @if (connected()) {
+      <app-library-panel />
+    }
+
     <ng-template #footer>
       <div class="welcome__actions">
-        <p-button label="Get started" icon="pi pi-arrow-right" iconPos="right" />
         @if (connected()) {
           @if (selfTest() && !selfTest()!.finished()) {
             <p-button
