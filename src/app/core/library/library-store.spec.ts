@@ -1,0 +1,149 @@
+import { TestBed } from '@angular/core/testing';
+
+import { diffIndexes } from '../../../shared/library/diff';
+import { mergeScan } from '../../../shared/library/library-index';
+import type { IndexedGame, LibraryIndex } from '../../../shared/library/library-index';
+import { scanLibrary } from '../../../shared/library/scanner';
+import {
+  FIXTURE_ROOT,
+  createFixtureLibrary,
+} from '../../../shared/library/testing/fixture-library';
+import { MemoryFs } from '../../../shared/library/testing/memory-fs';
+import { LibraryStore } from './library-store';
+
+async function indexOf(
+  fs: MemoryFs,
+  revision: string,
+  previous?: LibraryIndex,
+): Promise<LibraryIndex> {
+  const scan = await scanLibrary(fs, {
+    rootPath: FIXTURE_ROOT,
+    now: () => new Date('2026-07-22T12:00:00.000Z'),
+  });
+  return mergeScan(previous, scan, { revision });
+}
+
+function game(store: LibraryStore, basename: string): IndexedGame {
+  const found = store.games().find((entry) => entry.basename === basename);
+  if (found === undefined) {
+    throw new Error(`${basename} is not in the store`);
+  }
+  return found;
+}
+
+describe('LibraryStore', () => {
+  let store: LibraryStore;
+  let fs: MemoryFs;
+  let index: LibraryIndex;
+
+  beforeEach(async () => {
+    TestBed.configureTestingModule({});
+    store = TestBed.inject(LibraryStore);
+    fs = createFixtureLibrary();
+    index = await indexOf(fs, 'r1');
+    store.setIndex(index);
+  });
+
+  it('exposes the index as the single source of truth for the panes', () => {
+    expect(store.loaded()).toBe(true);
+    expect(store.rootPath()).toBe(FIXTURE_ROOT);
+    expect(store.revision()).toBe('r1');
+    expect(store.systems()).toHaveLength(6);
+    expect(store.gameCount()).toBe(10);
+    expect(store.gamesFor('snes').map((entry) => entry.basename)).toEqual([
+      'Chrono Trigger (USA)',
+      'Super Mario World (USA)',
+    ]);
+    // Nothing is selected until something is, and the centre pane is empty.
+    expect(store.games()).toEqual([]);
+  });
+
+  it('keeps the selection across a rescan that leaves it in place (§5.4)', async () => {
+    store.selectSystem('gba');
+    store.selectGame(game(store, 'Golden Sun (USA, Europe)'));
+
+    fs.addFile(`${FIXTURE_ROOT}/Roms/gba/Mother 3 (Japan).gba`, { size: 32, mtimeMs: 1 });
+    const next = await indexOf(fs, 'r2', index);
+
+    expect(store.applyDiff(diffIndexes(index, next))).toBe(true);
+    expect(store.revision()).toBe('r2');
+    expect(store.selectedSystem()?.key).toBe('gba');
+    expect(store.selectedGame()?.basename).toBe('Golden Sun (USA, Europe)');
+    expect(store.games().map((entry) => entry.basename)).toContain('Mother 3 (Japan)');
+  });
+
+  it('drops a selection whose game the rescan removed', async () => {
+    store.selectSystem('gba');
+    store.selectGame(game(store, 'Homebrew Demo'));
+
+    fs.removeFile(`${FIXTURE_ROOT}/Roms/gba/Homebrew Demo.zip`);
+    store.applyDiff(diffIndexes(index, await indexOf(fs, 'r2', index)));
+
+    expect(store.selectedGame()).toBeUndefined();
+    // The system it lived in is still perfectly good, so it stays selected.
+    expect(store.selectedSystem()?.key).toBe('gba');
+  });
+
+  it('drops a selection whose system the rescan removed', async () => {
+    store.selectSystem('snes');
+    store.selectGame(game(store, 'Chrono Trigger (USA)'));
+
+    for (const name of ['Super Mario World (USA).sfc', 'Chrono Trigger (USA).smc']) {
+      fs.removeFile(`${FIXTURE_ROOT}/Roms/snes/${name}`);
+    }
+    store.applyDiff(diffIndexes(index, await indexOf(fs, 'r2', index)));
+
+    expect(store.selectedSystemKey()).toBeUndefined();
+    expect(store.selectedGame()).toBeUndefined();
+  });
+
+  it('refuses a diff built against a revision it does not hold', async () => {
+    const diff = diffIndexes(index, await indexOf(fs, 'r2', index));
+    store.setIndex({ ...index, revision: 'somewhere else' });
+
+    expect(store.applyDiff(diff)).toBe(false);
+    expect(store.revision()).toBe('somewhere else');
+  });
+
+  it('applies an app-initiated patch with no rescan (task 3.10)', () => {
+    store.selectSystem('gba');
+    const scraped: IndexedGame = {
+      ...game(store, 'Advance Wars (USA)'),
+      metadata: { name: 'Advance Wars' },
+      scrapeState: 'scraped',
+    };
+
+    store.patch({ upsertGames: [scraped] }, 'r2');
+
+    expect(store.revision()).toBe('r2');
+    expect(game(store, 'Advance Wars (USA)').metadata).toEqual({ name: 'Advance Wars' });
+    expect(store.gameCount()).toBe(10);
+  });
+
+  it('flags entries that disagreed with the disk until a rescan settles them', async () => {
+    store.selectSystem('gba');
+    const golden = game(store, 'Golden Sun (USA, Europe)');
+    const chrono = store.gamesFor('snes')[0];
+
+    store.markStale(golden);
+    store.markStale(chrono!);
+    expect(store.isStale(golden)).toBe(true);
+
+    // A per-system rescan only settles the system it covered.
+    store.clearStale(['gba']);
+    expect(store.isStale(golden)).toBe(false);
+    expect(store.isStale(chrono!)).toBe(true);
+
+    store.clearStale();
+    expect(store.staleGames().size).toBe(0);
+  });
+
+  it('forgets everything when the library is closed', () => {
+    store.selectSystem('gba');
+    store.clear();
+
+    expect(store.loaded()).toBe(false);
+    expect(store.systems()).toEqual([]);
+    expect(store.selectedSystemKey()).toBeUndefined();
+  });
+});

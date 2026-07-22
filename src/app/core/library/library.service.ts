@@ -1,0 +1,404 @@
+import { Injectable, computed, inject, signal } from '@angular/core';
+
+import { IpcCallError } from '../../../shared/ipc/errors';
+import type {
+  LibraryScanMode,
+  LibraryScanOutcome,
+  LibraryScanResult,
+} from '../../../shared/ipc/tasks';
+import { describeChanges } from '../../../shared/library/diff';
+import type { LibraryChangeSummary } from '../../../shared/library/diff';
+import type { GamelistLocation } from '../../../shared/library/layout';
+import type { GameRef, IndexedGame } from '../../../shared/library/library-index';
+import type { GameMetadata, LibraryRoot } from '../../../shared/library/model';
+import { samePath } from '../../../shared/library/paths';
+import type { GameFreshness } from '../../../shared/library/staleness';
+import { defaultSettings } from '../../../shared/settings/settings';
+import type { AppSettings } from '../../../shared/settings/settings';
+import { AppErrorService } from '../ipc/app-error.service';
+import { IpcService } from '../ipc/ipc.service';
+import { TaskService } from '../ipc/task.service';
+import type { TaskRun } from '../ipc/task.service';
+import { LibraryStore } from './library-store';
+
+/** What a finished rescan reports, for the indicator in the UI (task 3.7). */
+export interface RescanReport {
+  readonly outcome: LibraryScanOutcome;
+  readonly summary: LibraryChangeSummary;
+  readonly description: string;
+  readonly durationMs: number;
+  readonly scannedAt: string;
+}
+
+/**
+ * Drives the library: opening a root, the startup flow, and every rescan
+ * (§5.4–§5.6, tasks 3.6–3.9, 3.12).
+ *
+ * The order in §5.4 is the whole design: render from the index *first*, then
+ * rescan in the background, then patch. The user sees their library in the time
+ * it takes to parse one JSON file, and never waits on a directory walk again.
+ */
+@Injectable({ providedIn: 'root' })
+export class LibraryService {
+  readonly #ipc = inject(IpcService);
+  readonly #tasks = inject(TaskService);
+  readonly #errors = inject(AppErrorService);
+  readonly store = inject(LibraryStore);
+
+  readonly settings = signal<AppSettings>(defaultSettings());
+  readonly root = signal<LibraryRoot | undefined>(undefined);
+  readonly scan = signal<TaskRun | undefined>(undefined);
+  readonly lastRescan = signal<RescanReport | undefined>(undefined);
+  /** True while a root is being opened — the dialog and validation round trip. */
+  readonly opening = signal(false);
+  /** True while the index is being read, before anything can be rendered. */
+  readonly loading = signal(false);
+
+  readonly libraryRoot = computed(() => this.settings().libraryRoot);
+  readonly recentRoots = computed(() => this.settings().recentRoots);
+  /** The open library, whether or not its index has been read yet. */
+  readonly currentRoot = computed(
+    () => this.root()?.path ?? this.store.rootPath() ?? this.libraryRoot(),
+  );
+  readonly scanning = computed(() => {
+    const run = this.scan();
+    return run !== undefined && !run.finished();
+  });
+  /** A first scan blocks the UI; a rescan is background work (§5.4). */
+  readonly firstScan = computed(() => this.scanning() && !this.store.loaded());
+
+  /** The scope of the running scan, so its completion can settle the right rows. */
+  #scanScope: readonly string[] | undefined;
+  /** A rescan asked for while one was running; always incremental. */
+  #pendingRescan: readonly string[] | undefined;
+  #watching = false;
+
+  /** Reads settings, renders the stored index, then rescans (§5.4). */
+  async load(): Promise<void> {
+    if (!this.#ipc.available()) {
+      return;
+    }
+    this.#watchForChanges();
+    try {
+      this.settings.set(await this.#ipc.invoke('settings:read', undefined));
+    } catch (cause) {
+      this.#report('Could not read your settings', cause);
+      return;
+    }
+
+    const rootPath = this.libraryRoot();
+    if (rootPath !== undefined) {
+      await this.#openIndexed(rootPath);
+    }
+  }
+
+  /** Native folder picker → validate → persist → index → scan (§5.3 steps 1–3). */
+  async chooseRoot(): Promise<void> {
+    this.opening.set(true);
+    try {
+      const { path } = await this.#ipc.invoke('library:choose-root', undefined);
+      if (path !== undefined) {
+        await this.#open(path);
+      }
+    } catch (cause) {
+      this.#report('Could not open the folder picker', cause);
+    } finally {
+      this.opening.set(false);
+    }
+  }
+
+  /** Re-opens a remembered library. */
+  async openRoot(path: string): Promise<void> {
+    this.opening.set(true);
+    try {
+      await this.#open(path);
+    } finally {
+      this.opening.set(false);
+    }
+  }
+
+  async forgetRoot(path: string): Promise<void> {
+    try {
+      const settings = await this.#ipc.invoke('library:forget-root', { path });
+      this.settings.set(settings);
+      const open = this.currentRoot();
+      if (open !== undefined && samePath(open, path)) {
+        this.root.set(undefined);
+        this.store.clear();
+        this.lastRescan.set(undefined);
+      }
+    } catch (cause) {
+      this.#report('Could not update your recent libraries', cause);
+    }
+  }
+
+  /** The **Rescan** action (task 3.8) — incremental, reusing the index. */
+  rescan(): void {
+    this.#startScan({ mode: 'incremental' });
+  }
+
+  /** The **Rebuild index** action (task 3.8) — from scratch, trusting nothing. */
+  rebuild(): void {
+    this.#startScan({ mode: 'rebuild' });
+  }
+
+  /** Per-system rescan (task 3.9) — leaves every other system untouched. */
+  rescanSystem(systemKey: string): void {
+    this.#startScan({ mode: 'incremental', systems: [systemKey] });
+  }
+
+  cancelScan(): void {
+    void this.scan()?.cancel();
+  }
+
+  /**
+   * Writes one game's metadata to `gamelist.xml` (§6, tasks 4.3 and 4.6) —
+   * the seam Phase 6's inline editing and Phase 7's scraper both write through.
+   *
+   * `metadata` is the game's complete new state: a field left out is cleared.
+   * Set `manual` when a person typed it, so a later scrape leaves it alone.
+   * The store updates itself from the `library:patched` event the write
+   * triggers, so nothing here has to rescan.
+   */
+  async saveMetadata(
+    game: IndexedGame | GameRef,
+    metadata: GameMetadata,
+    options: { manual?: boolean } = {},
+  ): Promise<IndexedGame | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+
+    try {
+      const result = await this.#ipc.invoke('library:write-metadata', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+        metadata,
+        ...(options.manual === true ? { manual: true } : {}),
+      });
+      return result.game;
+    } catch (cause) {
+      this.#report('Could not save those details', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Points the app at a different gamelist folder (§6, task 4.5), then rescans
+   * — the metadata every pane shows comes from the files that folder holds.
+   */
+  async setGamelistLocation(location: GamelistLocation): Promise<void> {
+    try {
+      this.settings.set(await this.#ipc.invoke('settings:set-gamelist-location', location));
+      this.rescan();
+    } catch (cause) {
+      this.#report('Could not change where gamelists are kept', cause);
+    }
+  }
+
+  /**
+   * Re-stats a game before the app acts on it (§5.6, task 3.12).
+   *
+   * A game that no longer matches its index entry is flagged in the store and
+   * its system is rescanned, so the mismatch is corrected rather than merely
+   * reported. The caller still gets the truth to act on immediately.
+   */
+  async verify(game: IndexedGame | GameRef): Promise<GameFreshness | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+
+    try {
+      const { freshness } = await this.#ipc.invoke('library:check-game', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+      });
+      if (freshness.stale) {
+        this.store.markStale(game);
+        this.#ipc.log('info', 'Index entry is out of date; rescanning its system', {
+          system: game.system,
+          romPath: game.romPath,
+          state: freshness.state,
+        });
+        this.rescanSystem(game.system);
+      }
+      return freshness;
+    } catch (cause) {
+      this.#report('Could not check that file', cause);
+      return undefined;
+    }
+  }
+
+  async #open(path: string): Promise<void> {
+    try {
+      const { root, settings } = await this.#ipc.invoke('library:open-root', { path });
+      this.root.set(root);
+      this.settings.set(settings);
+      await this.#openIndexed(root.path);
+    } catch (cause) {
+      this.#report('That folder is not a ROM library', cause);
+    }
+  }
+
+  /** §5.4 steps 1–2: render whatever is stored, then rescan behind it. */
+  async #openIndexed(rootPath: string): Promise<void> {
+    const held = this.store.rootPath();
+    if (held !== undefined && !samePath(held, rootPath)) {
+      this.store.clear();
+    }
+    this.lastRescan.set(undefined);
+    this.loading.set(true);
+    try {
+      const { index } = await this.#ipc.invoke('library:read-index', { path: rootPath });
+      this.store.setIndex(index);
+    } catch (cause) {
+      // No index is a normal state, not a failure — the scan below covers it.
+      this.#ipc.log('warn', 'Could not read the library index', { cause: String(cause) });
+    } finally {
+      this.loading.set(false);
+    }
+
+    this.#startScan({ mode: 'incremental' });
+  }
+
+  #startScan(options: { mode: LibraryScanMode; systems?: readonly string[] }): void {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return;
+    }
+    if (this.scanning()) {
+      // One scan at a time: a second walk of the same tree would only slow the
+      // first one down. Watcher-driven scopes are merged into a follow-up.
+      this.#pendingRescan = mergeScopes(this.#pendingRescan, options.systems);
+      return;
+    }
+
+    this.#scanScope = options.systems;
+    const run = this.#tasks.start('library:scan', {
+      rootPath,
+      mode: options.mode,
+      ...(options.systems === undefined ? {} : { systems: options.systems }),
+      ...(this.store.revision() === undefined ? {} : { baseRevision: this.store.revision() }),
+    });
+    this.scan.set(run);
+
+    run.completion.then(
+      (result) => {
+        void this.#applyScan(result as LibraryScanResult).catch((cause: unknown) => {
+          this.#report('Could not apply the scan result', cause);
+        });
+      },
+      (cause: unknown) => {
+        // Cancellation is a normal outcome; the run's own signals carry it.
+        if (!(cause instanceof IpcCallError) || cause.code !== 'cancelled') {
+          this.#ipc.log('warn', 'Library scan did not finish', { cause: String(cause) });
+        }
+        this.#scanScope = undefined;
+        this.#runPending();
+      },
+    );
+  }
+
+  /** §5.4 step 3 — patch in place, or take the whole index when told to. */
+  async #applyScan(result: LibraryScanResult): Promise<void> {
+    const scope = this.#scanScope;
+    this.#scanScope = undefined;
+
+    if (result.index !== undefined) {
+      this.store.setIndex(result.index);
+    } else if (result.diff === undefined || !this.store.applyDiff(result.diff)) {
+      // The renderer's base drifted from the main process's; rather than patch
+      // the wrong thing, ask for the index as it now stands.
+      this.#ipc.log('info', 'Reloading the library index after a revision mismatch', {
+        held: this.store.revision(),
+        expected: result.diff?.baseRevision,
+      });
+      await this.#reloadIndex(result.rootPath);
+    }
+
+    this.store.clearStale(scope);
+    this.lastRescan.set({
+      outcome: result.outcome,
+      summary: result.summary,
+      description: describeChanges(result.summary),
+      durationMs: result.durationMs,
+      scannedAt: result.scannedAt,
+    });
+    this.#runPending();
+  }
+
+  async #reloadIndex(rootPath: string): Promise<void> {
+    try {
+      const { index } = await this.#ipc.invoke('library:read-index', { path: rootPath });
+      this.store.setIndex(index);
+    } catch (cause) {
+      this.#report('Could not read the library index', cause);
+    }
+  }
+
+  /** Task 3.13 — the library changed on disk while the app was open. */
+  #watchForChanges(): void {
+    if (this.#watching) {
+      return;
+    }
+    this.#watching = true;
+    this.#ipc.listen('library:changed', (notice) => {
+      if (!this.#isOpen(notice.rootPath)) {
+        return;
+      }
+      this.#startScan({
+        mode: 'incremental',
+        ...(notice.systems.length === 0 ? {} : { systems: notice.systems }),
+      });
+    });
+
+    // Task 3.10 — a write the app made, already applied to the stored index.
+    this.#ipc.listen('library:patched', (notice) => {
+      if (this.#isOpen(notice.rootPath) && !this.store.applyDiff(notice.diff)) {
+        void this.#reloadIndex(notice.rootPath);
+      }
+    });
+  }
+
+  #isOpen(rootPath: string): boolean {
+    const open = this.currentRoot();
+    return open !== undefined && samePath(open, rootPath);
+  }
+
+  #runPending(): void {
+    const systems = this.#pendingRescan;
+    if (systems === undefined) {
+      return;
+    }
+    this.#pendingRescan = undefined;
+    this.#startScan({ mode: 'incremental', ...(systems.length === 0 ? {} : { systems }) });
+  }
+
+  #report(summary: string, cause: unknown): void {
+    this.#errors.report(
+      summary,
+      cause instanceof IpcCallError
+        ? cause.toIpcError()
+        : { code: 'unknown', message: 'Unexpected failure.' },
+    );
+  }
+}
+
+/**
+ * Folds a scan request into whatever is already queued. An empty list means
+ * "the whole library", so it swallows any narrower scope rather than losing it.
+ */
+function mergeScopes(
+  pending: readonly string[] | undefined,
+  incoming: readonly string[] | undefined,
+): readonly string[] {
+  const next = incoming ?? [];
+  if (pending === undefined) {
+    return next;
+  }
+  return pending.length === 0 || next.length === 0 ? [] : [...new Set([...pending, ...next])];
+}
