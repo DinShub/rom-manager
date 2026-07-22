@@ -1,0 +1,37 @@
+<div class="card__art">
+  @if (artUrl(); as url) {
+    @if (!broken()) {
+      <img
+        class="card__image"
+        [src]="url"
+        [alt]="title()"
+        loading="lazy"
+        decoding="async"
+        draggable="false"
+        (error)="broken.set(true)"
+      />
+    }
+  }
+
+  @if (artUrl() === undefined || broken()) {
+    <!-- Reads as a hole in the wall of covers, which is the point (§4.2). -->
+    <div class="card__placeholder" aria-hidden="true">
+      <i class="pi pi-image"></i>
+      <span>{{ artType() }}</span>
+    </div>
+  }
+
+  <div class="card__flags">
+    @if (favorite()) {
+      <i class="pi pi-star-fill card__flag card__flag--favorite" title="Favorite"></i>
+    }
+    @if (hidden()) {
+      <i class="pi pi-eye-slash card__flag" title="Hidden"></i>
+    }
+    @if (stale()) {
+      <i class="pi pi-exclamation-circle card__flag card__flag--stale" title="Out of date"></i>
+    }
+  </div>
+</div>
+
+<div class="card__title" [title]="title()">{{ title() }}</div>

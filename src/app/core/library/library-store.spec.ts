@@ -146,4 +146,62 @@ describe('LibraryStore', () => {
     expect(store.systems()).toEqual([]);
     expect(store.selectedSystemKey()).toBeUndefined();
   });
+
+  describe('multi-selection (task 5.11)', () => {
+    beforeEach(() => store.selectSystem('snes'));
+
+    it('a plain selection is one game, and the focus', () => {
+      const chrono = game(store, 'Chrono Trigger (USA)');
+      store.selectGame(chrono);
+
+      expect(store.selectionCount()).toBe(1);
+      expect(store.selectedGames().map((g) => g.basename)).toEqual(['Chrono Trigger (USA)']);
+      expect(store.selectedGame()?.basename).toBe('Chrono Trigger (USA)');
+    });
+
+    it('toggles a game into and out of the selection', () => {
+      const chrono = game(store, 'Chrono Trigger (USA)');
+      const mario = game(store, 'Super Mario World (USA)');
+      store.selectGame(chrono);
+      store.toggleGame(mario);
+
+      expect(store.selectionCount()).toBe(2);
+      expect(store.isSelected(mario)).toBe(true);
+
+      store.toggleGame(mario);
+      expect(store.selectionCount()).toBe(1);
+      expect(store.isSelected(mario)).toBe(false);
+      // The focus moved off the de-selected game onto what remains.
+      expect(store.selectedGame()?.basename).toBe('Chrono Trigger (USA)');
+    });
+
+    it('selects a range and remembers which one is focused', () => {
+      const games = store.games();
+      store.selectGames(games, games[0]);
+
+      expect(store.selectionCount()).toBe(games.length);
+      expect(store.selectedGame()?.basename).toBe(games[0]!.basename);
+    });
+
+    it('a new system clears the multi-selection', () => {
+      store.selectGames(store.games());
+      expect(store.selectionCount()).toBeGreaterThan(0);
+
+      store.selectSystem('gba');
+      expect(store.selectionCount()).toBe(0);
+    });
+
+    it('keeps the rest of a multi-selection when a rescan removes one of them', async () => {
+      store.selectSystem('gba');
+      const games = store.games();
+      store.selectGames(games);
+      const before = store.selectionCount();
+
+      fs.removeFile(`${FIXTURE_ROOT}/Roms/gba/Homebrew Demo.zip`);
+      store.applyDiff(diffIndexes(index, await indexOf(fs, 'r2', index)));
+
+      expect(store.selectionCount()).toBe(before - 1);
+      expect(store.selectedGames().some((g) => g.basename === 'Homebrew Demo')).toBe(false);
+    });
+  });
 });

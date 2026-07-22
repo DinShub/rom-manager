@@ -1,0 +1,124 @@
+@if (game(); as selected) {
+  <div class="details">
+    <div class="details__hero">
+      @if (activeSlot(); as slot) {
+        @switch (slot.kind) {
+          @case ('video') {
+            @if (heroUrl(); as url) {
+              <video class="details__media" [src]="url" controls preload="metadata"></video>
+            } @else {
+              <div class="details__novideo"><i class="pi pi-video"></i></div>
+            }
+          }
+          @case ('document') {
+            <button type="button" class="details__manual" (click)="openActive()">
+              <i class="pi pi-file-pdf"></i>
+              <span>Open {{ slot.label }}</span>
+            </button>
+          }
+          @default {
+            @if (heroUrl(); as url) {
+              <img class="details__media" [src]="url" [alt]="title()" decoding="async" />
+            } @else {
+              <div class="details__noart"><i class="pi pi-image"></i></div>
+            }
+          }
+        }
+      } @else {
+        <div class="details__noart">
+          <i class="pi pi-image"></i>
+          <span>No media</span>
+        </div>
+      }
+    </div>
+
+    @if (slots().length > 1) {
+      <div class="details__strip" role="tablist" aria-label="Media">
+        @for (slot of slots(); track slot.type) {
+          <button
+            type="button"
+            class="details__thumb"
+            role="tab"
+            [class.details__thumb--active]="isActive(slot)"
+            [attr.aria-selected]="isActive(slot)"
+            [title]="slot.label"
+            (click)="showSlot(slot)"
+          >
+            @if (slot.kind === 'image' && thumbUrl(slot); as url) {
+              <img [src]="url" [alt]="slot.label" loading="lazy" decoding="async" />
+            } @else {
+              <i
+                class="pi"
+                [class.pi-video]="slot.kind === 'video'"
+                [class.pi-file-pdf]="slot.kind === 'document'"
+                [class.pi-image]="slot.kind === 'image'"
+              ></i>
+            }
+          </button>
+        }
+      </div>
+    }
+
+    <div class="details__body">
+      <header class="details__head">
+        <h2 class="details__title" [title]="title()">{{ title() }}</h2>
+        <div class="details__flags">
+          @if (favorite()) {
+            <p-tag severity="warn" icon="pi pi-star-fill" value="Favorite" />
+          }
+          @if (hidden()) {
+            <p-tag severity="secondary" icon="pi pi-eye-slash" value="Hidden" />
+          }
+        </div>
+      </header>
+
+      @if (subtitle(); as line) {
+        <p class="details__subtitle">{{ line }}</p>
+      }
+
+      @if (stars(); as rating) {
+        <div class="details__rating" [attr.aria-label]="'Rated ' + (rating.full + (rating.half ? 0.5 : 0)) + ' of 5'">
+          @for (star of [0, 1, 2, 3, 4]; track star) {
+            <i
+              class="pi"
+              [class.pi-star-fill]="star < rating.full"
+              [class.pi-star-half-fill]="star === rating.full && rating.half"
+              [class.pi-star]="star > rating.full || (star === rating.full && !rating.half)"
+            ></i>
+          }
+        </div>
+      }
+
+      @if (description(); as text) {
+        <p class="details__desc">{{ text }}</p>
+      }
+
+      @if (metadata().length > 0) {
+        <section class="details__section">
+          <h3>Details</h3>
+          <dl class="details__grid">
+            @for (row of metadata(); track row.label) {
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.value }}</dd>
+            }
+          </dl>
+        </section>
+      }
+
+      <section class="details__section">
+        <h3>Technical</h3>
+        <dl class="details__grid">
+          @for (row of technical(); track row.label) {
+            <dt>{{ row.label }}</dt>
+            <dd [class.details__mono]="row.mono">{{ row.value }}</dd>
+          }
+        </dl>
+      </section>
+    </div>
+  </div>
+} @else {
+  <div class="details__empty">
+    <i class="pi pi-arrow-left"></i>
+    <p>Select a game to see its artwork and details.</p>
+  </div>
+}

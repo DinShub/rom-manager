@@ -1,0 +1,45 @@
+<div class="systems__header">
+  <span class="systems__title">Systems</span>
+  <span class="systems__total">{{ systems().length }}</span>
+</div>
+
+<div class="systems__list" role="listbox" aria-label="Systems">
+  @for (system of systems(); track system.key; let index = $index) {
+    <div
+      #row
+      class="systems__row"
+      role="option"
+      tabindex="0"
+      [class.systems__row--selected]="system.key === selectedKey()"
+      [attr.aria-selected]="system.key === selectedKey()"
+      (click)="select(system)"
+      (keydown)="onKeydown($event, index)"
+    >
+      <div class="systems__row-main">
+        <span class="systems__name" [title]="system.displayName">{{ system.displayName }}</span>
+        <span class="systems__meta">
+          {{ system.gameCount }} {{ system.gameCount === 1 ? 'game' : 'games' }}
+        </span>
+      </div>
+
+      @if (unscrapedCount(system) > 0) {
+        <p-badge
+          class="systems__badge"
+          severity="warn"
+          [value]="unscrapedCount(system).toString()"
+          [title]="unscrapedCount(system) + ' need scraping'"
+        />
+      }
+
+      <button
+        type="button"
+        class="systems__rescan"
+        title="Rescan this system"
+        aria-label="Rescan this system"
+        (click)="rescanSystem(system, $event)"
+      >
+        <i class="pi pi-refresh"></i>
+      </button>
+    </div>
+  }
+</div>

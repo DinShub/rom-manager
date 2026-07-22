@@ -100,6 +100,18 @@ export interface IpcContract {
   };
   /** Writes one game's metadata to `gamelist.xml` and patches the index (§6). */
   'library:write-metadata': { request: GameMetadataWrite; response: GameMetadataResult };
+  /**
+   * Hands a media file to the OS default application — the manual-open action
+   * (§4.3, task 5.13). Restricted to files inside the open library, like every
+   * other path the renderer names.
+   */
+  'media:open-external': { request: { path: string }; response: MediaOpenResult };
+}
+
+/** `error` is the shell's own explanation, worth showing rather than swallowing. */
+export interface MediaOpenResult {
+  readonly opened: boolean;
+  readonly error?: string;
 }
 
 export type RendererLogLevel = 'error' | 'warn' | 'info' | 'debug';
@@ -123,6 +135,7 @@ export const IPC_CHANNELS = [
   'library:read-index',
   'library:check-game',
   'library:write-metadata',
+  'media:open-external',
 ] as const satisfies readonly IpcChannel[];
 
 /**

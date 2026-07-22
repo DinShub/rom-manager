@@ -12,6 +12,8 @@ import { watchLibrary } from './library/watcher';
 import type { LibraryWatcher } from './library/watcher';
 import { createLogger } from './logger';
 import type { Logger } from './logger';
+import { registerMediaScheme, serveMedia, setMediaRoot } from './media/protocol';
+import { ThumbnailCache } from './media/thumbnails';
 import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
@@ -83,6 +85,9 @@ function createWindow(): BrowserWindow {
  * decides what to do about a change — the main process only reports it.
  */
 async function startWatching(rootPath: string, settings: SettingsStore): Promise<void> {
+  // The open library is also the only place media may be served from (5.6).
+  setMediaRoot(rootPath);
+
   if (watcher !== undefined && samePath(watcher.rootPath, rootPath)) {
     return;
   }
@@ -121,6 +126,7 @@ function bootstrap(): void {
 
   const settings = new SettingsStore(app.getPath('userData'), logger);
   const indexes = new IndexStore(app.getPath('userData'), logger);
+  serveMedia({ logger, thumbnails: new ThumbnailCache(app.getPath('userData'), logger) });
   const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, (rootPath, diff) =>
     broadcast('library:patched', { rootPath, diff }),
   );
@@ -142,6 +148,10 @@ function bootstrap(): void {
     }
   });
 }
+
+// Privileged schemes have to be declared before the app is ready, so this runs
+// at import time rather than in `bootstrap`.
+registerMediaScheme();
 
 // One library, one index writer: a second instance would race the first.
 if (!app.requestSingleInstanceLock()) {

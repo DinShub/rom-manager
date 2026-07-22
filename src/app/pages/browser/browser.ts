@@ -1,0 +1,117 @@
+import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
+import { ButtonModule } from 'primeng/button';
+import { ProgressBarModule } from 'primeng/progressbar';
+import { TagModule } from 'primeng/tag';
+
+import { LibraryService } from '../../core/library/library.service';
+import { LibraryStore } from '../../core/library/library-store';
+import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
+import { DetailsPane } from './details-pane/details-pane';
+import { GameGrid } from './game-grid/game-grid';
+import { PaneResizer } from './pane-resizer/pane-resizer';
+import { SystemList } from './system-list/system-list';
+
+/**
+ * The three-pane browser (§4, Phase 5).
+ *
+ * This is the shell: a resizable split holding the three panes (task 5.1), a
+ * header carrying the library-wide actions the old panel had, and the wiring
+ * that lets focus cross from one pane to the next (task 5.17). Everything that
+ * makes a decision about *data* lives in `LibraryStore` and the pure view
+ * helpers; this component only lays things out and passes focus around.
+ */
+@Component({
+  selector: 'app-browser',
+  imports: [
+    ButtonModule,
+    DetailsPane,
+    GameGrid,
+    PaneResizer,
+    ProgressBarModule,
+    SystemList,
+    TagModule,
+  ],
+  templateUrl: './browser.html',
+  styleUrl: './browser.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export default class Browser {
+  readonly library = inject(LibraryService);
+  readonly store = inject(LibraryStore);
+  readonly #preferences = inject(ViewPreferencesService);
+
+  readonly grid = viewChild<GameGrid>(GameGrid);
+  readonly systemList = viewChild<SystemList>(SystemList);
+
+  constructor() {
+    // §5.4: read settings, render the stored index, then rescan behind it. Safe
+    // to call more than once — the service no-ops when a scan is already live.
+    void this.library.load();
+  }
+
+  readonly leftWidth = this.#preferences.leftPaneWidth;
+  readonly rightWidth = this.#preferences.rightPaneWidth;
+
+  readonly hasLibrary = computed(
+    () => this.library.currentRoot() !== undefined || this.store.loaded(),
+  );
+  readonly rescan = this.library.lastRescan;
+
+  readonly scanRun = this.library.scan;
+  readonly firstScan = this.library.firstScan;
+  readonly scanning = this.library.scanning;
+
+  /** A subtle spinner for a background rescan, a real bar only for a first scan (3.7). */
+  readonly showProgressBar = computed(() => this.firstScan());
+  readonly showSpinner = computed(() => this.scanning() && !this.firstScan());
+
+  /** The "what changed" line, only worth showing when something did (3.7). */
+  readonly changeSummary = computed(() => {
+    const report = this.rescan();
+    return report === undefined || !report.summary.changed ? undefined : report.description;
+  });
+
+  // Deltas are applied straight to the current width, which the preferences
+  // service clamps. Dragging past a limit simply pins there and releases on the
+  // first move back — no hidden accumulator to unwind, which is what a resizer
+  // that tracks the pointer is supposed to feel like.
+  resizeLeft(delta: number): void {
+    this.#preferences.setPaneWidths({ left: this.leftWidth() + delta });
+  }
+
+  resizeRight(delta: number): void {
+    this.#preferences.setPaneWidths({ right: this.rightWidth() + delta });
+  }
+
+  resetLeft(): void {
+    this.#preferences.setPaneWidths({ left: PANE_LIMITS.left.initial });
+  }
+
+  resetRight(): void {
+    this.#preferences.setPaneWidths({ right: PANE_LIMITS.right.initial });
+  }
+
+  focusGrid(): void {
+    this.grid()?.focus();
+  }
+
+  focusSystems(): void {
+    this.systemList()?.focus();
+  }
+
+  choose(): void {
+    void this.library.chooseRoot();
+  }
+
+  runRescan(): void {
+    this.library.rescan();
+  }
+
+  rebuild(): void {
+    this.library.rebuild();
+  }
+
+  cancel(): void {
+    this.library.cancelScan();
+  }
+}

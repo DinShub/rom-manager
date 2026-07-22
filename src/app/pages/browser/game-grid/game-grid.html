@@ -1,0 +1,121 @@
+<div class="grid__toolbar">
+  <p-iconfield class="grid__search">
+    <p-inputicon class="pi pi-search" />
+    <input
+      #searchInput
+      pInputText
+      type="search"
+      placeholder="Search name or file…"
+      aria-label="Search games"
+      [value]="search()"
+      (input)="search.set($any($event.target).value)"
+      (keydown.escape)="search.set('')"
+    />
+  </p-iconfield>
+
+  <p-select
+    class="grid__select"
+    [options]="artOptions"
+    [ngModel]="artType()"
+    (ngModelChange)="setArtType($event)"
+    optionLabel="label"
+    optionValue="value"
+    appendTo="body"
+    ariaLabel="Artwork shown on tiles"
+  />
+
+  <p-select
+    class="grid__select"
+    [options]="sortOptions"
+    [ngModel]="sort()"
+    (ngModelChange)="setSort($event)"
+    optionLabel="label"
+    optionValue="value"
+    appendTo="body"
+    ariaLabel="Sort order"
+  />
+
+  <div class="grid__filters" role="group" aria-label="Filters">
+    @for (option of filterOptions; track option.value) {
+      <p-button
+        size="small"
+        severity="secondary"
+        [label]="option.label"
+        [outlined]="!isFilterActive(option.value)"
+        [attr.aria-pressed]="isFilterActive(option.value)"
+        (onClick)="toggleFilter(option.value)"
+      />
+    }
+  </div>
+
+  <span class="grid__count">
+    @if (filtered()) {
+      {{ games().length }} of {{ allGames().length }}
+    } @else {
+      {{ allGames().length }} {{ allGames().length === 1 ? 'game' : 'games' }}
+    }
+    @if (selectionCount() > 1) {
+      <span class="grid__selection">· {{ selectionCount() }} selected</span>
+    }
+  </span>
+</div>
+
+<div
+  #scroll
+  class="grid__scroll"
+  tabindex="0"
+  role="listbox"
+  aria-label="Games"
+  [attr.aria-multiselectable]="true"
+  (scroll)="onScroll()"
+  (keydown)="onKeydown($event)"
+>
+  @if (system() === undefined) {
+    <div class="grid__empty">
+      <i class="pi pi-th-large"></i>
+      <p>Pick a system on the left to see its games.</p>
+    </div>
+  } @else if (allGames().length === 0) {
+    <div class="grid__empty">
+      <i class="pi pi-inbox"></i>
+      <p>{{ system()!.displayName }} has no ROMs the app can see.</p>
+    </div>
+  } @else if (games().length === 0) {
+    <div class="grid__empty">
+      <i class="pi pi-filter-slash"></i>
+      <p>No games match the search and filters.</p>
+      <p-button label="Clear" size="small" [text]="true" (onClick)="clearQuery()" />
+    </div>
+  } @else {
+    <!-- The spacer carries the full height so the scrollbar tells the truth;
+         only the rows in `rows()` exist as elements (task 5.4). -->
+    <div class="grid__canvas" [style.height.px]="geometry().totalHeight">
+      <div class="grid__rows" [style.transform]="'translateY(' + range().offsetY + 'px)'">
+        @for (row of rows(); track row.index) {
+          <div
+            class="grid__row"
+            [style.grid-template-columns]="'repeat(' + geometry().columns + ', minmax(0, 1fr))'"
+            [style.height.px]="tileHeight"
+            [style.margin-bottom.px]="gap"
+            [style.gap.px]="gap"
+          >
+            @for (entry of row.games; track entry.game.romPath) {
+              <app-game-card
+                role="option"
+                [attr.aria-selected]="isSelected(entry.game)"
+                [game]="entry.game"
+                [artType]="artType()"
+                [thumbnailSize]="thumbnailSize"
+                [selected]="isSelected(entry.game)"
+                [focused]="focusedIndex() === entry.index"
+                [stale]="isStale(entry.game)"
+                (click)="onCardClick(entry.index, $event)"
+                (dblclick)="openDetails.emit()"
+              />
+            }
+          </div>
+        }
+      </div>
+    </div>
+  }
+</div>

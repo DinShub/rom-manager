@@ -25,6 +25,7 @@ export class LibraryStore {
   readonly #index = signal<LibraryIndex | undefined>(undefined);
   readonly #selectedSystem = signal<string | undefined>(undefined);
   readonly #selectedGame = signal<string | undefined>(undefined);
+  readonly #selectedGames = signal<ReadonlySet<string>>(new Set<string>());
   readonly #stale = signal<ReadonlySet<string>>(new Set<string>());
 
   readonly index = this.#index.asReadonly();
@@ -53,6 +54,18 @@ export class LibraryStore {
     const key = this.#selectedGame();
     return key === undefined ? undefined : this.games().find((game) => gameKey(game) === key);
   });
+
+  /**
+   * Multi-selection (task 5.11), which the batch actions of Phases 7 and 9 act
+   * on. `selectedGame` remains the one the details pane shows: a selection of
+   * forty games still has exactly one of them under the cursor.
+   */
+  readonly selectedGameKeys = this.#selectedGames.asReadonly();
+  readonly selectedGames = computed<readonly IndexedGame[]>(() => {
+    const keys = this.#selectedGames();
+    return keys.size === 0 ? [] : this.games().filter((game) => keys.has(gameKey(game)));
+  });
+  readonly selectionCount = computed(() => this.#selectedGames().size);
 
   /** Games known to disagree with the disk, until a rescan settles it (§5.6). */
   readonly staleGames = this.#stale.asReadonly();
@@ -138,17 +151,56 @@ export class LibraryStore {
     if (systemKey !== this.#selectedSystem()) {
       this.#selectedSystem.set(systemKey);
       this.#selectedGame.set(undefined);
+      this.#selectedGames.set(new Set<string>());
     }
   }
 
+  /** A plain click: this game alone, and the anchor for a later shift-click. */
   selectGame(game: IndexedGame | GameRef | undefined): void {
-    this.#selectedGame.set(game === undefined ? undefined : gameKey(game));
+    if (game === undefined) {
+      this.#selectedGame.set(undefined);
+      this.#selectedGames.set(new Set<string>());
+      return;
+    }
+    const key = gameKey(game);
+    this.#selectedGame.set(key);
+    this.#selectedGames.set(new Set([key]));
+  }
+
+  /** Ctrl-click: adds to or removes from the selection, and takes the focus. */
+  toggleGame(game: IndexedGame | GameRef): void {
+    const key = gameKey(game);
+    const next = new Set(this.#selectedGames());
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
+    this.#selectedGames.set(next);
+    // Removing the focused game leaves the pane showing whatever is still
+    // selected, rather than details for something no longer in the selection.
+    this.#selectedGame.set(next.has(key) ? key : [...next].at(-1));
+  }
+
+  /**
+   * Shift-click and Ctrl+A: the caller supplies the games, because only the
+   * grid knows what the current search and sort made contiguous.
+   */
+  selectGames(games: readonly (IndexedGame | GameRef)[], focused?: IndexedGame | GameRef): void {
+    this.#selectedGames.set(new Set(games.map(gameKey)));
+    const focus = focused ?? games.at(-1);
+    this.#selectedGame.set(focus === undefined ? undefined : gameKey(focus));
+  }
+
+  isSelected(game: IndexedGame | GameRef): boolean {
+    return this.#selectedGames().has(gameKey(game));
   }
 
   clear(): void {
     this.#index.set(undefined);
     this.#selectedSystem.set(undefined);
     this.#selectedGame.set(undefined);
+    this.#selectedGames.set(new Set<string>());
     this.#stale.set(new Set<string>());
   }
 
@@ -161,10 +213,21 @@ export class LibraryStore {
     if (this.#selectedSystem() !== undefined && this.selectedSystem() === undefined) {
       this.#selectedSystem.set(undefined);
       this.#selectedGame.set(undefined);
+      this.#selectedGames.set(new Set<string>());
       return;
     }
     if (this.#selectedGame() !== undefined && this.selectedGame() === undefined) {
       this.#selectedGame.set(undefined);
+    }
+
+    // A multi-selection loses only the entries that were actually removed —
+    // a rescan that deletes one game of forty must not clear the other 39.
+    const selected = this.#selectedGames();
+    if (selected.size > 0) {
+      const present = new Set(this.games().map(gameKey));
+      if ([...selected].some((key) => !present.has(key))) {
+        this.#selectedGames.set(new Set([...selected].filter((key) => present.has(key))));
+      }
     }
   }
 }

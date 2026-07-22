@@ -14,7 +14,10 @@ import path from 'node:path';
 
 let counter = 0;
 
-export async function writeFileAtomic(filePath: string, contents: string): Promise<void> {
+export async function writeFileAtomic(
+  filePath: string,
+  contents: string | Uint8Array,
+): Promise<void> {
   const directory = path.dirname(filePath);
   await mkdir(directory, { recursive: true });
 

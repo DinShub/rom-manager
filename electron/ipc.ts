@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron';
 
 import type {
@@ -22,6 +22,7 @@ import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { GamelistStore } from './library/gamelist-store';
 import type { IndexStore } from './library/index-store';
 import { openLibraryRoot } from './library/root';
+import { isInsideMediaRoot } from './media/protocol';
 import type { Logger } from './logger';
 import type { SettingsStore } from './settings-store';
 
@@ -271,5 +272,24 @@ export function registerIpcHandlers({
       metadata: request.metadata,
       manual: request.manual === true,
     });
+  });
+
+  handle(logger, 'media:open-external', async (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
+      throw invalidRequest('media:open-external requires a path.');
+    }
+    // Same rule as the media protocol: the renderer may name files inside the
+    // open library and nowhere else. Handing an arbitrary path to the shell is
+    // how a manual-open action becomes an execute-anything action.
+    if (!isInsideMediaRoot(request.path)) {
+      throw invalidRequest('That file is not inside the open library.');
+    }
+
+    const error = await shell.openPath(request.path);
+    if (error !== '') {
+      logger.warn('The shell refused to open a file', { path: request.path, error });
+      return { opened: false, error };
+    }
+    return { opened: true };
   });
 }
