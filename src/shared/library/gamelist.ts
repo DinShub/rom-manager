@@ -1,0 +1,473 @@
+import type { GameMetadata } from './model';
+import { pathKey, stemOf } from './paths';
+import {
+  childElements,
+  firstChildElement,
+  parseXml,
+  serializeXml,
+  textOf,
+  withChildren,
+  xmlElement,
+  xmlText,
+} from './xml';
+import type { XmlDocument, XmlElement, XmlNode } from './xml';
+
+/**
+ * `gamelist.xml` ⇄ `GameMetadata` (§6, tasks 4.1, 4.3, 4.4, 4.6).
+ *
+ * Two rules shape everything here:
+ *
+ * 1. **Nothing is dropped.** A gamelist is shared with ES-DE and with whatever
+ *    else the user runs. Elements this app does not know — `<folder>` entries,
+ *    `<alternativeEmulator>`, a rival scraper's private fields — are carried
+ *    from the file that was read to the file that is written, untouched.
+ * 2. **Empty is absent.** A field with no value is omitted rather than written
+ *    as an empty element, so a gamelist ROM Manager wrote reads the same way
+ *    ES-DE's does.
+ */
+
+const GAMELIST_ROOT_ELEMENT = 'gameList';
+const GAMELIST_GAME_ELEMENT = 'game';
+const GAMELIST_PATH_ELEMENT = 'path';
+
+/**
+ * Where the hand-edited field list lives (§3, task 4.6).
+ *
+ * An extra element rather than a comment: comments are the first thing a
+ * rewriting tool throws away, and this has to survive ES-DE opening the file.
+ * The prefix keeps it from ever colliding with an ES-DE field.
+ */
+const GAMELIST_MANUAL_ELEMENT = 'rommanager-manual';
+
+type MetadataField = keyof Omit<GameMetadata, 'manualFields'>;
+
+/**
+ * How each field is written and read back. `text` covers everything ES-DE
+ * stores as a plain string, including `releasedate`, which is kept verbatim
+ * rather than parsed into a date it would only have to become again.
+ */
+type FieldKind = 'text' | 'boolean' | 'rating' | 'count';
+
+/**
+ * Every field, in the order ES-DE writes them, with the one fact that decides
+ * how it is parsed and formatted. New elements are appended in this order;
+ * elements already in the file keep their place, so a hand-ordered gamelist
+ * stays hand-ordered. The element name is the field name.
+ *
+ * One table rather than a set per kind: `satisfies` makes a field added to
+ * `GameMetadata` and forgotten here a compile error, where a missing entry in
+ * a membership list would instead read a boolean as the string `'true'` and
+ * drop it on the next write, silently, in the one file that must lose nothing.
+ */
+const FIELD_KINDS = {
+  name: 'text',
+  sortname: 'text',
+  desc: 'text',
+  rating: 'rating',
+  releasedate: 'text',
+  developer: 'text',
+  publisher: 'text',
+  genre: 'text',
+  players: 'text',
+  favorite: 'boolean',
+  hidden: 'boolean',
+  kidgame: 'boolean',
+  playcount: 'count',
+  lastplayed: 'text',
+} as const satisfies Record<MetadataField, FieldKind>;
+
+const METADATA_FIELDS = Object.keys(FIELD_KINDS) as readonly MetadataField[];
+
+const KNOWN_FIELDS = new Set<string>(METADATA_FIELDS);
+
+/** Every element the writer manages; anything else in a `<game>` is preserved. */
+const MANAGED_ELEMENTS = new Set<string>([
+  GAMELIST_PATH_ELEMENT,
+  ...METADATA_FIELDS,
+  GAMELIST_MANUAL_ELEMENT,
+]);
+
+/** One `<game>` from the file, joined to a ROM by `basename` (§2.2). */
+export interface GamelistEntry {
+  /** `<path>` exactly as written, e.g. `./Golden Sun (USA, Europe).gba`. */
+  readonly path: string;
+  /** The file name of `path` without its extension — the join key. */
+  readonly basename: string;
+  readonly metadata: GameMetadata;
+}
+
+export interface ParsedGamelist {
+  /** In file order. Entries without a `<path>` are skipped, never dropped. */
+  readonly entries: readonly GamelistEntry[];
+  /** The whole file, so a later write can preserve what it does not understand. */
+  readonly document: XmlDocument;
+  /**
+   * True when the file is not well-formed XML, or its root is not `<gameList>`.
+   * The entries that were recovered are still usable; a write starts from a
+   * fresh document, and the `.bak` keeps whatever the file used to be.
+   */
+  readonly malformed: boolean;
+}
+
+/**
+ * The `<gameList>` element, which is not always the first thing in the file.
+ *
+ * ES-DE writes `<alternativeEmulator>` *before* it, as a second root — invalid
+ * XML by the letter, and present in half the gamelists of the reference
+ * library. Taking the first element as the root would read every one of those
+ * as "not a gamelist" and quietly lose a console's metadata.
+ */
+function gamelistRootOf(document: XmlDocument): XmlElement | undefined {
+  return document.nodes.find(
+    (node): node is XmlElement => node.kind === 'element' && node.name === GAMELIST_ROOT_ELEMENT,
+  );
+}
+
+/**
+ * How the file being edited is laid out. ES-DE writes tabs and, on Windows,
+ * CRLF; matching whatever is already there keeps an edit to one game from
+ * showing up as a rewrite of the whole file in a diff or a sync tool.
+ */
+export interface GamelistStyle {
+  readonly indent: string;
+  readonly newline: string;
+}
+
+/** What ES-DE itself writes — the starting point for a file that has none. */
+export const ES_DE_GAMELIST_STYLE: GamelistStyle = { indent: '\t', newline: '\r\n' };
+
+export function detectGamelistStyle(text: string | undefined): GamelistStyle {
+  if (text === undefined || text === '') {
+    return ES_DE_GAMELIST_STYLE;
+  }
+  const indent = /\n([ \t]+)</.exec(text)?.[1];
+  return {
+    indent: indent === undefined ? ES_DE_GAMELIST_STYLE.indent : indent,
+    newline: text.includes('\r\n') ? '\r\n' : '\n',
+  };
+}
+
+/**
+ * Reads a gamelist (task 4.1). Never throws: the worst a file can do is
+ * produce no entries and a `malformed` flag.
+ */
+export function parseGamelist(text: string): ParsedGamelist {
+  const document = parseXml(text);
+  const root = gamelistRootOf(document);
+  if (root === undefined) {
+    return { entries: [], document, malformed: true };
+  }
+
+  const entries: GamelistEntry[] = [];
+  for (const game of childElements(root, GAMELIST_GAME_ELEMENT)) {
+    const entry = readGameElement(game);
+    if (entry !== undefined) {
+      entries.push(entry);
+    }
+  }
+  return { entries, document, malformed: document.malformed };
+}
+
+/** One `<game>` element → an entry, or `undefined` when it has no `<path>`. */
+function readGameElement(game: XmlElement): GamelistEntry | undefined {
+  const identity = identify(game);
+  return identity === undefined ? undefined : { ...identity, metadata: readMetadata(game) };
+}
+
+/**
+ * Just enough of a `<game>` to recognise it. The write path matches thousands
+ * of existing entries against a handful of writes, and parsing every field of
+ * every one of them only to throw the result away is the bulk of that work.
+ */
+function identify(game: XmlElement): Pick<GamelistEntry, 'path' | 'basename'> | undefined {
+  const element = firstChildElement(game, GAMELIST_PATH_ELEMENT);
+  const path = element === undefined ? '' : textOf(element).trim();
+  return path === '' ? undefined : { path, basename: stemOf(path) };
+}
+
+/** The known fields of a `<game>` element. Unreadable values are left absent. */
+function readMetadata(game: XmlElement): GameMetadata {
+  const metadata: Record<string, unknown> = {};
+
+  for (const field of METADATA_FIELDS) {
+    const element = firstChildElement(game, field);
+    if (element === undefined) {
+      continue;
+    }
+    const raw = textOf(element).trim();
+    if (raw === '') {
+      continue;
+    }
+
+    switch (FIELD_KINDS[field]) {
+      case 'boolean': {
+        const value = raw.toLowerCase();
+        if (value === 'true' || value === 'false') {
+          metadata[field] = value === 'true';
+        }
+        break;
+      }
+      case 'rating': {
+        const value = Number.parseFloat(raw);
+        if (Number.isFinite(value)) {
+          metadata[field] = clampRating(value);
+        }
+        break;
+      }
+      case 'count': {
+        const value = Number.parseFloat(raw);
+        if (Number.isFinite(value)) {
+          metadata[field] = Math.max(0, Math.round(value));
+        }
+        break;
+      }
+      case 'text':
+        metadata[field] = raw;
+        break;
+    }
+  }
+
+  const manual = firstChildElement(game, GAMELIST_MANUAL_ELEMENT);
+  const manualFields = manual === undefined ? [] : knownFields(textOf(manual).split(','));
+  if (manualFields.length > 0) {
+    metadata['manualFields'] = manualFields;
+  }
+
+  return metadata as GameMetadata;
+}
+
+/** Field names this build knows, trimmed and de-duplicated, order preserved. */
+function knownFields(fields: readonly string[]): MetadataField[] {
+  return [...new Set(fields.map((field) => field.trim()))].filter((field): field is MetadataField =>
+    KNOWN_FIELDS.has(field),
+  );
+}
+
+/** What a write puts into the file for one game. */
+export interface GamelistWrite {
+  /** The ROM's file name, relative to the system's ROM folder. */
+  readonly fileName: string;
+  /** Replaces the known fields wholesale; absent fields are removed (§6). */
+  readonly metadata: GameMetadata;
+}
+
+/**
+ * Folds writes into a document, preserving everything else (tasks 4.3, 4.4).
+ *
+ * Existing `<game>` elements are matched by `<path>` first and by basename
+ * second. Basename alone would be the natural key (§2.2) and handles the case
+ * that matters — a ROM re-encoded from `.zip` to `.gba` is the same game, and
+ * duplicating its entry would be worse than updating it. But a disc image is
+ * commonly a `.cue` and a `.bin` of the same name, each with its own entry, so
+ * an exact path wins when there is one.
+ *
+ * Anything the file holds that is not a managed element of a written game is
+ * carried through untouched: `<folder>` entries, comments, `<alternativeEmulator>`,
+ * and fields belonging to other tools.
+ */
+export function applyGamelistWrites(
+  document: XmlDocument,
+  writes: readonly GamelistWrite[],
+): XmlDocument {
+  // A document with no `<gameList>` is not repaired in place — grafting one
+  // onto whatever else is there would make it worse — so the write starts
+  // fresh, and the `.bak` keeps the original.
+  const base = gamelistRootOf(document) === undefined ? emptyGamelistDocument() : document;
+  const root = gamelistRootOf(base) ?? xmlElement(GAMELIST_ROOT_ELEMENT);
+  const match = new WriteMatcher(writes);
+
+  const updated: XmlNode[] = [];
+  for (const child of root.children) {
+    if (child.kind !== 'element' || child.name !== GAMELIST_GAME_ELEMENT) {
+      updated.push(child);
+      continue;
+    }
+    const entry = identify(child);
+    const write = entry === undefined ? undefined : match.take(entry);
+    updated.push(write === undefined ? child : writeGameElement(child, write));
+  }
+
+  // Whatever is left had no `<game>` of its own yet.
+  for (const write of match.remaining()) {
+    updated.push(writeGameElement(undefined, write));
+  }
+
+  const nextRoot = withChildren(root, updated);
+  // Anything ES-DE put before `<gameList>` stays in front of it.
+  return {
+    nodes: base.nodes.map((node) => (node === root ? nextRoot : node)),
+    malformed: false,
+  };
+}
+
+/** Serialises a gamelist in the style of the file it came from. */
+export function serializeGamelist(
+  document: XmlDocument,
+  style: GamelistStyle = ES_DE_GAMELIST_STYLE,
+): string {
+  return serializeXml(document, style);
+}
+
+/** An empty, well-formed gamelist — the starting point for a system with none. */
+export function emptyGamelistDocument(): XmlDocument {
+  return {
+    nodes: [{ kind: 'raw', text: '<?xml version="1.0"?>' }, xmlElement(GAMELIST_ROOT_ELEMENT)],
+    malformed: false,
+  };
+}
+
+/** `<path>` is always relative to the system's ROM folder, prefixed `./` (§6). */
+export function gamelistPathValue(fileName: string): string {
+  return `./${fileName.replace(/^[.][\\/]/, '').replace(/\\/g, '/')}`;
+}
+
+/**
+ * The fields whose value differs between two versions of a game's metadata.
+ * `manualFields` itself is bookkeeping, not a field, so it never counts.
+ */
+export function changedFields(
+  previous: GameMetadata,
+  next: GameMetadata,
+): readonly MetadataField[] {
+  return METADATA_FIELDS.filter((field) => previous[field] !== next[field]);
+}
+
+/**
+ * Records which fields the user set by hand (task 4.6).
+ *
+ * Phase 7's fill-gaps merge policy (§7.5) has to know what it must not touch,
+ * and a scraper cannot tell a value it wrote last week from one the user typed.
+ * So an edit says so at the moment it happens, and the flag rides along in the
+ * gamelist from then on.
+ */
+export function markManualFields(previous: GameMetadata, next: GameMetadata): string[] | undefined {
+  const marked = [...new Set([...(previous.manualFields ?? []), ...changedFields(previous, next)])]
+    // A field edited back to empty is no longer protecting anything.
+    .filter((field) => next[field as MetadataField] !== undefined)
+    .sort();
+  return marked.length === 0 ? undefined : marked;
+}
+
+/**
+ * Pairs writes with the `<game>` elements already in the file, exact path
+ * first, then basename — and only once each, so two entries sharing a basename
+ * cannot both consume the same write.
+ */
+class WriteMatcher {
+  /** Emptied as writes are claimed; what is left needs a new `<game>`. */
+  readonly #open: (GamelistWrite | undefined)[];
+  readonly #byPath = new Map<string, number>();
+  /** `undefined` marks a basename more than one write claims — too ambiguous. */
+  readonly #byBasename = new Map<string, number | undefined>();
+
+  constructor(writes: readonly GamelistWrite[]) {
+    this.#open = [...writes];
+    writes.forEach((write, index) => {
+      this.#byPath.set(comparablePath(gamelistPathValue(write.fileName)), index);
+      const basename = stemOf(write.fileName).toLowerCase();
+      this.#byBasename.set(basename, this.#byBasename.has(basename) ? undefined : index);
+    });
+  }
+
+  take(entry: Pick<GamelistEntry, 'path' | 'basename'>): GamelistWrite | undefined {
+    const exact = this.#byPath.get(comparablePath(entry.path));
+    const index =
+      exact !== undefined && this.#open[exact] !== undefined
+        ? exact
+        : this.#byBasename.get(entry.basename.toLowerCase());
+    if (index === undefined) {
+      return undefined;
+    }
+    const write = this.#open[index];
+    this.#open[index] = undefined;
+    return write;
+  }
+
+  /** The writes no existing entry claimed, in the order they were given. */
+  remaining(): GamelistWrite[] {
+    return this.#open.filter((write): write is GamelistWrite => write !== undefined);
+  }
+}
+
+/** `<path>` values compared the way Windows compares file names. */
+function comparablePath(path: string): string {
+  return pathKey(path).replace(/^\.\//, '');
+}
+
+/** Writes one `<game>`, keeping every element the writer does not manage. */
+function writeGameElement(existing: XmlElement | undefined, write: GamelistWrite): XmlElement {
+  const values = new Map<string, string>();
+  values.set(GAMELIST_PATH_ELEMENT, gamelistPathValue(write.fileName));
+  for (const field of METADATA_FIELDS) {
+    const value = formatField(field, write.metadata[field]);
+    if (value !== undefined) {
+      values.set(field, value);
+    }
+  }
+  const manual = knownFields(write.metadata.manualFields ?? []);
+  if (manual.length > 0) {
+    values.set(GAMELIST_MANUAL_ELEMENT, manual.join(','));
+  }
+
+  const children: XmlNode[] = [];
+  for (const child of existing?.children ?? []) {
+    if (child.kind === 'text') {
+      continue; // layout between elements; the serialiser re-creates it
+    }
+    if (child.kind !== 'element' || !MANAGED_ELEMENTS.has(child.name)) {
+      children.push(child); // an element (or comment) that is not ours to touch
+      continue;
+    }
+    const value = values.get(child.name);
+    if (value !== undefined) {
+      // Keep the element — and its attributes — where the file had it. A field
+      // whose value has not changed keeps its exact contents too: descriptions
+      // are written across several lines, and editing a game's rating is no
+      // reason to reflow its description or unwrap its CDATA.
+      values.delete(child.name);
+      children.push(textOf(child).trim() === value ? child : withChildren(child, [xmlText(value)]));
+    }
+    // Otherwise the field is now empty, and an empty field is no element (§6).
+  }
+
+  for (const [name, value] of values) {
+    children.push(xmlElement(name, [xmlText(value)]));
+  }
+
+  return existing === undefined
+    ? xmlElement(GAMELIST_GAME_ELEMENT, children)
+    : withChildren(existing, children);
+}
+
+/**
+ * `unknown` rather than the field's own type on purpose: the values reaching
+ * here have crossed IPC from the renderer, and the handler only checks that
+ * `metadata` is an object. A field of the wrong type is dropped, not written.
+ */
+function formatField(field: MetadataField, value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  switch (FIELD_KINDS[field]) {
+    case 'boolean':
+      // `false` is written only when the file said so — it is the default, and
+      // an omitted flag and a false one mean the same thing to ES-DE.
+      return value === true ? 'true' : value === false ? 'false' : undefined;
+    case 'rating':
+      return typeof value === 'number' && Number.isFinite(value)
+        ? String(Number(clampRating(value).toFixed(6)))
+        : undefined;
+    case 'count':
+      return typeof value === 'number' && Number.isFinite(value) && value > 0
+        ? String(Math.round(value))
+        : undefined;
+    case 'text': {
+      const text = typeof value === 'string' ? value.trim() : '';
+      return text === '' ? undefined : text;
+    }
+  }
+}
+
+function clampRating(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}

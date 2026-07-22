@@ -1,0 +1,161 @@
+import type { IpcError } from '../../src/shared/ipc/errors';
+import type { LibraryWriteFs } from '../../src/shared/library/fs';
+import { markManualFields } from '../../src/shared/library/gamelist';
+import { readSystemGamelist, writeSystemGamelist } from '../../src/shared/library/gamelist-io';
+import { libraryLayout } from '../../src/shared/library/layout';
+import type { LibraryDiff } from '../../src/shared/library/diff';
+import { findGame } from '../../src/shared/library/library-index';
+import type { IndexedGame } from '../../src/shared/library/library-index';
+import type { GameMetadata } from '../../src/shared/library/model';
+import { fileNameOf } from '../../src/shared/library/paths';
+import { deriveScrapeState } from '../../src/shared/library/scrape-state';
+import type { Logger } from '../logger';
+import type { SettingsStore } from '../settings-store';
+import type { IndexStore } from './index-store';
+
+/**
+ * The one place `gamelist.xml` is written (§6, tasks 4.3 and 4.6).
+ *
+ * Everything that will ever change a game's metadata — inline editing (6.1),
+ * flags (6.3), a scrape (7.16) — goes through here, so the rules that make a
+ * write safe live in one file rather than in each feature: read the existing
+ * file first so nothing another tool wrote is lost, keep a `.bak`, then hand
+ * the caller the index entry the write produced.
+ *
+ * Writes are queued. Two edits landing together would otherwise both read the
+ * same file, and the second would write back a document that never saw the
+ * first — the classic lost update, on a file the user cares about.
+ */
+export class GamelistStore {
+  readonly #fs: LibraryWriteFs;
+  readonly #indexes: IndexStore;
+  readonly #settings: SettingsStore;
+  readonly #logger: Logger;
+  readonly #onPatched: (rootPath: string, diff: LibraryDiff) => void;
+  #queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    fs: LibraryWriteFs,
+    indexes: IndexStore,
+    settings: SettingsStore,
+    logger: Logger,
+    /** Tells the renderer what changed (task 3.10); injected so this stays
+     * free of the IPC layer, which is what lets a task runner call it too. */
+    onPatched: (rootPath: string, diff: LibraryDiff) => void,
+  ) {
+    this.#fs = fs;
+    this.#indexes = indexes;
+    this.#settings = settings;
+    this.#logger = logger.child('gamelist');
+    this.#onPatched = onPatched;
+  }
+
+  /**
+   * Replaces one game's metadata. The caller sends the complete new set of
+   * fields — a field it leaves out is a field the user cleared (§6).
+   */
+  async writeMetadata(request: WriteMetadataRequest): Promise<WriteMetadataOutcome> {
+    const run = this.#queue.then(() => this.#write(request));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #write(request: WriteMetadataRequest): Promise<WriteMetadataOutcome> {
+    const { rootPath, system, romPath } = request;
+    const index = await this.#indexes.load(rootPath);
+    const game = index === undefined ? undefined : findGame(index, system, romPath);
+    if (index === undefined || game === undefined) {
+      // Writing metadata for a ROM the index has never seen would put an entry
+      // in the gamelist for a file that may not exist.
+      const error: IpcError = {
+        code: 'not-found',
+        message: `${romPath} is not in the library index; rescan before editing it.`,
+      };
+      throw error;
+    }
+
+    const location = (await this.#settings.read()).gamelistLocation;
+    const layout = libraryLayout(this.#fs, rootPath);
+    const existing = await readSystemGamelist(this.#fs, layout, system, { location });
+    const metadata = withManualFields(game.metadata, request.metadata, request.manual === true);
+
+    const result = await writeSystemGamelist(
+      this.#fs,
+      layout,
+      system,
+      [{ fileName: fileNameOf(game.romPath), metadata }],
+      { location, existing },
+    );
+
+    const written: IndexedGame = {
+      ...game,
+      metadata,
+      scrapeState: deriveScrapeState(metadata, game.media, game.scrapeState),
+    };
+    // The gamelist's mtime belongs to the system, so the write moves it there —
+    // recorded per game, this one edit would leave every *other* game in the
+    // console looking out of date to the next rescan (§6).
+    const indexed = index.systems.find((entry) => entry.key === system);
+    const movedOn =
+      indexed !== undefined && result.mtimeMs !== undefined
+        ? { ...indexed, gamelist: { path: result.path, mtimeMs: result.mtimeMs } }
+        : undefined;
+
+    this.#logger.info('Wrote gamelist entry', {
+      system,
+      basename: game.basename,
+      path: result.path,
+      created: result.created,
+      ...(result.importedFrom === undefined ? {} : { importedFrom: result.importedFrom }),
+      bytes: result.bytes,
+    });
+
+    // Patched inside the queue, so "two edits cannot lose one another" covers
+    // the index as well as the file — and so every caller gets it, not just
+    // the ones that remember to (task 3.10).
+    const diff = await this.#indexes.patch(rootPath, {
+      upsertGames: [written],
+      ...(movedOn === undefined ? {} : { upsertSystems: [movedOn] }),
+    });
+    if (diff !== undefined) {
+      this.#onPatched(rootPath, diff);
+    }
+
+    return {
+      gamelistPath: result.path,
+      ...(result.backupPath === undefined ? {} : { backupPath: result.backupPath }),
+      ...(result.importedFrom === undefined ? {} : { importedFrom: result.importedFrom }),
+      game: written,
+    };
+  }
+}
+
+export interface WriteMetadataRequest {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  readonly metadata: GameMetadata;
+  /** True when a person typed this, rather than a scraper filling a gap. */
+  readonly manual?: boolean;
+}
+
+export interface WriteMetadataOutcome {
+  readonly gamelistPath: string;
+  readonly backupPath?: string;
+  readonly importedFrom?: string;
+  readonly game: IndexedGame;
+}
+
+/**
+ * Task 4.6 — a hand edit says so at the moment it happens, because a scraper
+ * later cannot tell a value the user typed from one it wrote itself (§7.5).
+ */
+function withManualFields(
+  previous: GameMetadata,
+  next: GameMetadata,
+  manual: boolean,
+): GameMetadata {
+  const { manualFields, ...rest } = next;
+  const fields = manual ? markManualFields(previous, next) : manualFields;
+  return fields === undefined || fields.length === 0 ? rest : { ...rest, manualFields: fields };
+}
