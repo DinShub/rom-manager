@@ -45,3 +45,11 @@ Thumbs.db
 
 # Local design docs (not versioned)
 /SPEC.md
+/TASKS.md
+
+# Electron packaging output
+/release
+
+# PrimeNG license key — never commit
+/primeng-license.local
+/src/generated

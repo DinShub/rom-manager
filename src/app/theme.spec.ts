@@ -15,10 +15,10 @@ describe('theme', () => {
         providePrimeNG({
           theme: {
             preset: AppPreset,
-            options: { darkModeSelector: '.app-dark' }
-          }
-        })
-      ]
+            options: { darkModeSelector: '.app-dark' },
+          },
+        }),
+      ],
     }).compileComponents();
     TestBed.createComponent(Host).detectChanges();
   });

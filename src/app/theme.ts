@@ -15,7 +15,7 @@ export const AppPreset = definePreset(Lara, {
       700: '#7e22ce',
       800: '#6b21a8',
       900: '#581c87',
-      950: '#3b0764'
-    }
-  }
+      950: '#3b0764',
+    },
+  },
 });

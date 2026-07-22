@@ -1,0 +1,132 @@
+import { app, BrowserWindow, shell } from 'electron';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+import { toIpcError } from '../src/shared/ipc/errors';
+import { notifyError, registerIpcHandlers } from './ipc';
+import { createLogger } from './logger';
+import type { Logger } from './logger';
+import { createTaskManager } from './tasks';
+import type { TaskManager } from '../src/shared/tasks/task-manager';
+
+const DEV_SERVER_URL = 'http://localhost:4200';
+
+/** Renderer output, relative to the compiled `dist/electron/main.js`. */
+const RENDERER_INDEX = path.join(__dirname, '..', 'rom-manager', 'browser', 'index.html');
+
+/** `--dev` is passed by the `desktop` script; packaged builds never load the dev server. */
+const isDevelopment = !app.isPackaged && process.argv.includes('--dev');
+
+let logger: Logger;
+let tasks: TaskManager;
+
+function createWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    backgroundColor: '#09090b',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  window.once('ready-to-show', () => window.show());
+
+  // External links open in the user's browser, never in an app window.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  window.webContents.on('render-process-gone', (_event, details) => {
+    logger.error('Renderer process gone', details);
+  });
+
+  if (isDevelopment) {
+    void window.loadURL(DEV_SERVER_URL);
+    window.webContents.openDevTools({ mode: 'detach' });
+  } else if (existsSync(RENDERER_INDEX)) {
+    void window.loadFile(RENDERER_INDEX);
+  } else {
+    // Blank-window failure mode from before: say so instead of showing nothing.
+    logger.error('Renderer bundle missing', { expected: RENDERER_INDEX });
+    void window.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(
+        `<body style="background:#09090b;color:#e4e4e7;font:14px system-ui;padding:2rem">
+           <h1>Renderer bundle not found</h1>
+           <p>Expected it at <code>${RENDERER_INDEX}</code>.</p>
+           <p>Run <code>npm run build</code> before packaging.</p>
+         </body>`,
+      )}`,
+    );
+  }
+
+  return window;
+}
+
+function installErrorBoundary(): void {
+  const report = (source: string, cause: unknown, fatal: boolean): void => {
+    const error = toIpcError(cause);
+    logger.error(`Unhandled ${source}`, error);
+    notifyError({ error, source, fatal });
+  };
+
+  process.on('uncaughtException', (cause) => report('uncaughtException', cause, true));
+  process.on('unhandledRejection', (cause) => report('unhandledRejection', cause, false));
+}
+
+function bootstrap(): void {
+  logger = createLogger(app.getPath('userData'), isDevelopment);
+  installErrorBoundary();
+  logger.info('Starting ROM Manager', {
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+    development: isDevelopment,
+    logFile: logger.filePath,
+  });
+
+  tasks = createTaskManager(logger);
+  registerIpcHandlers({ logger, tasks });
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+}
+
+// One library, one index writer: a second instance would race the first.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const [window] = BrowserWindow.getAllWindows();
+    if (window !== undefined) {
+      if (window.isMinimized()) {
+        window.restore();
+      }
+      window.focus();
+    }
+  });
+
+  void app.whenReady().then(bootstrap);
+}
+
+app.on('window-all-closed', () => {
+  tasks?.cancelAll();
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
+
+app.on('before-quit', () => {
+  tasks?.cancelAll();
+  logger?.info('Shutting down');
+});

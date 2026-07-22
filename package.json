@@ -1,19 +1,59 @@
 {
   "name": "rom-manager",
   "version": "0.0.0",
-  "main": "electron/main.cjs",
+  "description": "Desktop manager for an ES-DE style ROM library",
+  "author": "Din Shub",
+  "main": "dist/electron/main.js",
   "scripts": {
     "ng": "ng",
+    "license:sync": "node scripts/sync-license.mjs",
+    "prestart": "npm run license:sync",
+    "prebuild:renderer": "npm run license:sync",
+    "predesktop": "npm run license:sync",
+    "prewatch": "npm run license:sync",
+    "pretest": "npm run license:sync",
     "start": "ng serve",
-    "build": "ng build",
+    "build": "npm run build:renderer && npm run build:electron",
+    "build:renderer": "ng build",
+    "build:electron": "npm run typecheck:electron && node scripts/build-electron.mjs",
+    "typecheck:electron": "tsc -p tsconfig.electron.json",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "electron": "electron .",
-    "desktop": "concurrently -k \"ng serve\" \"wait-on http://localhost:4200 && electron .\"",
-    "desktop:prod": "npm run build && electron ."
+    "desktop": "npm run build:electron -- --dev && concurrently -k \"ng serve\" \"wait-on http://localhost:4200 && electron . --dev\"",
+    "desktop:prod": "npm run build && electron .",
+    "package": "npm run build && electron-builder --win",
+    "package:dir": "npm run build && electron-builder --win --dir"
   },
   "private": true,
   "packageManager": "npm@11.17.0",
+  "build": {
+    "appId": "com.dinshub.rommanager",
+    "productName": "ROM Manager",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/electron/**/*",
+      "dist/rom-manager/browser/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    }
+  },
   "dependencies": {
     "@angular/common": "^22.0.0",
     "@angular/compiler": "^22.0.0",
@@ -34,6 +74,7 @@
     "concurrently": "^10.0.3",
     "electron": "^43.2.0",
     "electron-builder": "^26.15.3",
+    "esbuild": "^0.28.1",
     "jsdom": "^28.0.0",
     "prettier": "^3.8.1",
     "typescript": "~6.0.2",

@@ -12,10 +12,61 @@
       Welcome. Your library lives here — organize, tag and launch your ROM collection.
     </p>
 
+    <div class="welcome__shell">
+      @if (connected()) {
+        <div class="welcome__shell-row">
+          <p-tag value="Desktop shell connected" severity="success" icon="pi pi-check" />
+          @if (info(); as appInfo) {
+            <span class="welcome__shell-detail">
+              v{{ appInfo.version }} · Electron {{ appInfo.electronVersion }} ·
+              {{ appInfo.platform }}/{{ appInfo.arch }}
+            </span>
+          }
+        </div>
+
+        @if (selfTest(); as run) {
+          <div class="welcome__selftest">
+            <p-progressbar
+              [value]="run.percent() ?? 0"
+              [mode]="
+                run.percent() === undefined && !run.finished() ? 'indeterminate' : 'determinate'
+              "
+            />
+            <span class="welcome__shell-detail">
+              {{ run.progress()?.message ?? 'Starting…' }} — {{ run.status() }}
+            </span>
+          </div>
+        }
+      } @else {
+        <p-tag
+          value="Running in a browser — desktop features unavailable"
+          severity="warn"
+          icon="pi pi-exclamation-triangle"
+        />
+      }
+    </div>
+
     <ng-template #footer>
       <div class="welcome__actions">
         <p-button label="Get started" icon="pi pi-arrow-right" iconPos="right" />
-        <p-button label="Learn more" icon="pi pi-info-circle" [outlined]="true" />
+        @if (connected()) {
+          @if (selfTest() && !selfTest()!.finished()) {
+            <p-button
+              label="Cancel"
+              icon="pi pi-times"
+              severity="secondary"
+              [outlined]="true"
+              (onClick)="cancelSelfTest()"
+            />
+          } @else {
+            <p-button
+              label="Run IPC self-test"
+              icon="pi pi-bolt"
+              [outlined]="true"
+              (onClick)="runSelfTest()"
+            />
+          }
+        }
       </div>
     </ng-template>
   </p-card>

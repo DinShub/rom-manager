@@ -1,59 +1,49 @@
-# RomManager
+# ROM Manager
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.0.7.
+Desktop manager for an ES-DE style ROM library — Angular 22 in the renderer,
+Electron in the shell, all filesystem work behind a typed IPC boundary.
 
-## Development server
+## Layout
 
-To start a local development server, run:
-
-```bash
-ng serve
+```
+electron/            main process + preload (TypeScript, bundled by esbuild)
+src/shared/          contract shared by both processes: IPC types, tasks, logging
+src/app/core/ipc/    renderer-side IPC client and task store
+src/app/pages/       lazy-loaded routes
+scripts/             build helpers
 ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+## Running
 
 ```bash
-ng generate component component-name
+npm run desktop       # ng serve + Electron pointed at the dev server
+npm start             # renderer only, in a browser (desktop features disabled)
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+In a plain browser tab `window.romManager` is absent; the UI stays usable and says
+so instead of failing.
+
+## Building and packaging
 
 ```bash
-ng generate --help
+npm run build         # renderer (ng build) + main/preload (typecheck + esbuild)
+npm run package       # Windows installer + portable build into release/
+npm run package:dir   # unpacked build, for a quick smoke test
 ```
 
-## Building
-
-To build the project run:
+## Testing
 
 ```bash
-ng build
+npm test              # Vitest, via ng test
+npm run typecheck:electron
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+## IPC in one paragraph
 
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+Channels, payloads, and the error shape live in `src/shared/ipc/contract.ts`, which
+both processes import — a channel cannot be added on one side only, and the preload
+allow-list is proven complete at compile time. Calls return an
+`{ok: true, value} | {ok: false, error}` envelope rather than rejecting, so failures
+cross the boundary with a code intact. Long jobs (scan, scrape, export) run as
+cancellable tasks that stream progress events and are observed as signals through
+`TaskService`.
