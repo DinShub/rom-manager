@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron';
+import type { IpcMainInvokeEvent, OpenDialogOptions, SaveDialogOptions } from 'electron';
 
 import type {
   AppErrorNotice,
@@ -424,6 +424,40 @@ export function registerIpcHandlers({
           )
         : [],
     });
+  });
+
+  handle(logger, 'export:choose-directory', async (_request, event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose a folder to export into',
+      buttonLabel: 'Export here',
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'export:choose-archive', async (request, event) => {
+    const suggested =
+      request !== null && typeof request === 'object' && typeof request.suggestedName === 'string'
+        ? request.suggestedName
+        : 'library.zip';
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: SaveDialogOptions = {
+      title: 'Save the export as a zip archive',
+      buttonLabel: 'Export',
+      defaultPath: suggested,
+      filters: [{ name: 'Zip archive', extensions: ['zip'] }],
+    };
+    const result =
+      owner === null
+        ? await dialog.showSaveDialog(options)
+        : await dialog.showSaveDialog(owner, options);
+    return result.canceled || !result.filePath ? {} : { path: result.filePath };
   });
 
   handle(logger, 'media:open-external', async (request) => {

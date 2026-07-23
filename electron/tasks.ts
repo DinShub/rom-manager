@@ -4,6 +4,7 @@ import type { LibraryFs } from '../src/shared/library/fs';
 import { TaskManager } from '../src/shared/tasks/task-manager';
 import type { TaskContext } from '../src/shared/tasks/task-manager';
 import { broadcast, notifyError } from './ipc';
+import { createExportRunner } from './library/export-task';
 import type { IndexStore } from './library/index-store';
 import { createScanRunner } from './library/scan-task';
 import type { Logger } from './logger';
@@ -38,6 +39,7 @@ export function createTaskManager(
 
   manager.register('diagnostics:selftest', selfTest);
   manager.register('library:scan', createScanRunner(fs, logger, indexes, settings, appVersion));
+  manager.register('library:export', createExportRunner(fs, logger, indexes, settings));
   return manager;
 }
 

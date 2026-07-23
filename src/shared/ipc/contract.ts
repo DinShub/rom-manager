@@ -204,6 +204,10 @@ export interface IpcContract {
   'library:delete-rom': { request: DeleteRomRequest; response: RomOperationResult };
   /** Removes chosen orphan media / gamelist entries and patches the index (§8.4). */
   'library:cleanup-orphans': { request: OrphanCleanupRequest; response: OrphanCleanupResult };
+  /** Native folder picker for a direct-copy export target — SD card, device (§9, task 9.4). */
+  'export:choose-directory': { request: void; response: ChosenPath };
+  /** Native save dialog for a zip export target, seeded with a suggested name (§9, task 9.5). */
+  'export:choose-archive': { request: { suggestedName?: string }; response: ChosenPath };
   /**
    * Hands a media file to the OS default application — the manual-open action
    * (§4.3, task 5.13). Restricted to files inside the open library, like every
@@ -252,6 +256,8 @@ export const IPC_CHANNELS = [
   'library:move-rom',
   'library:delete-rom',
   'library:cleanup-orphans',
+  'export:choose-directory',
+  'export:choose-archive',
   'media:open-external',
   'shell:reveal',
 ] as const satisfies readonly IpcChannel[];

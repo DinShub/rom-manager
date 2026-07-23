@@ -1,0 +1,211 @@
+@if (available() && loaded()) {
+  <p-button
+    size="small"
+    severity="secondary"
+    [text]="true"
+    icon="pi pi-download"
+    label="Export"
+    title="Export ROMs, media and gamelists as an ES-DE-ready package"
+    [disabled]="totalGames() === 0"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="Export library"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="!running()"
+    [closable]="!running()"
+    [style]="{ width: '38rem' }"
+  >
+    <!-- Scope (task 9.1) -->
+    <section class="export__section">
+      <h4 class="export__heading">What to export</h4>
+      <div class="export__group" role="radiogroup" aria-label="What to export">
+        <label class="export__option" for="scope-library">
+          <p-radiobutton
+            name="scope"
+            value="library"
+            inputId="scope-library"
+            [ngModel]="scopeKind()"
+            (ngModelChange)="setScopeKind($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            Whole library <small>{{ totalGames() }} games</small>
+          </span>
+        </label>
+
+        @if (selectedSystem(); as system) {
+          <label class="export__option" for="scope-systems">
+            <p-radiobutton
+              name="scope"
+              value="systems"
+              inputId="scope-systems"
+              [ngModel]="scopeKind()"
+              (ngModelChange)="setScopeKind($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              This system — {{ system.displayName }} <small>{{ systemGameCount() }} games</small>
+            </span>
+          </label>
+        }
+
+        @if (selectionCount() > 0) {
+          <label class="export__option" for="scope-games">
+            <p-radiobutton
+              name="scope"
+              value="games"
+              inputId="scope-games"
+              [ngModel]="scopeKind()"
+              (ngModelChange)="setScopeKind($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              Selected games <small>{{ selectionCount() }} chosen</small>
+            </span>
+          </label>
+        }
+      </div>
+    </section>
+
+    <!-- Target (tasks 9.4–9.5) -->
+    <section class="export__section">
+      <h4 class="export__heading">Where it goes</h4>
+      <div class="export__group" role="radiogroup" aria-label="Export target">
+        <label class="export__option" for="target-folder">
+          <p-radiobutton
+            name="target"
+            value="folder"
+            inputId="target-folder"
+            [ngModel]="targetKind()"
+            (ngModelChange)="setTargetKind($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            Folder <small>an SD card or an Android ES-DE directory</small>
+          </span>
+        </label>
+        <label class="export__option" for="target-zip">
+          <p-radiobutton
+            name="target"
+            value="zip"
+            inputId="target-zip"
+            [ngModel]="targetKind()"
+            (ngModelChange)="setTargetKind($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">Zip archive</span>
+        </label>
+      </div>
+
+      <div class="export__destination">
+        <p-button
+          [label]="targetKind() === 'zip' ? 'Choose zip…' : 'Choose folder…'"
+          icon="pi pi-folder-open"
+          size="small"
+          [outlined]="true"
+          [loading]="choosing()"
+          [disabled]="running()"
+          (onClick)="chooseDestination()"
+        />
+        @if (destinationName(); as name) {
+          <span class="export__destination-path" [title]="destination()">{{ name }}</span>
+        } @else {
+          <span class="export__destination-empty">No destination chosen</span>
+        }
+      </div>
+    </section>
+
+    <!-- Options (task 9.6) -->
+    <section class="export__section">
+      <div class="export__option export__option--inline">
+        <p-checkbox
+          inputId="export-overwrite"
+          [binary]="true"
+          [ngModel]="overwrite()"
+          (ngModelChange)="setOverwrite($event)"
+          [disabled]="running()"
+        />
+        <label for="export-overwrite" class="export__option-label">
+          Overwrite files already at the destination
+          <small>Otherwise files that already exist are skipped.</small>
+        </label>
+      </div>
+    </section>
+
+    <!-- Preview (task 9.1) -->
+    @if (summary() === undefined && !running()) {
+      @if (plan(); as plan) {
+        <p class="export__preview">
+          <p-tag severity="info" [value]="plan.games + (plan.games === 1 ? ' game' : ' games')" />
+          <span>{{ plan.files.length }} files across {{ plan.systems.length }} systems</span>
+          @if (plan.romBytes > 0) {
+            <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
+          }
+        </p>
+      } @else {
+        <p class="export__preview export__preview--empty">
+          <i class="pi pi-info-circle"></i> Nothing to export for this choice.
+        </p>
+      }
+    }
+
+    <!-- Progress / summary / outcome (task 9.7) -->
+    @if (run(); as run) {
+      @if (running()) {
+        <div class="export__progress">
+          <p-progressbar
+            [mode]="percent() === undefined ? 'indeterminate' : 'determinate'"
+            [value]="percent() ?? 0"
+          />
+          <small>{{ progressMessage() ?? 'Exporting…' }}</small>
+        </div>
+      } @else if (summary(); as summary) {
+        <div class="export__summary">
+          <i class="pi pi-check-circle"></i>
+          <div>
+            <strong>Export complete</strong>
+            <small>
+              {{ summary.games }} games · {{ summary.filesWritten }} files written{{
+                summary.filesSkipped > 0 ? ', ' + summary.filesSkipped + ' skipped' : ''
+              }}
+              · {{ formatFileSize(summary.bytesWritten) }}
+            </small>
+          </div>
+        </div>
+      } @else if (status() === 'cancelled') {
+        <p class="export__error"><i class="pi pi-ban"></i> Export cancelled.</p>
+      } @else if (failed()) {
+        <p class="export__error">
+          <i class="pi pi-exclamation-circle"></i>
+          {{ run.error()?.message ?? 'The export failed.' }}
+        </p>
+      }
+    }
+
+    <ng-template #footer>
+      @if (running()) {
+        <p-button
+          label="Cancel export"
+          icon="pi pi-times"
+          severity="secondary"
+          [text]="true"
+          (onClick)="cancel()"
+        />
+      } @else {
+        <p-button label="Close" [text]="true" severity="secondary" (onClick)="hide()" />
+        @if (summary() === undefined) {
+          <p-button
+            label="Export"
+            icon="pi pi-download"
+            [disabled]="!canExport()"
+            (onClick)="start()"
+          />
+        }
+      }
+    </ng-template>
+  </p-dialog>
+}

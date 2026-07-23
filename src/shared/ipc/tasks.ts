@@ -1,5 +1,6 @@
 import type { IpcError } from './errors';
 import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
+import type { ExportScope, ExportTarget } from '../library/export-plan';
 import type { LibraryIndex } from '../library/library-index';
 
 /**
@@ -8,7 +9,7 @@ import type { LibraryIndex } from '../library/library-index';
  */
 
 /** Task kinds grow as features land; `diagnostics:selftest` exercises the plumbing. */
-export const TASK_KINDS = ['diagnostics:selftest', 'library:scan'] as const;
+export const TASK_KINDS = ['diagnostics:selftest', 'library:scan', 'library:export'] as const;
 
 /**
  * `incremental` reuses the persisted index (§5.5) and degrades to a first scan
@@ -44,6 +45,28 @@ export interface LibraryScanResult {
   readonly index?: LibraryIndex;
   /** Sent instead of `index` when it has: apply this and keep the UI in place. */
   readonly diff?: LibraryDiff;
+}
+
+/**
+ * Payload for `library:export` (§9). The main process resolves the scope against
+ * the persisted index and plans the export itself, so only the scope, the
+ * destination, and the overwrite choice cross IPC — never the (large) file list.
+ */
+export interface LibraryExportPayload {
+  readonly rootPath: string;
+  readonly scope: ExportScope;
+  readonly target: ExportTarget;
+  readonly overwrite: boolean;
+}
+
+/** The end-of-run summary (task 9.7): what was written, skipped, and how big. */
+export interface LibraryExportResult {
+  readonly target: ExportTarget;
+  readonly games: number;
+  readonly filesWritten: number;
+  readonly filesSkipped: number;
+  readonly gamelistsWritten: number;
+  readonly bytesWritten: number;
 }
 
 export type TaskKind = (typeof TASK_KINDS)[number];

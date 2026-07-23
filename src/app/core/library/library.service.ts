@@ -7,8 +7,11 @@ import type {
   LibraryScanOutcome,
   LibraryScanResult,
 } from '../../../shared/ipc/tasks';
+import type { LibraryExportPayload } from '../../../shared/ipc/tasks';
 import { describeChanges } from '../../../shared/library/diff';
 import type { LibraryChangeSummary } from '../../../shared/library/diff';
+import { planExport } from '../../../shared/library/export-plan';
+import type { ExportPlan, ExportScope, ExportTarget } from '../../../shared/library/export-plan';
 import { planRomOperation } from '../../../shared/library/file-ops';
 import type { RomOperationPlan, RomOperationRequest } from '../../../shared/library/file-ops';
 import type { GamelistLocation } from '../../../shared/library/layout';
@@ -367,6 +370,57 @@ export class LibraryService {
     } catch (cause) {
       this.#report('Could not reveal that file', cause);
     }
+  }
+
+  /**
+   * Previews an export against the held index (§9, task 9.1). Pure and computed
+   * from the same code the main process runs, so the wizard can show the exact
+   * game and file counts without a round trip — the plan it shows is the plan
+   * that will run.
+   */
+  planExport(scope: ExportScope): ExportPlan | undefined {
+    const index = this.store.index();
+    return index === undefined ? undefined : planExport(index, scope);
+  }
+
+  /** Native folder picker for a direct-copy export target (§9, task 9.4). */
+  async chooseExportDirectory(): Promise<string | undefined> {
+    try {
+      const { path } = await this.#ipc.invoke('export:choose-directory', undefined);
+      return path;
+    } catch (cause) {
+      this.#report('Could not open the folder picker', cause);
+      return undefined;
+    }
+  }
+
+  /** Native save dialog for a zip export target (§9, task 9.5). */
+  async chooseExportArchive(suggestedName?: string): Promise<string | undefined> {
+    try {
+      const { path } = await this.#ipc.invoke(
+        'export:choose-archive',
+        suggestedName === undefined ? {} : { suggestedName },
+      );
+      return path;
+    } catch (cause) {
+      this.#report('Could not open the save dialog', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Starts an export as a cancellable task (§9, tasks 9.4–9.7). Returns the run
+   * so the wizard can show streamed progress and the end-of-run summary, exactly
+   * as the scan flow does — the work runs in the main process, never on the UI
+   * thread. `undefined` when no library is open.
+   */
+  startExport(scope: ExportScope, target: ExportTarget, overwrite: boolean): TaskRun | undefined {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    const payload: LibraryExportPayload = { rootPath, scope, target, overwrite };
+    return this.#tasks.start('library:export', payload);
   }
 
   /**
