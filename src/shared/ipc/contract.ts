@@ -105,6 +105,60 @@ export interface MediaChangeResult {
   readonly replaced?: readonly string[];
 }
 
+/** Renames a ROM and every file joined to it, in one transaction (§8.4, task 8.2). */
+export interface RenameRomRequest {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  /** The new file name without extension; the ROM's own extension is kept. */
+  readonly newName: string;
+}
+
+/** Moves a ROM — with its media and gamelist entry — to another system (task 8.3). */
+export interface MoveRomRequest {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  readonly targetSystem: string;
+}
+
+/** Deletes a ROM, optionally with its media and gamelist entry (task 8.4). */
+export interface DeleteRomRequest {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  readonly deleteMedia: boolean;
+  readonly deleteGamelistEntry: boolean;
+}
+
+export interface RomOperationResult {
+  readonly kind: 'rename' | 'move' | 'delete';
+  /** The resulting index entry (rename/move); already patched into the index. */
+  readonly game?: IndexedGame;
+  /** Advisories worth surfacing after the fact, e.g. a target-extension mismatch. */
+  readonly warnings: readonly string[];
+}
+
+/** Removes the orphan media files and gamelist entries the user chose (task 8.6). */
+export interface OrphanCleanupRequest {
+  readonly rootPath: string;
+  /** Absolute paths of orphan media files to delete. */
+  readonly media?: readonly string[];
+  /** Orphan gamelist entries to drop, by system + basename. */
+  readonly gamelistEntries?: readonly { system: string; basename: string }[];
+}
+
+export interface OrphanCleanupResult {
+  readonly removedMedia: number;
+  readonly removedGamelistEntries: number;
+}
+
+/** `error` is the shell's own explanation, worth showing rather than swallowing. */
+export interface RevealResult {
+  readonly revealed: boolean;
+  readonly error?: string;
+}
+
 /** Renderer → main, request/response. */
 export interface IpcContract {
   'app:info': { request: void; response: AppInfo };
@@ -142,12 +196,26 @@ export interface IpcContract {
   'library:replace-media': { request: MediaReplaceRequest; response: MediaChangeResult };
   /** Deletes one media file and patches the index (§8.3, task 6.6). */
   'library:delete-media': { request: MediaDeleteRequest; response: MediaChangeResult };
+  /** Renames a ROM and its files transactionally, then patches the index (§8.4). */
+  'library:rename-rom': { request: RenameRomRequest; response: RomOperationResult };
+  /** Moves a ROM to another system transactionally, then patches the index (§8.4). */
+  'library:move-rom': { request: MoveRomRequest; response: RomOperationResult };
+  /** Deletes a ROM (± media, ± gamelist entry) and patches the index (§8.4). */
+  'library:delete-rom': { request: DeleteRomRequest; response: RomOperationResult };
+  /** Removes chosen orphan media / gamelist entries and patches the index (§8.4). */
+  'library:cleanup-orphans': { request: OrphanCleanupRequest; response: OrphanCleanupResult };
   /**
    * Hands a media file to the OS default application — the manual-open action
    * (§4.3, task 5.13). Restricted to files inside the open library, like every
    * other path the renderer names.
    */
   'media:open-external': { request: { path: string }; response: MediaOpenResult };
+  /**
+   * Shows a file in the OS file manager — Reveal in Explorer (§8.4, task 8.7).
+   * Restricted to files inside the open library, like every path the renderer
+   * names.
+   */
+  'shell:reveal': { request: { path: string }; response: RevealResult };
 }
 
 /** `error` is the shell's own explanation, worth showing rather than swallowing. */
@@ -180,7 +248,12 @@ export const IPC_CHANNELS = [
   'library:choose-media-file',
   'library:replace-media',
   'library:delete-media',
+  'library:rename-rom',
+  'library:move-rom',
+  'library:delete-rom',
+  'library:cleanup-orphans',
   'media:open-external',
+  'shell:reveal',
 ] as const satisfies readonly IpcChannel[];
 
 /**

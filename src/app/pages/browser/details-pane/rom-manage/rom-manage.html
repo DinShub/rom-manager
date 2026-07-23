@@ -1,0 +1,186 @@
+@if (available() && game()) {
+  <section class="manage">
+    <h3>Manage</h3>
+    <div class="manage__actions" role="group" aria-label="ROM file operations">
+      <p-button
+        size="small"
+        [text]="true"
+        icon="pi pi-pencil"
+        label="Rename"
+        (onClick)="openRename()"
+      />
+      <p-button
+        size="small"
+        [text]="true"
+        icon="pi pi-arrow-right-arrow-left"
+        label="Move"
+        [disabled]="otherSystems().length === 0"
+        (onClick)="openMove()"
+      />
+      <p-button
+        size="small"
+        [text]="true"
+        icon="pi pi-folder-open"
+        label="Reveal"
+        (onClick)="reveal()"
+      />
+      <p-button
+        size="small"
+        [text]="true"
+        severity="danger"
+        icon="pi pi-trash"
+        label="Delete ROM"
+        (onClick)="openDelete()"
+      />
+    </div>
+  </section>
+
+  <!-- Rename (task 8.2) -->
+  <p-dialog
+    header="Rename ROM"
+    [visible]="mode() === 'rename'"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '32rem' }"
+  >
+    <div class="manage__field">
+      <label for="rom-rename">New name</label>
+      <input
+        id="rom-rename"
+        pInputText
+        class="manage__input"
+        [ngModel]="newName()"
+        (ngModelChange)="newName.set($event)"
+        (keydown.enter)="confirmRename()"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <small class="manage__hint">The ROM keeps its extension; its media are renamed to match.</small>
+    </div>
+    @if (previewError(); as error) {
+      <p class="manage__error"><i class="pi pi-exclamation-circle"></i> {{ error }}</p>
+    }
+    @if (plan(); as plan) {
+      <ul class="manage__changes">
+        @for (change of plan.changes; track $index) {
+          <li>{{ changeLabel(change) }}</li>
+        }
+      </ul>
+    }
+    <ng-template #footer>
+      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="close()" />
+      <p-button
+        label="Rename"
+        icon="pi pi-check"
+        [disabled]="plan() === undefined || busy()"
+        [loading]="busy()"
+        (onClick)="confirmRename()"
+      />
+    </ng-template>
+  </p-dialog>
+
+  <!-- Move (task 8.3) -->
+  <p-dialog
+    header="Move ROM to another system"
+    [visible]="mode() === 'move'"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '32rem' }"
+  >
+    <div class="manage__field">
+      <label for="rom-move">Destination system</label>
+      <p-select
+        inputId="rom-move"
+        [options]="otherSystems()"
+        optionLabel="label"
+        optionValue="value"
+        placeholder="Choose a system"
+        appendTo="body"
+        [ngModel]="moveTarget()"
+        (ngModelChange)="moveTarget.set($event)"
+      />
+    </div>
+    @if (previewError(); as error) {
+      <p class="manage__error"><i class="pi pi-exclamation-circle"></i> {{ error }}</p>
+    }
+    @if (plan(); as plan) {
+      @for (warning of plan.warnings; track $index) {
+        <p class="manage__warning"><i class="pi pi-exclamation-triangle"></i> {{ warning }}</p>
+      }
+      <ul class="manage__changes">
+        @for (change of plan.changes; track $index) {
+          <li>{{ changeLabel(change) }}</li>
+        }
+      </ul>
+    }
+    <ng-template #footer>
+      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="close()" />
+      <p-button
+        label="Move"
+        icon="pi pi-check"
+        [disabled]="plan() === undefined || busy()"
+        [loading]="busy()"
+        (onClick)="confirmMove()"
+      />
+    </ng-template>
+  </p-dialog>
+
+  <!-- Delete (task 8.4) -->
+  <p-dialog
+    header="Delete ROM"
+    [visible]="mode() === 'delete'"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '32rem' }"
+  >
+    <div class="manage__options">
+      @if (mediaCount() > 0) {
+        <div class="manage__option">
+          <p-checkbox
+            inputId="del-media"
+            [binary]="true"
+            [ngModel]="deleteMedia()"
+            (ngModelChange)="deleteMedia.set($event)"
+          />
+          <label for="del-media">
+            Also delete its {{ mediaCount() }} media
+            {{ mediaCount() === 1 ? 'file' : 'files' }}
+          </label>
+        </div>
+      }
+      <div class="manage__option">
+        <p-checkbox
+          inputId="del-gamelist"
+          [binary]="true"
+          [ngModel]="deleteGamelistEntry()"
+          (ngModelChange)="deleteGamelistEntry.set($event)"
+        />
+        <label for="del-gamelist">Remove its gamelist entry</label>
+      </div>
+    </div>
+    @if (plan(); as plan) {
+      <ul class="manage__changes">
+        @for (change of plan.changes; track $index) {
+          <li>{{ changeLabel(change) }}</li>
+        }
+      </ul>
+    }
+    <p class="manage__warning">
+      <i class="pi pi-exclamation-triangle"></i> This removes the files from disk and cannot be undone.
+    </p>
+    <ng-template #footer>
+      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="close()" />
+      <p-button
+        label="Delete"
+        icon="pi pi-trash"
+        severity="danger"
+        [disabled]="busy()"
+        [loading]="busy()"
+        (onClick)="confirmDelete()"
+      />
+    </ng-template>
+  </p-dialog>
+}

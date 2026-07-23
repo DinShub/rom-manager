@@ -1,4 +1,5 @@
 import {
+  applyGamelistChanges,
   applyGamelistWrites,
   changedFields,
   detectGamelistStyle,
@@ -8,7 +9,7 @@ import {
   parseGamelist,
   serializeGamelist,
 } from './gamelist';
-import type { GamelistWrite } from './gamelist';
+import type { GamelistChanges, GamelistWrite } from './gamelist';
 import type { GameMetadata } from './model';
 import { GBA_GAMELIST } from './testing/fixture-library';
 
@@ -20,6 +21,14 @@ function write(fileName: string, metadata: GameMetadata): GamelistWrite {
 function rewrite(source: string, writes: readonly GamelistWrite[]): string {
   return serializeGamelist(
     applyGamelistWrites(parseGamelist(source).document, writes),
+    detectGamelistStyle(source),
+  );
+}
+
+/** Reads a file, applies writes and removals, and returns the new text. */
+function applyChanges(source: string, changes: GamelistChanges): string {
+  return serializeGamelist(
+    applyGamelistChanges(parseGamelist(source).document, changes),
     detectGamelistStyle(source),
   );
 }
@@ -251,6 +260,80 @@ describe('preserving what other tools wrote (task 4.4)', () => {
     const once = rewrite(GBA_GAMELIST, writes);
     expect(rewrite(once, writes)).toBe(once);
     expect(once).toBe(GBA_GAMELIST);
+  });
+});
+
+describe('renaming and removing entries (§8.4, tasks 8.2–8.4)', () => {
+  it('rewrites <path> in place on a rename, keeping position and unknown fields', () => {
+    const text = applyChanges(GBA_GAMELIST, {
+      writes: [
+        {
+          fileName: 'Golden Sun Remastered (USA, Europe).gba',
+          matchName: 'Golden Sun (USA, Europe).gba',
+          metadata: entryFor(GBA_GAMELIST, 'Golden Sun (USA, Europe)')!.metadata,
+        },
+      ],
+    });
+    const parsed = parseGamelist(text);
+
+    // Updated, not duplicated, and in the same position as before.
+    expect(parsed.entries.map((entry) => entry.basename)).toEqual([
+      'Golden Sun Remastered (USA, Europe)',
+      'Advance Wars (USA)',
+      'Deleted Game (USA)',
+    ]);
+    expect(entryFor(text, 'Golden Sun Remastered (USA, Europe)')?.path).toBe(
+      './Golden Sun Remastered (USA, Europe).gba',
+    );
+    // The other tool's element on that very game rode along with the rename.
+    expect(text).toContain('<scrap-source>skraper</scrap-source>');
+    expect(entryFor(text, 'Golden Sun Remastered (USA, Europe)')?.metadata.desc).toBe(
+      'Isaac & his friends set out to save Weyard.',
+    );
+  });
+
+  it('drops a <game> entirely on a removal, leaving every other entry alone', () => {
+    const text = applyChanges(GBA_GAMELIST, {
+      removals: [{ fileName: 'Advance Wars (USA).gba' }],
+    });
+    const parsed = parseGamelist(text);
+
+    expect(parsed.entries.map((entry) => entry.basename)).toEqual([
+      'Golden Sun (USA, Europe)',
+      'Deleted Game (USA)',
+    ]);
+    // ES-DE's own structures are none of a removal's business.
+    expect(text).toContain('<folder>');
+    expect(text).toContain('<alternativeEmulator>');
+    expect(text).toContain('<!-- Written by ES-DE 3.1.0 -->');
+  });
+
+  it('moves an entry between files as a removal here and a write there', () => {
+    const removed = applyChanges(GBA_GAMELIST, {
+      removals: [{ fileName: 'Golden Sun (USA, Europe).gba' }],
+    });
+    expect(entryFor(removed, 'Golden Sun (USA, Europe)')).toBeUndefined();
+
+    const added = applyChanges('<gameList />', {
+      writes: [
+        {
+          fileName: 'Golden Sun (USA, Europe).gba',
+          metadata: entryFor(GBA_GAMELIST, 'Golden Sun (USA, Europe)')!.metadata,
+        },
+      ],
+    });
+    expect(entryFor(added, 'Golden Sun (USA, Europe)')?.metadata.name).toBe('Golden Sun');
+  });
+
+  it('a write claims a shared basename before a removal can', () => {
+    // Both target the same entry; the write wins, so nothing is dropped.
+    const text = applyChanges(GBA_GAMELIST, {
+      writes: [{ fileName: 'Advance Wars (USA).gba', metadata: { name: 'Renamed' } }],
+      removals: [{ fileName: 'Advance Wars (USA).gba' }],
+    });
+
+    expect(entryFor(text, 'Advance Wars (USA)')?.metadata.name).toBe('Renamed');
+    expect(parseGamelist(text).entries).toHaveLength(3);
   });
 });
 

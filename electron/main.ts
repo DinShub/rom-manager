@@ -9,6 +9,7 @@ import { broadcast, notifyError, registerIpcHandlers } from './ipc';
 import { GamelistStore } from './library/gamelist-store';
 import { IndexStore } from './library/index-store';
 import { MediaFileStore } from './library/media-file-store';
+import { RomFileStore } from './library/rom-file-store';
 import { nodeLibraryFs } from './library/node-fs';
 import { watchLibrary } from './library/watcher';
 import type { LibraryWatcher } from './library/watcher';
@@ -133,6 +134,7 @@ function bootstrap(): void {
     broadcast('library:patched', { rootPath, diff });
   const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   const mediaFiles = new MediaFileStore(indexes, logger, onPatched);
+  const romFiles = new RomFileStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   tasks = createTaskManager(logger, nodeLibraryFs, indexes, settings, () => app.getVersion());
   registerIpcHandlers({
     logger,
@@ -142,6 +144,7 @@ function bootstrap(): void {
     indexes,
     gamelists,
     mediaFiles,
+    romFiles,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
   });
   createWindow();

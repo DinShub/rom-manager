@@ -218,6 +218,16 @@ export interface IndexPatch {
   readonly removeGames?: readonly GameRef[];
   readonly upsertSystems?: readonly SystemEntry[];
   readonly removeSystems?: readonly string[];
+  /** Orphan media files removed by a cleanup, by absolute path (§8.4, task 8.6). */
+  readonly removeOrphanMedia?: readonly string[];
+  /** Orphan gamelist entries removed by a cleanup, by system + basename (task 8.6). */
+  readonly removeOrphanGamelistEntries?: readonly OrphanEntryRef[];
+}
+
+/** Identifies an orphan gamelist entry within its system. */
+export interface OrphanEntryRef {
+  readonly system: string;
+  readonly basename: string;
 }
 
 /**
@@ -279,7 +289,25 @@ export function patchIndex(index: LibraryIndex, patch: IndexPatch, revision: str
     revision,
     systems: [...systems.values()],
     games,
+    orphans: patchOrphans(index.orphans, patch),
   });
+}
+
+/** Drops the orphans a cleanup removed, so its result shows without a rescan. */
+function patchOrphans(orphans: LibraryOrphans, patch: IndexPatch): LibraryOrphans {
+  const media = new Set((patch.removeOrphanMedia ?? []).map(pathKey));
+  const entries = new Set((patch.removeOrphanGamelistEntries ?? []).map(orphanEntryKey));
+  if (media.size === 0 && entries.size === 0) {
+    return orphans;
+  }
+  return {
+    media: orphans.media.filter((entry) => !media.has(pathKey(entry.path))),
+    gamelistEntries: orphans.gamelistEntries.filter((entry) => !entries.has(orphanEntryKey(entry))),
+  };
+}
+
+function orphanEntryKey(entry: OrphanEntryRef): string {
+  return `${entry.system.toLowerCase()} ${entry.basename.toLowerCase()}`;
 }
 
 /**

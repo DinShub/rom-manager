@@ -32,6 +32,18 @@ export function stemOf(fileName: string): string {
 }
 
 /**
+ * The parent directory of a path: `D:\Roms\gba\Golden Sun.gba` → `D:\Roms\gba`.
+ * Returns `''` for a bare file name, matching what `join` would undo. Like the
+ * rest of this file it only takes the path apart — a file operation joins real
+ * paths through the filesystem port.
+ */
+export function directoryOf(filePath: string): string {
+  const trimmed = stripTrailingSeparators(filePath);
+  const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  return index <= 0 ? '' : trimmed.slice(0, index);
+}
+
+/**
  * Comparison key for a path. Windows is the primary target and its filesystem
  * is case-insensitive, so two spellings of the same folder must not become two
  * recent entries or two systems.

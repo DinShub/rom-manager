@@ -24,6 +24,7 @@ import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { GamelistStore } from './library/gamelist-store';
 import type { IndexStore } from './library/index-store';
 import type { MediaFileStore } from './library/media-file-store';
+import type { RomFileStore } from './library/rom-file-store';
 import { openLibraryRoot } from './library/root';
 import { isInsideMediaRoot } from './media/protocol';
 import type { Logger } from './logger';
@@ -71,6 +72,19 @@ function isMediaChangeRequest(
     typeof (request as Record<string, unknown>)['system'] === 'string' &&
     typeof (request as Record<string, unknown>)['romPath'] === 'string' &&
     isMediaType((request as Record<string, unknown>)['type'])
+  );
+}
+
+/** The shared shape of a ROM file operation, before the per-operation extras. */
+function isRomRequest(
+  request: unknown,
+): request is { rootPath: string; system: string; romPath: string } & Record<string, unknown> {
+  return (
+    request !== null &&
+    typeof request === 'object' &&
+    typeof (request as Record<string, unknown>)['rootPath'] === 'string' &&
+    typeof (request as Record<string, unknown>)['system'] === 'string' &&
+    typeof (request as Record<string, unknown>)['romPath'] === 'string'
   );
 }
 
@@ -123,6 +137,7 @@ export interface IpcDependencies {
   readonly indexes: IndexStore;
   readonly gamelists: GamelistStore;
   readonly mediaFiles: MediaFileStore;
+  readonly romFiles: RomFileStore;
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
 }
@@ -135,6 +150,7 @@ export function registerIpcHandlers({
   indexes,
   gamelists,
   mediaFiles,
+  romFiles,
   onRootOpened,
 }: IpcDependencies): void {
   const rendererLog = logger.child('renderer');
@@ -355,6 +371,61 @@ export function registerIpcHandlers({
     });
   });
 
+  handle(logger, 'library:rename-rom', async (request) => {
+    if (!isRomRequest(request) || typeof request.newName !== 'string') {
+      throw invalidRequest('library:rename-rom requires a rootPath, system, romPath and newName.');
+    }
+    // The store re-stats, plans, runs the transaction, patches the index and
+    // announces it, so this handler only checks the request is well-formed.
+    return romFiles.rename(request);
+  });
+
+  handle(logger, 'library:move-rom', async (request) => {
+    if (!isRomRequest(request) || typeof request.targetSystem !== 'string') {
+      throw invalidRequest(
+        'library:move-rom requires a rootPath, system, romPath and targetSystem.',
+      );
+    }
+    return romFiles.move(request);
+  });
+
+  handle(logger, 'library:delete-rom', async (request) => {
+    if (
+      !isRomRequest(request) ||
+      typeof request.deleteMedia !== 'boolean' ||
+      typeof request.deleteGamelistEntry !== 'boolean'
+    ) {
+      throw invalidRequest(
+        'library:delete-rom requires a rootPath, system, romPath and two flags.',
+      );
+    }
+    return romFiles.delete(request);
+  });
+
+  handle(logger, 'library:cleanup-orphans', async (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.rootPath !== 'string') {
+      throw invalidRequest('library:cleanup-orphans requires a rootPath.');
+    }
+    // The store only ever removes files the index already knows to be orphans,
+    // so a malformed selection here can at worst be a no-op, never a delete of
+    // something it should not touch.
+    return romFiles.cleanupOrphans({
+      rootPath: request.rootPath,
+      media: Array.isArray(request.media)
+        ? request.media.filter((path): path is string => typeof path === 'string')
+        : [],
+      gamelistEntries: Array.isArray(request.gamelistEntries)
+        ? request.gamelistEntries.filter(
+            (entry): entry is { system: string; basename: string } =>
+              entry !== null &&
+              typeof entry === 'object' &&
+              typeof (entry as Record<string, unknown>)['system'] === 'string' &&
+              typeof (entry as Record<string, unknown>)['basename'] === 'string',
+          )
+        : [],
+    });
+  });
+
   handle(logger, 'media:open-external', async (request) => {
     if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
       throw invalidRequest('media:open-external requires a path.');
@@ -372,5 +443,18 @@ export function registerIpcHandlers({
       return { opened: false, error };
     }
     return { opened: true };
+  });
+
+  handle(logger, 'shell:reveal', async (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
+      throw invalidRequest('shell:reveal requires a path.');
+    }
+    // Same boundary as the media protocol and the open action: the renderer may
+    // point the file manager at files inside the open library and nowhere else.
+    if (!isInsideMediaRoot(request.path)) {
+      throw invalidRequest('That file is not inside the open library.');
+    }
+    shell.showItemInFolder(request.path);
+    return { revealed: true };
   });
 }

@@ -1,4 +1,4 @@
-import type { DirectoryEntry, FileStat, LibraryWriteFs } from '../fs';
+import type { DirectoryEntry, FileStat, LibraryMutateFs } from '../fs';
 import { fileNameOf } from '../paths';
 
 /**
@@ -20,7 +20,7 @@ export interface MemoryFile {
   readonly unreadable?: boolean;
 }
 
-export class MemoryFs implements LibraryWriteFs {
+export class MemoryFs implements LibraryMutateFs {
   readonly #files = new Map<string, MemoryFile & { path: string }>();
   /** Lower-cased path → the path as it was written, so case is preserved. */
   readonly #directories = new Map<string, string>();
@@ -131,6 +131,33 @@ export class MemoryFs implements LibraryWriteFs {
     });
   }
 
+  /**
+   * Moves a file, creating the destination's directory. An unreadable source
+   * throws — the lever a transaction test pulls to fail a step mid-way and
+   * prove the earlier ones roll back.
+   */
+  async moveFile(fromPath: string, toPath: string): Promise<void> {
+    this.calls.push(`moveFile ${fromPath} ${toPath}`);
+    const fromKey = key(normalise(fromPath));
+    const file = this.#files.get(fromKey);
+    if (file === undefined) {
+      throw notFound(fromPath);
+    }
+    if (file.unreadable === true) {
+      throw permissionDenied(fromPath);
+    }
+    const to = normalise(toPath);
+    this.#files.delete(fromKey);
+    this.#files.set(key(to), { ...file, path: to });
+    this.addDirectory(parentOf(to));
+  }
+
+  /** Removes a file; a path that is already gone is not an error. */
+  async deleteFile(filePath: string): Promise<void> {
+    this.calls.push(`deleteFile ${filePath}`);
+    this.#files.delete(key(normalise(filePath)));
+  }
+
   /** The contents of a file as the code under test left it. */
   contentOf(filePath: string): string | undefined {
     return this.#files.get(key(normalise(filePath)))?.content;
@@ -140,6 +167,12 @@ export class MemoryFs implements LibraryWriteFs {
 function permissionDenied(path: string): Error {
   const error = new Error(`EACCES: permission denied, open '${path}'`) as Error & { code: string };
   error.code = 'EACCES';
+  return error;
+}
+
+function notFound(path: string): Error {
+  const error = new Error(`ENOENT: no such file, rename '${path}'`) as Error & { code: string };
+  error.code = 'ENOENT';
   return error;
 }
 

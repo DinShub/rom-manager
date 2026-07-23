@@ -39,6 +39,7 @@ export class LibraryStore {
   readonly emptySystems = computed(() => this.#index()?.emptySystems ?? []);
   readonly mediaOnlySystems = computed(() => this.#index()?.mediaOnlySystems ?? []);
   readonly orphanMedia = computed(() => this.#index()?.orphans.media ?? []);
+  readonly orphanGamelistEntries = computed(() => this.#index()?.orphans.gamelistEntries ?? []);
   readonly warnings = computed(() => this.#index()?.warnings ?? []);
 
   readonly selectedSystemKey = this.#selectedSystem.asReadonly();

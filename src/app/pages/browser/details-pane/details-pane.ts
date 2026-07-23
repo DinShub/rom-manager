@@ -38,6 +38,7 @@ import { MediaService } from '../../../core/media/media.service';
 import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-slots';
 import type { MediaSlot } from '../../../core/media/media-slots';
 import { EditableField as EditableFieldComponent } from './editable-field/editable-field';
+import { RomManage } from './rom-manage/rom-manage';
 
 /**
  * The right pane (§4.3, tasks 5.12–5.15 and Phase 6).
@@ -53,7 +54,7 @@ import { EditableField as EditableFieldComponent } from './editable-field/editab
  */
 @Component({
   selector: 'app-details-pane',
-  imports: [ButtonModule, EditableFieldComponent, FormsModule, SelectModule, TagModule],
+  imports: [ButtonModule, EditableFieldComponent, FormsModule, RomManage, SelectModule, TagModule],
   templateUrl: './details-pane.html',
   styleUrl: './details-pane.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

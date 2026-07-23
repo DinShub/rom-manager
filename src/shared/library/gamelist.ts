@@ -245,10 +245,29 @@ function knownFields(fields: readonly string[]): MetadataField[] {
 
 /** What a write puts into the file for one game. */
 export interface GamelistWrite {
-  /** The ROM's file name, relative to the system's ROM folder. */
+  /** The ROM's file name, relative to the system's ROM folder — the new `<path>`. */
   readonly fileName: string;
   /** Replaces the known fields wholesale; absent fields are removed (§6). */
   readonly metadata: GameMetadata;
+  /**
+   * The ROM's *previous* file name, when this write renames it (§8.4, task 8.2).
+   * The existing `<game>` is found by this and rewritten in place — keeping its
+   * position and every element the writer does not manage — while `<path>` moves
+   * to `fileName`. Absent for an ordinary edit, where the two are the same.
+   */
+  readonly matchName?: string;
+}
+
+/** A `<game>` to drop from the file — a deleted or moved-away ROM (§8.4). */
+export interface GamelistRemoval {
+  /** The ROM's file name; the entry is matched by `<path>` first, basename next. */
+  readonly fileName: string;
+}
+
+/** Writes and removals folded into a file in one pass (tasks 4.3, 8.2–8.4). */
+export interface GamelistChanges {
+  readonly writes?: readonly GamelistWrite[];
+  readonly removals?: readonly GamelistRemoval[];
 }
 
 /**
@@ -269,12 +288,30 @@ export function applyGamelistWrites(
   document: XmlDocument,
   writes: readonly GamelistWrite[],
 ): XmlDocument {
+  return applyGamelistChanges(document, { writes });
+}
+
+/**
+ * Folds writes *and* removals into a document, preserving everything else
+ * (tasks 4.3, 4.4, 8.2–8.4).
+ *
+ * A superset of {@link applyGamelistWrites}: a rename is a write whose
+ * `matchName` finds the old `<game>` and rewrites its `<path>` in place, and a
+ * deleted or moved-away ROM is a removal whose `<game>` is dropped. Writes are
+ * claimed before removals, and each existing `<game>` is claimed at most once,
+ * so a rename and a same-basename removal cannot fight over the same element.
+ */
+export function applyGamelistChanges(document: XmlDocument, changes: GamelistChanges): XmlDocument {
+  const writes = changes.writes ?? [];
+  const removals = changes.removals ?? [];
+
   // A document with no `<gameList>` is not repaired in place — grafting one
   // onto whatever else is there would make it worse — so the write starts
   // fresh, and the `.bak` keeps the original.
   const base = gamelistRootOf(document) === undefined ? emptyGamelistDocument() : document;
   const root = gamelistRootOf(base) ?? xmlElement(GAMELIST_ROOT_ELEMENT);
   const match = new WriteMatcher(writes);
+  const remove = new RemovalMatcher(removals);
 
   const updated: XmlNode[] = [];
   for (const child of root.children) {
@@ -284,7 +321,13 @@ export function applyGamelistWrites(
     }
     const entry = identify(child);
     const write = entry === undefined ? undefined : match.take(entry);
-    updated.push(write === undefined ? child : writeGameElement(child, write));
+    if (write !== undefined) {
+      updated.push(writeGameElement(child, write));
+    } else if (entry !== undefined && remove.take(entry)) {
+      // Dropped entirely — the ROM it described is gone or moved away.
+    } else {
+      updated.push(child);
+    }
   }
 
   // Whatever is left had no `<game>` of its own yet.
@@ -363,8 +406,11 @@ class WriteMatcher {
   constructor(writes: readonly GamelistWrite[]) {
     this.#open = [...writes];
     writes.forEach((write, index) => {
-      this.#byPath.set(comparablePath(gamelistPathValue(write.fileName)), index);
-      const basename = stemOf(write.fileName).toLowerCase();
+      // A rename matches the *old* entry (`matchName`) but writes the new
+      // `<path>`; an ordinary edit has the two the same.
+      const matchName = write.matchName ?? write.fileName;
+      this.#byPath.set(comparablePath(gamelistPathValue(matchName)), index);
+      const basename = stemOf(matchName).toLowerCase();
       this.#byBasename.set(basename, this.#byBasename.has(basename) ? undefined : index);
     });
   }
@@ -386,6 +432,40 @@ class WriteMatcher {
   /** The writes no existing entry claimed, in the order they were given. */
   remaining(): GamelistWrite[] {
     return this.#open.filter((write): write is GamelistWrite => write !== undefined);
+  }
+}
+
+/**
+ * Pairs removals with `<game>` elements, exact path first then basename, each
+ * consumed once — the same rule as {@link WriteMatcher}, so a `.cue`/`.bin`
+ * pair sharing a basename does not have both entries removed by one target.
+ */
+class RemovalMatcher {
+  readonly #claimed: boolean[];
+  readonly #byPath = new Map<string, number>();
+  readonly #byBasename = new Map<string, number | undefined>();
+
+  constructor(removals: readonly GamelistRemoval[]) {
+    this.#claimed = removals.map(() => false);
+    removals.forEach((removal, index) => {
+      this.#byPath.set(comparablePath(gamelistPathValue(removal.fileName)), index);
+      const basename = stemOf(removal.fileName).toLowerCase();
+      this.#byBasename.set(basename, this.#byBasename.has(basename) ? undefined : index);
+    });
+  }
+
+  /** True when `entry` is claimed by an as-yet-unused removal. */
+  take(entry: Pick<GamelistEntry, 'path' | 'basename'>): boolean {
+    const exact = this.#byPath.get(comparablePath(entry.path));
+    const index =
+      exact !== undefined && !this.#claimed[exact]
+        ? exact
+        : this.#byBasename.get(entry.basename.toLowerCase());
+    if (index === undefined || this.#claimed[index]) {
+      return false;
+    }
+    this.#claimed[index] = true;
+    return true;
   }
 }
 

@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
-import { IpcCallError } from '../../../shared/ipc/errors';
+import { IpcCallError, isIpcError } from '../../../shared/ipc/errors';
+import type { OrphanCleanupRequest, OrphanCleanupResult } from '../../../shared/ipc/contract';
 import type {
   LibraryScanMode,
   LibraryScanOutcome,
@@ -8,6 +9,8 @@ import type {
 } from '../../../shared/ipc/tasks';
 import { describeChanges } from '../../../shared/library/diff';
 import type { LibraryChangeSummary } from '../../../shared/library/diff';
+import { planRomOperation } from '../../../shared/library/file-ops';
+import type { RomOperationPlan, RomOperationRequest } from '../../../shared/library/file-ops';
 import type { GamelistLocation } from '../../../shared/library/layout';
 import type { GameRef, IndexedGame } from '../../../shared/library/library-index';
 import type { MediaType } from '../../../shared/library/media';
@@ -251,6 +254,118 @@ export class LibraryService {
     } catch (cause) {
       this.#report('Could not delete that file', cause);
       return undefined;
+    }
+  }
+
+  /**
+   * Previews a ROM file operation against the held index (§8.4, task 8.5).
+   *
+   * The plan is pure and computed from the same code the main process runs, so
+   * the confirmation dialog lists exactly the files that will change without a
+   * round trip — and a name collision or a bad target is caught here, before
+   * anything is confirmed. `error` carries the reason a plan could not be built.
+   */
+  planOperation(operation: RomOperationRequest): { plan?: RomOperationPlan; error?: string } {
+    const index = this.store.index();
+    if (index === undefined) {
+      return { error: 'No library is open.' };
+    }
+    try {
+      return { plan: planRomOperation(index, operation) };
+    } catch (cause) {
+      return { error: isIpcError(cause) ? cause.message : 'That change is not possible.' };
+    }
+  }
+
+  /** Renames a ROM and every file joined to it (§8.4, task 8.2). */
+  async renameRom(game: IndexedGame | GameRef, newName: string): Promise<IndexedGame | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    try {
+      const result = await this.#ipc.invoke('library:rename-rom', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+        newName,
+      });
+      return result.game;
+    } catch (cause) {
+      this.#report('Could not rename that ROM', cause);
+      return undefined;
+    }
+  }
+
+  /** Moves a ROM — with its media and gamelist entry — to another system (task 8.3). */
+  async moveRom(
+    game: IndexedGame | GameRef,
+    targetSystem: string,
+  ): Promise<IndexedGame | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    try {
+      const result = await this.#ipc.invoke('library:move-rom', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+        targetSystem,
+      });
+      return result.game;
+    } catch (cause) {
+      this.#report('Could not move that ROM', cause);
+      return undefined;
+    }
+  }
+
+  /** Deletes a ROM, optionally with its media and gamelist entry (task 8.4). */
+  async deleteRom(
+    game: IndexedGame | GameRef,
+    options: { deleteMedia: boolean; deleteGamelistEntry: boolean },
+  ): Promise<boolean> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return false;
+    }
+    try {
+      await this.#ipc.invoke('library:delete-rom', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+        deleteMedia: options.deleteMedia,
+        deleteGamelistEntry: options.deleteGamelistEntry,
+      });
+      return true;
+    } catch (cause) {
+      this.#report('Could not delete that ROM', cause);
+      return false;
+    }
+  }
+
+  /** Removes the orphan media and gamelist entries the user chose (task 8.6). */
+  async cleanupOrphans(
+    selection: Omit<OrphanCleanupRequest, 'rootPath'>,
+  ): Promise<OrphanCleanupResult | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    try {
+      return await this.#ipc.invoke('library:cleanup-orphans', { rootPath, ...selection });
+    } catch (cause) {
+      this.#report('Could not clean up those files', cause);
+      return undefined;
+    }
+  }
+
+  /** Shows a file in the OS file manager — Reveal in Explorer (§8.4, task 8.7). */
+  async reveal(path: string): Promise<void> {
+    try {
+      await this.#ipc.invoke('shell:reveal', { path });
+    } catch (cause) {
+      this.#report('Could not reveal that file', cause);
     }
   }
 

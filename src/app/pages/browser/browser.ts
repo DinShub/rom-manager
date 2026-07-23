@@ -8,6 +8,7 @@ import { LibraryStore } from '../../core/library/library-store';
 import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
 import { DetailsPane } from './details-pane/details-pane';
 import { GameGrid } from './game-grid/game-grid';
+import { OrphanCleanup } from './orphan-cleanup/orphan-cleanup';
 import { PaneResizer } from './pane-resizer/pane-resizer';
 import { SystemList } from './system-list/system-list';
 
@@ -26,6 +27,7 @@ import { SystemList } from './system-list/system-list';
     ButtonModule,
     DetailsPane,
     GameGrid,
+    OrphanCleanup,
     PaneResizer,
     ProgressBarModule,
     SystemList,

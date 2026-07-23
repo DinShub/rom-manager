@@ -1,0 +1,82 @@
+@if (available() && total() > 0) {
+  <p-button
+    size="small"
+    severity="secondary"
+    [text]="true"
+    icon="pi pi-inbox"
+    [label]="'Orphans (' + total() + ')'"
+    title="Media and gamelist entries with no matching ROM"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="Clean up orphans"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '42rem' }"
+  >
+    <p class="orphans__intro">
+      These files and entries have no matching ROM. Choose which to remove — nothing is deleted
+      until you press Remove.
+    </p>
+
+    @if (media().length > 0) {
+      <h4 class="orphans__heading">Media files ({{ media().length }})</h4>
+      <ul class="orphans__list">
+        @for (entry of media(); track entry.path) {
+          <li class="orphans__row">
+            <p-checkbox
+              [binary]="true"
+              [ngModel]="isMediaSelected(entry)"
+              (ngModelChange)="setMedia(entry, $event)"
+              [inputId]="'m-' + entry.path"
+            />
+            <label class="orphans__label" [for]="'m-' + entry.path">
+              <span class="orphans__name">{{ entry.basename }}</span>
+              <span class="orphans__meta">
+                <p-tag severity="secondary" [value]="entry.system + ' / ' + mediaLabel(entry.type)" />
+                <span class="orphans__size">{{ formatFileSize(entry.size) }}</span>
+              </span>
+            </label>
+          </li>
+        }
+      </ul>
+    }
+
+    @if (entries().length > 0) {
+      <h4 class="orphans__heading">Gamelist entries ({{ entries().length }})</h4>
+      <ul class="orphans__list">
+        @for (entry of entries(); track entry.system + '/' + entry.basename) {
+          <li class="orphans__row">
+            <p-checkbox
+              [binary]="true"
+              [ngModel]="isEntrySelected(entry)"
+              (ngModelChange)="setEntry(entry, $event)"
+              [inputId]="'g-' + entry.system + '-' + entry.basename"
+            />
+            <label class="orphans__label" [for]="'g-' + entry.system + '-' + entry.basename">
+              <span class="orphans__name">{{ entry.basename }}</span>
+              <span class="orphans__meta">
+                <p-tag severity="secondary" [value]="entry.system" />
+              </span>
+            </label>
+          </li>
+        }
+      </ul>
+    }
+
+    <ng-template #footer>
+      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="hide()" />
+      <p-button
+        [label]="selectedCount() > 0 ? 'Remove ' + selectedCount() : 'Remove'"
+        icon="pi pi-trash"
+        severity="danger"
+        [disabled]="selectedCount() === 0 || busy()"
+        [loading]="busy()"
+        (onClick)="remove()"
+      />
+    </ng-template>
+  </p-dialog>
+}

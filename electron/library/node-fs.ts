@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import type { Dirent, Stats } from 'node:fs';
 import path from 'node:path';
 
@@ -6,9 +6,9 @@ import type {
   DirectoryEntry,
   FileKind,
   FileStat,
-  LibraryWriteFs,
+  LibraryMutateFs,
 } from '../../src/shared/library/fs';
-import { writeFileAtomic } from '../fs-atomic';
+import { copyFileAtomic, writeFileAtomic } from '../fs-atomic';
 
 /**
  * The real filesystem behind the scanner's `LibraryFs` port.
@@ -21,7 +21,7 @@ import { writeFileAtomic } from '../fs-atomic';
 
 const MISSING_CODES = new Set(['ENOENT', 'ENOTDIR']);
 
-export const nodeLibraryFs: LibraryWriteFs = {
+export const nodeLibraryFs: LibraryMutateFs = {
   join: (...segments) => path.join(...segments),
 
   readDirectory: async (directoryPath) => {
@@ -66,6 +66,34 @@ export const nodeLibraryFs: LibraryWriteFs = {
   // Temp sibling plus rename: the gamelist a user has spent an evening editing
   // must survive the app being killed halfway through saving it.
   writeTextFile: (filePath, contents) => writeFileAtomic(filePath, contents),
+
+  // A rename is atomic on one volume; a ROM folder junctioned onto another
+  // drive is not, so `EXDEV` falls back to copy-then-remove. Either way the
+  // invariant `FileTransaction` relies on holds — on failure the source is
+  // left intact and the destination does not appear.
+  moveFile: async (fromPath, toPath) => {
+    await mkdir(path.dirname(toPath), { recursive: true });
+    try {
+      await rename(fromPath, toPath);
+    } catch (cause) {
+      if ((cause as { code?: string } | null)?.code !== 'EXDEV') {
+        throw cause;
+      }
+      await copyFileAtomic(fromPath, toPath);
+      try {
+        await rm(fromPath);
+      } catch (removeCause) {
+        await rm(toPath, { force: true }).catch(() => undefined);
+        throw removeCause;
+      }
+    }
+  },
+
+  // `force` so a file already gone is not an error — the staged-delete cleanup
+  // and the port contract both depend on that.
+  deleteFile: async (filePath) => {
+    await rm(filePath, { force: true });
+  },
 };
 
 function isMissing(cause: unknown): boolean {

@@ -353,6 +353,27 @@ describe('patchIndex', () => {
     expect(patched.games['gba']).toBeUndefined();
     expect(patched.gameCount).toBe(6);
   });
+
+  it('drops the orphans a cleanup removed, without a rescan (task 8.6)', async () => {
+    const index = await firstIndex(createFixtureLibrary());
+    expect(index.orphans.media.length).toBeGreaterThan(0);
+    const media = index.orphans.media[0]!;
+
+    const patched = patchIndex(
+      index,
+      {
+        removeOrphanMedia: [media.path],
+        removeOrphanGamelistEntries: [{ system: 'gba', basename: 'Deleted Game (USA)' }],
+      },
+      'r2',
+    );
+
+    expect(patched.orphans.media.map((entry) => entry.path)).not.toContain(media.path);
+    expect(patched.orphans.gamelistEntries).toEqual([]);
+    // An orphan-only patch touches nothing else.
+    expect(patched.gameCount).toBe(index.gameCount);
+    expect(patched.systems).toEqual(index.systems);
+  });
 });
 
 describe('parseLibraryIndex (task 3.3)', () => {

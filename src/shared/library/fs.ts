@@ -70,6 +70,27 @@ export interface LibraryWriteFs extends LibraryFs {
 }
 
 /**
+ * The port for moving and deleting files, added for ROM file operations (§8.4).
+ *
+ * Renaming, moving, and deleting a ROM and its media has to be transactional —
+ * all-or-nothing, rolled back on partial failure — which the write port above
+ * could not express. `FileTransaction` builds that guarantee out of these two
+ * primitives (staging a delete is a move to a sibling, undoable until commit),
+ * so the transaction logic stays in `src/shared`, testable against an in-memory
+ * tree, and only the primitives themselves need a real filesystem.
+ *
+ * Contract:
+ * - `moveFile` either fully moves `fromPath` to `toPath` or throws with the
+ *   source left intact — never both, even across volumes, where it degrades to
+ *   a copy-then-delete. It replaces an existing destination.
+ * - `deleteFile` removes a file; a path that is already gone is not an error.
+ */
+export interface LibraryMutateFs extends LibraryWriteFs {
+  moveFile(fromPath: string, toPath: string): Promise<void>;
+  deleteFile(filePath: string): Promise<void>;
+}
+
+/**
  * Runs `worker` over `items` with bounded concurrency, preserving order.
  *
  * A scan issues tens of thousands of `stat` calls; sequentially that is dead

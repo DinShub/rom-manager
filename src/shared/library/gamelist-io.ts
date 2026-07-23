@@ -1,13 +1,13 @@
 import type { IpcError } from '../ipc/errors';
 import type { LibraryFs, LibraryWriteFs } from './fs';
 import {
-  applyGamelistWrites,
+  applyGamelistChanges,
   detectGamelistStyle,
   emptyGamelistDocument,
   parseGamelist,
   serializeGamelist,
 } from './gamelist';
-import type { GamelistEntry, GamelistWrite } from './gamelist';
+import type { GamelistEntry, GamelistRemoval, GamelistWrite } from './gamelist';
 import {
   DEFAULT_GAMELIST_LOCATION,
   gamelistCandidates,
@@ -122,6 +122,8 @@ export interface WriteGamelistOptions {
   readonly location?: GamelistLocation;
   /** A gamelist already read this pass, so a write does not re-read the file. */
   readonly existing?: SystemGamelist;
+  /** `<game>` entries to drop — a deleted or moved-away ROM (§8.4). */
+  readonly removals?: readonly GamelistRemoval[];
 }
 
 export interface GamelistWriteResult {
@@ -172,7 +174,7 @@ export async function writeSystemGamelist(
   // Written back in the layout it was found in, so an edit to one game is one
   // game's worth of diff rather than a whole-file reindent.
   const contents = serializeGamelist(
-    applyGamelistWrites(base, writes),
+    applyGamelistChanges(base, { writes, removals: options.removals }),
     detectGamelistStyle(existing.text),
   );
 
