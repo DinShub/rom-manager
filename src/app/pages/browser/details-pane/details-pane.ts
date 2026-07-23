@@ -6,34 +6,54 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ConfirmationService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
+import { SelectModule } from 'primeng/select';
 import { TagModule } from 'primeng/tag';
 
-import type { IndexedGame } from '../../../../shared/library/library-index';
+import { gameKey } from '../../../../shared/library/library-index';
+import { MEDIA_TYPES, isMediaType } from '../../../../shared/library/media';
+import type { MediaType } from '../../../../shared/library/media';
+import type { GameMetadata } from '../../../../shared/library/model';
+import { extensionOf, fileNameOf } from '../../../../shared/library/paths';
 import {
   displayNameOf,
+  formatReleaseDate,
   gameSubtitle,
-  metadataRows,
   ratingStars,
   technicalRows,
 } from '../../../core/library/game-details';
+import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
+import {
+  EDITABLE_METADATA_FIELDS,
+  applyEdit,
+  editableValueOf,
+  ratingForStar,
+  toggleFlag,
+} from '../../../core/library/metadata-edit';
+import type { EditableField, EditableValue, FlagField } from '../../../core/library/metadata-edit';
 import { MediaService } from '../../../core/media/media.service';
-import { mediaSlots, primarySlot } from '../../../core/media/media-slots';
+import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-slots';
 import type { MediaSlot } from '../../../core/media/media-slots';
+import { EditableField as EditableFieldComponent } from './editable-field/editable-field';
 
 /**
- * The right pane (§4.3, tasks 5.12–5.15).
+ * The right pane (§4.3, tasks 5.12–5.15 and Phase 6).
  *
- * Large artwork with a strip to move between everything the game has, the
- * metadata block, and the technical facts. Editing is Phase 6; the actions here
- * are the ones that do not touch disk — open the manual, and switch which media
- * fills the hero. What is missing is left blank rather than shown as an empty
- * field, so the pane is a picture of what the game *has*.
+ * Phase 5 made this a picture of what a game *has*; Phase 6 makes it the place
+ * that changes it. Every field edits in place (6.1) with the validation proven
+ * in `metadata-edit.ts` (6.2); the flags toggle (6.3); and the active artwork
+ * can be replaced from a local file (6.5) or deleted (6.6). The two kinds of
+ * change get the two affordances §8 asks for: a metadata edit is reversible, so
+ * it offers an **Undo**; an artwork change touches disk irreversibly, so it asks
+ * to **confirm** first (6.7). Everything that decides *what* a value becomes is a
+ * pure function; this component only decides *when* to call it and how to draw it.
  */
 @Component({
   selector: 'app-details-pane',
-  imports: [ButtonModule, TagModule],
+  imports: [ButtonModule, EditableFieldComponent, FormsModule, SelectModule, TagModule],
   templateUrl: './details-pane.html',
   styleUrl: './details-pane.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,29 +61,72 @@ import type { MediaSlot } from '../../../core/media/media-slots';
 export class DetailsPane {
   readonly #store = inject(LibraryStore);
   readonly #media = inject(MediaService);
+  readonly #library = inject(LibraryService);
+  readonly #confirmation = inject(ConfirmationService);
 
   readonly game = this.#store.selectedGame;
+  /** Editing and artwork writes both go over IPC, so both need the desktop app. */
+  readonly writable = this.#media.available;
 
   readonly title = computed(() => {
     const game = this.game();
     return game === undefined ? undefined : displayNameOf(game);
   });
+  readonly nameValue = computed(() => {
+    const game = this.game();
+    return game === undefined ? '' : editableValueOf(game.metadata, 'name');
+  });
+  readonly descValue = computed(() => this.game()?.metadata.desc ?? '');
   readonly subtitle = computed(() => {
     const game = this.game();
     return game === undefined ? undefined : gameSubtitle(game);
   });
   readonly stars = computed(() => ratingStars(this.game()?.metadata.rating));
-  readonly description = computed(() => {
-    const desc = this.game()?.metadata.desc;
-    return desc === undefined || desc.trim() === '' ? undefined : desc.trim();
-  });
-  readonly metadata = computed(() => {
-    const game = this.game();
-    return game === undefined ? [] : metadataRows(game);
-  });
+  /** Show the star row when there is a rating, or when one can be added. */
+  readonly showRating = computed(() => this.writable() || this.stars() !== undefined);
+
   readonly technical = computed(() => {
     const game = this.game();
     return game === undefined ? [] : technicalRows(game);
+  });
+
+  /**
+   * Every editable Details field with the value to seed its editor and the
+   * pretty rendering to show. A field with no value is still listed when the
+   * app can write, so it can be filled in; read-only, empties are hidden.
+   */
+  readonly metadataFields = computed(() => {
+    const game = this.game();
+    if (game === undefined) {
+      return [];
+    }
+    return EDITABLE_METADATA_FIELDS.map((descriptor) => {
+      const value = editableValueOf(game.metadata, descriptor.field);
+      const display =
+        descriptor.field === 'releasedate'
+          ? (formatReleaseDate(game.metadata.releasedate) ?? '')
+          : '';
+      return { descriptor, value, display, hasValue: value.trim() !== '' };
+    });
+  });
+
+  /** `playcount` / `lastplayed`, read-only — Phase 1 never plays anything (§8.2). */
+  readonly playInfo = computed(() => {
+    const metadata = this.game()?.metadata;
+    if (metadata === undefined) {
+      return [];
+    }
+    const rows: { label: string; value: string }[] = [];
+    if (typeof metadata.playcount === 'number' && metadata.playcount > 0) {
+      rows.push({ label: 'Play count', value: String(metadata.playcount) });
+    }
+    if (metadata.lastplayed !== undefined && metadata.lastplayed !== '') {
+      rows.push({
+        label: 'Last played',
+        value: formatReleaseDate(metadata.lastplayed) ?? metadata.lastplayed,
+      });
+    }
+    return rows;
   });
 
   readonly slots = computed<MediaSlot[]>(() => {
@@ -71,7 +134,19 @@ export class DetailsPane {
     return game === undefined ? [] : mediaSlots(game);
   });
 
-  /** Which strip item fills the hero. Reset whenever the game changes. */
+  /** Media types the game does not have yet — the "Add artwork" options (6.5). */
+  readonly addableTypes = computed(() => {
+    const game = this.game();
+    if (game === undefined) {
+      return [];
+    }
+    return MEDIA_TYPES.filter((type) => game.media[type] === undefined).map((type) => ({
+      label: mediaLabel(type),
+      value: type,
+    }));
+  });
+
+  /** Which strip item fills the hero. Reset only when the *game* changes. */
   readonly #activeType = signal<string | undefined>(undefined);
   readonly activeSlot = computed<MediaSlot | undefined>(() => {
     const slots = this.slots();
@@ -79,17 +154,36 @@ export class DetailsPane {
     return slots.find((slot) => slot.type === type) ?? primarySlot(slots);
   });
 
-  readonly heroUrl = computed(() => this.#media.file(this.activeSlot()?.path));
-  readonly mediaAvailable = this.#media.available;
+  readonly heroUrl = computed(() => {
+    const slot = this.activeSlot();
+    const game = this.game();
+    return slot === undefined || game === undefined
+      ? undefined
+      : this.#media.file(slot.path, game.mediaMtimeMs[slot.type]);
+  });
 
   readonly favorite = computed(() => this.game()?.metadata.favorite === true);
   readonly hidden = computed(() => this.game()?.metadata.hidden === true);
+  readonly kidgame = computed(() => this.game()?.metadata.kidgame === true);
+
+  /** The last edit's previous metadata, offered for one-click undo (6.7). */
+  readonly #lastEdit = signal<{ key: string; metadata: GameMetadata } | undefined>(undefined);
+  readonly #selectedKey = computed(() => {
+    const game = this.game();
+    return game === undefined ? undefined : gameKey(game);
+  });
+  readonly canUndo = computed(() => {
+    const edit = this.#lastEdit();
+    return edit !== undefined && edit.key === this.#selectedKey();
+  });
 
   constructor() {
-    // A different game means the last game's chosen strip item is meaningless.
+    // A different game — not merely a re-patched entry of the same one — means
+    // the last game's chosen strip item and pending undo are both meaningless.
     effect(() => {
-      this.game();
+      this.#selectedKey();
       this.#activeType.set(undefined);
+      this.#lastEdit.set(undefined);
     });
   }
 
@@ -114,5 +208,141 @@ export class DetailsPane {
 
   clearSelection(): void {
     this.#store.selectGame(undefined);
+  }
+
+  // --- Metadata editing (6.1–6.3) -------------------------------------------
+
+  /** A committed field value (task 6.1); an empty value clears the field (§6). */
+  commitField(field: EditableField, value: EditableValue): void {
+    const game = this.game();
+    if (game !== undefined) {
+      void this.#save(applyEdit(game.metadata, field, value));
+    }
+  }
+
+  setRating(starIndex: number): void {
+    const game = this.game();
+    if (game !== undefined) {
+      void this.#save(applyEdit(game.metadata, 'rating', ratingForStar(starIndex)));
+    }
+  }
+
+  clearRating(): void {
+    const game = this.game();
+    if (game !== undefined) {
+      void this.#save(applyEdit(game.metadata, 'rating', undefined));
+    }
+  }
+
+  toggleFlag(flag: FlagField): void {
+    const game = this.game();
+    if (game !== undefined) {
+      void this.#save(toggleFlag(game.metadata, flag));
+    }
+  }
+
+  /** Puts the last edit back — the previous metadata, restored verbatim (6.7). */
+  async undo(): Promise<void> {
+    const edit = this.#lastEdit();
+    const game = this.game();
+    if (edit === undefined || game === undefined || gameKey(game) !== edit.key) {
+      return;
+    }
+    this.#lastEdit.set(undefined);
+    // Not a hand edit: restoring must keep the previous `manualFields` exactly,
+    // rather than re-deriving them from the "change" an undo represents.
+    await this.#library.saveMetadata(game, edit.metadata, {});
+  }
+
+  async #save(next: GameMetadata): Promise<void> {
+    const game = this.game();
+    if (game === undefined) {
+      return;
+    }
+    const previous = game.metadata;
+    const key = gameKey(game);
+    const saved = await this.#library.saveMetadata(game, next, { manual: true });
+    if (saved !== undefined) {
+      this.#lastEdit.set({ key, metadata: previous });
+    }
+  }
+
+  // --- Artwork (6.5–6.6) ----------------------------------------------------
+
+  replaceActive(): void {
+    const slot = this.activeSlot();
+    if (slot !== undefined) {
+      void this.#importMedia(slot.type, true);
+    }
+  }
+
+  addMedia(type: unknown): void {
+    // The select emits its value; a cleared select emits null.
+    if (isMediaType(type)) {
+      void this.#importMedia(type, false);
+    }
+  }
+
+  deleteActive(): void {
+    const slot = this.activeSlot();
+    const game = this.game();
+    if (slot === undefined || game === undefined) {
+      return;
+    }
+    this.#confirm({
+      header: `Delete ${slot.label.toLowerCase()}?`,
+      message: `Delete “${fileNameOf(slot.path)}” from ${game.system}/${slot.type}. This removes the file from disk and cannot be undone.`,
+      acceptLabel: 'Delete',
+      danger: true,
+      accept: () => {
+        // A media change supersedes any pending metadata undo.
+        this.#lastEdit.set(undefined);
+        return this.#library.deleteMedia(game, slot.type);
+      },
+    });
+  }
+
+  /** Pick a local file for `type`, confirm the exact change, then copy it in. */
+  async #importMedia(type: MediaType, replacing: boolean): Promise<void> {
+    const game = this.game();
+    if (game === undefined) {
+      return;
+    }
+    const sourcePath = await this.#library.chooseMediaFile(type);
+    if (sourcePath === undefined) {
+      return; // cancelled the picker
+    }
+
+    const label = mediaLabel(type).toLowerCase();
+    const destination = `${game.system}/${type}/${game.basename}${extensionOf(sourcePath)}`;
+    this.#confirm({
+      header: replacing ? `Replace ${label}?` : `Add ${label}?`,
+      message: replacing
+        ? `Copy “${fileNameOf(sourcePath)}” to Data/${destination}, replacing the current ${label}. The existing file is overwritten.`
+        : `Copy “${fileNameOf(sourcePath)}” to Data/${destination}.`,
+      acceptLabel: replacing ? 'Replace' : 'Add',
+      accept: () => {
+        this.#lastEdit.set(undefined);
+        return this.#library.replaceMedia(game, type, sourcePath);
+      },
+    });
+  }
+
+  #confirm(options: {
+    header: string;
+    message: string;
+    acceptLabel: string;
+    danger?: boolean;
+    accept: () => Promise<unknown>;
+  }): void {
+    this.#confirmation.confirm({
+      header: options.header,
+      message: options.message,
+      icon: options.danger ? 'pi pi-exclamation-triangle' : 'pi pi-question-circle',
+      acceptLabel: options.acceptLabel,
+      rejectLabel: 'Cancel',
+      ...(options.danger === true ? { acceptButtonStyleClass: 'p-button-danger' } : {}),
+      accept: () => void options.accept(),
+    });
   }
 }

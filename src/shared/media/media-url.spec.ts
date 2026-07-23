@@ -33,6 +33,23 @@ describe('media URLs', () => {
     });
   });
 
+  it('versions a URL by mtime so a replaced file busts the browser cache (6.5)', () => {
+    const path = 'D:\\Roms\\gba\\cover.png';
+    const before = mediaFileUrl(path, 1000);
+    const after = mediaFileUrl(path, 2000);
+
+    // The URL changes with the file, even though the path did not.
+    expect(before).not.toBe(after);
+    expect(mediaFileUrl(path)).not.toContain('v=');
+    // The version is opaque to the handler — it still resolves to the same file.
+    expect(parseMediaUrl(before)).toEqual({ kind: 'file', path });
+    expect(parseMediaUrl(mediaThumbnailUrl(path, 320, 2000))).toEqual({
+      kind: 'thumb',
+      path,
+      size: 320,
+    });
+  });
+
   it('clamps a nonsensical size instead of asking the resizer for it', () => {
     const path = 'D:\\Roms\\gba\\cover.png';
 

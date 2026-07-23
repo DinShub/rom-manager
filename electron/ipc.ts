@@ -15,12 +15,15 @@ import { isTaskKind } from '../src/shared/ipc/tasks';
 import type { LibraryWriteFs } from '../src/shared/library/fs';
 import { findGame } from '../src/shared/library/library-index';
 import type { IndexPatch } from '../src/shared/library/library-index';
+import { MEDIA_EXTENSIONS, isMediaType } from '../src/shared/library/media';
+import type { MediaType } from '../src/shared/library/media';
 import { checkGameFreshness } from '../src/shared/library/staleness';
 import { isLogLevel } from '../src/shared/logging/log-level';
 import { setGamelistLocation } from '../src/shared/settings/settings';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { GamelistStore } from './library/gamelist-store';
 import type { IndexStore } from './library/index-store';
+import type { MediaFileStore } from './library/media-file-store';
 import { openLibraryRoot } from './library/root';
 import { isInsideMediaRoot } from './media/protocol';
 import type { Logger } from './logger';
@@ -55,6 +58,28 @@ function handle<C extends IpcChannel>(
 
 function invalidRequest(message: string): IpcError {
   return { code: 'invalid-request', message };
+}
+
+/** The shared shape of a media replace/delete request, before the extras. */
+function isMediaChangeRequest(
+  request: unknown,
+): request is { rootPath: string; system: string; romPath: string; type: MediaType } {
+  return (
+    request !== null &&
+    typeof request === 'object' &&
+    typeof (request as Record<string, unknown>)['rootPath'] === 'string' &&
+    typeof (request as Record<string, unknown>)['system'] === 'string' &&
+    typeof (request as Record<string, unknown>)['romPath'] === 'string' &&
+    isMediaType((request as Record<string, unknown>)['type'])
+  );
+}
+
+/** A friendly label for the open dialog's file filter. */
+function mediaFilterName(type: MediaType): string {
+  if (type === 'videos') {
+    return 'Videos';
+  }
+  return type === 'manuals' ? 'Documents' : 'Images';
 }
 
 /** Sends a push-channel payload to every open window. */
@@ -97,6 +122,7 @@ export interface IpcDependencies {
   readonly fs: LibraryWriteFs;
   readonly indexes: IndexStore;
   readonly gamelists: GamelistStore;
+  readonly mediaFiles: MediaFileStore;
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
 }
@@ -108,6 +134,7 @@ export function registerIpcHandlers({
   fs,
   indexes,
   gamelists,
+  mediaFiles,
   onRootOpened,
 }: IpcDependencies): void {
   const rendererLog = logger.child('renderer');
@@ -271,6 +298,60 @@ export function registerIpcHandlers({
       romPath: request.romPath,
       metadata: request.metadata,
       manual: request.manual === true,
+    });
+  });
+
+  handle(logger, 'library:choose-media-file', async (request, event) => {
+    if (request === null || typeof request !== 'object' || !isMediaType(request.type)) {
+      throw invalidRequest('library:choose-media-file requires a known media type.');
+    }
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: `Choose a ${request.type} file`,
+      buttonLabel: 'Use this file',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: mediaFilterName(request.type),
+          // Electron wants extensions without the leading dot.
+          extensions: MEDIA_EXTENSIONS[request.type].map((extension) => extension.slice(1)),
+        },
+      ],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'library:replace-media', async (request) => {
+    if (!isMediaChangeRequest(request) || typeof request.sourcePath !== 'string') {
+      throw invalidRequest(
+        'library:replace-media requires a rootPath, system, romPath, type and sourcePath.',
+      );
+    }
+    // Like the metadata writer, the store patches the index and announces the
+    // change itself, so nothing here has to trigger a rescan (task 3.10).
+    return mediaFiles.replace({
+      rootPath: request.rootPath,
+      system: request.system,
+      romPath: request.romPath,
+      type: request.type,
+      sourcePath: request.sourcePath,
+    });
+  });
+
+  handle(logger, 'library:delete-media', async (request) => {
+    if (!isMediaChangeRequest(request)) {
+      throw invalidRequest('library:delete-media requires a rootPath, system, romPath and type.');
+    }
+    return mediaFiles.delete({
+      rootPath: request.rootPath,
+      system: request.system,
+      romPath: request.romPath,
+      type: request.type,
     });
   });
 

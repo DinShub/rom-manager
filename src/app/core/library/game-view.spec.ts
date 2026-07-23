@@ -100,7 +100,7 @@ describe('queryGames', () => {
       scrapeState: 'scraped',
     }),
     game('Metroid', {
-      metadata: { name: 'Metroid', hidden: true },
+      metadata: { name: 'Metroid', hidden: true, kidgame: true },
       scrapeState: 'unscraped',
     }),
   ];
@@ -140,6 +140,12 @@ describe('queryGames', () => {
 
   it('filters to hidden', () => {
     expect(queryGames(games, { ...base, filters: ['hidden'] }).map(displayNameOf)).toEqual([
+      'Metroid',
+    ]);
+  });
+
+  it('filters to kids games from the flag (task 6.4)', () => {
+    expect(queryGames(games, { ...base, filters: ['kidgame'] }).map(displayNameOf)).toEqual([
       'Metroid',
     ]);
   });

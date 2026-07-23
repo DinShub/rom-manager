@@ -108,29 +108,62 @@
   outline: 1px solid var(--p-primary-color);
 }
 
+/* The artwork-management row (§8.3, tasks 6.5–6.6) and the flags row (6.3). */
+.details__media-actions,
+.details__flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.details__media-actions {
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--p-content-border-color);
+}
+
+.details__add-media {
+  margin-left: auto;
+  font-size: 0.8rem;
+}
+
 .details__body {
   flex: 1 1 auto;
   padding: 0.85rem 1rem 1.25rem;
 }
 
+/* The "change saved · Undo" bar after a metadata edit (task 6.7). */
+.details__undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.3rem 0.35rem 0.3rem 0.6rem;
+  border: 1px solid color-mix(in srgb, var(--p-primary-color) 40%, transparent);
+  border-radius: var(--p-border-radius-sm, 6px);
+  background: color-mix(in srgb, var(--p-primary-color) 12%, transparent);
+  font-size: 0.82rem;
+}
+
+.details__undo-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .details__head {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 0.5rem;
 }
 
 .details__title {
-  margin: 0;
-  font-size: 1.15rem;
-  line-height: 1.3;
-  word-break: break-word;
+  min-width: 0;
 }
 
 .details__flags {
-  display: flex;
-  flex-shrink: 0;
-  gap: 0.35rem;
+  margin-top: 0.6rem;
 }
 
 .details__subtitle {
@@ -141,18 +174,39 @@
 
 .details__rating {
   display: flex;
+  align-items: center;
   gap: 0.15rem;
   margin-top: 0.5rem;
   color: var(--p-yellow-400, #facc15);
   font-size: 0.9rem;
 }
 
-.details__desc {
-  margin: 0.85rem 0 0;
-  font-size: 0.85rem;
-  line-height: 1.5;
-  color: var(--p-text-color);
-  white-space: pre-wrap;
+.details__star,
+.details__star-clear {
+  display: inline-flex;
+  padding: 0.1rem;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.details__star {
+  color: inherit;
+  font-size: 1rem;
+
+  &:hover {
+    transform: scale(1.12);
+  }
+}
+
+.details__star-clear {
+  margin-left: 0.35rem;
+  color: var(--p-text-muted-color);
+  font-size: 0.75rem;
+
+  &:hover {
+    color: var(--p-text-color);
+  }
 }
 
 .details__section {

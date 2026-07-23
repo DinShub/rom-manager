@@ -10,6 +10,7 @@ import { describeChanges } from '../../../shared/library/diff';
 import type { LibraryChangeSummary } from '../../../shared/library/diff';
 import type { GamelistLocation } from '../../../shared/library/layout';
 import type { GameRef, IndexedGame } from '../../../shared/library/library-index';
+import type { MediaType } from '../../../shared/library/media';
 import type { GameMetadata, LibraryRoot } from '../../../shared/library/model';
 import { samePath } from '../../../shared/library/paths';
 import type { GameFreshness } from '../../../shared/library/staleness';
@@ -181,6 +182,74 @@ export class LibraryService {
       return result.game;
     } catch (cause) {
       this.#report('Could not save those details', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Opens the native picker for a local artwork/video/manual file (§8.3, task
+   * 6.5). Returns the chosen path, or `undefined` when the user cancelled — the
+   * copy is a deliberate, confirmable second step, never a side effect of
+   * picking.
+   */
+  async chooseMediaFile(type: MediaType): Promise<string | undefined> {
+    try {
+      const { path } = await this.#ipc.invoke('library:choose-media-file', { type });
+      return path;
+    } catch (cause) {
+      this.#report('Could not open the file picker', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Copies a local file into a game's media slot (§8.3, task 6.5). Like every
+   * edit, the store updates itself from the `library:patched` event the write
+   * triggers, so nothing here has to rescan.
+   */
+  async replaceMedia(
+    game: IndexedGame | GameRef,
+    type: MediaType,
+    sourcePath: string,
+  ): Promise<IndexedGame | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    try {
+      const result = await this.#ipc.invoke('library:replace-media', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+        type,
+        sourcePath,
+      });
+      return result.game;
+    } catch (cause) {
+      this.#report('Could not import that artwork', cause);
+      return undefined;
+    }
+  }
+
+  /** Deletes one media file for a game (§8.3, task 6.6). */
+  async deleteMedia(
+    game: IndexedGame | GameRef,
+    type: MediaType,
+  ): Promise<IndexedGame | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    try {
+      const result = await this.#ipc.invoke('library:delete-media', {
+        rootPath,
+        system: game.system,
+        romPath: game.romPath,
+        type,
+      });
+      return result.game;
+    } catch (cause) {
+      this.#report('Could not delete that file', cause);
       return undefined;
     }
   }

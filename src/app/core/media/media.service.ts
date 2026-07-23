@@ -27,12 +27,16 @@ export class MediaService {
   /** A downscaled copy for a grid tile, served from the on-disk cache (5.6). */
   thumbnail(game: IndexedGame, type: MediaType, size: number): string | undefined {
     const path = game.media[type];
-    return path === undefined || !this.available() ? undefined : mediaThumbnailUrl(path, size);
+    // The media's mtime versions the URL, so replacing artwork (6.5) refreshes
+    // the tile instead of leaving the browser showing the previous file.
+    return path === undefined || !this.available()
+      ? undefined
+      : mediaThumbnailUrl(path, size, game.mediaMtimeMs[type]);
   }
 
   /** The file itself — the details pane's large artwork, video and manuals. */
-  file(path: string | undefined): string | undefined {
-    return path === undefined || !this.available() ? undefined : mediaFileUrl(path);
+  file(path: string | undefined, version?: number): string | undefined {
+    return path === undefined || !this.available() ? undefined : mediaFileUrl(path, version);
   }
 
   /** Hands a PDF manual to the system's viewer (§4.3, task 5.13). */

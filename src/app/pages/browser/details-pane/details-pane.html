@@ -59,9 +59,95 @@
       </div>
     }
 
+    @if (writable()) {
+      <!-- Artwork management (§8.3, tasks 6.5–6.6). -->
+      <div class="details__media-actions">
+        @if (activeSlot(); as slot) {
+          <p-button
+            size="small"
+            [text]="true"
+            icon="pi pi-upload"
+            [label]="'Replace ' + slot.label.toLowerCase()"
+            (onClick)="replaceActive()"
+          />
+          <p-button
+            size="small"
+            [text]="true"
+            severity="danger"
+            icon="pi pi-trash"
+            label="Delete"
+            (onClick)="deleteActive()"
+          />
+        }
+        @if (addableTypes().length > 0) {
+          <p-select
+            class="details__add-media"
+            [options]="addableTypes()"
+            optionLabel="label"
+            optionValue="value"
+            placeholder="Add artwork…"
+            appendTo="body"
+            [ngModel]="null"
+            (ngModelChange)="addMedia($event)"
+          />
+        }
+      </div>
+    }
+
     <div class="details__body">
+      @if (canUndo()) {
+        <div class="details__undo" role="status">
+          <span class="details__undo-text"><i class="pi pi-check-circle"></i> Change saved</span>
+          <p-button size="small" [text]="true" icon="pi pi-undo" label="Undo" (onClick)="undo()" />
+        </div>
+      }
+
       <header class="details__head">
-        <h2 class="details__title" [title]="title()">{{ title() }}</h2>
+        <app-editable-field
+          class="details__title"
+          variant="title"
+          field="name"
+          label="Name"
+          kind="text"
+          [value]="nameValue()"
+          [display]="title() ?? ''"
+          placeholder="Name this game"
+          [disabled]="!writable()"
+          (commit)="commitField('name', $event)"
+        />
+      </header>
+
+      @if (writable()) {
+        <div class="details__flags" role="group" aria-label="Flags">
+          <p-button
+            size="small"
+            [severity]="favorite() ? 'warn' : 'secondary'"
+            [outlined]="!favorite()"
+            icon="pi pi-star-fill"
+            label="Favorite"
+            [attr.aria-pressed]="favorite()"
+            (onClick)="toggleFlag('favorite')"
+          />
+          <p-button
+            size="small"
+            [severity]="hidden() ? 'contrast' : 'secondary'"
+            [outlined]="!hidden()"
+            icon="pi pi-eye-slash"
+            label="Hidden"
+            [attr.aria-pressed]="hidden()"
+            (onClick)="toggleFlag('hidden')"
+          />
+          <p-button
+            size="small"
+            [severity]="kidgame() ? 'success' : 'secondary'"
+            [outlined]="!kidgame()"
+            icon="pi pi-shield"
+            label="Kids"
+            [attr.aria-pressed]="kidgame()"
+            (onClick)="toggleFlag('kidgame')"
+          />
+        </div>
+      } @else if (favorite() || hidden() || kidgame()) {
         <div class="details__flags">
           @if (favorite()) {
             <p-tag severity="warn" icon="pi pi-star-fill" value="Favorite" />
@@ -69,35 +155,106 @@
           @if (hidden()) {
             <p-tag severity="secondary" icon="pi pi-eye-slash" value="Hidden" />
           }
+          @if (kidgame()) {
+            <p-tag severity="success" icon="pi pi-shield" value="Kids" />
+          }
         </div>
-      </header>
+      }
 
       @if (subtitle(); as line) {
         <p class="details__subtitle">{{ line }}</p>
       }
 
-      @if (stars(); as rating) {
-        <div class="details__rating" [attr.aria-label]="'Rated ' + (rating.full + (rating.half ? 0.5 : 0)) + ' of 5'">
+      @if (showRating()) {
+        <div
+          class="details__rating"
+          role="group"
+          aria-label="Rating"
+          [class.details__rating--editable]="writable()"
+        >
           @for (star of [0, 1, 2, 3, 4]; track star) {
-            <i
-              class="pi"
-              [class.pi-star-fill]="star < rating.full"
-              [class.pi-star-half-fill]="star === rating.full && rating.half"
-              [class.pi-star]="star > rating.full || (star === rating.full && !rating.half)"
-            ></i>
+            @if (writable()) {
+              <button
+                type="button"
+                class="details__star"
+                [attr.aria-label]="star + 1 + (star === 0 ? ' star' : ' stars')"
+                (click)="setRating(star)"
+              >
+                <i
+                  class="pi"
+                  [class.pi-star-fill]="stars() && star < stars()!.full"
+                  [class.pi-star-half-fill]="stars() && star === stars()!.full && stars()!.half"
+                  [class.pi-star]="
+                    !stars() || star > stars()!.full || (star === stars()!.full && !stars()!.half)
+                  "
+                ></i>
+              </button>
+            } @else {
+              <i
+                class="pi"
+                [class.pi-star-fill]="star < stars()!.full"
+                [class.pi-star-half-fill]="star === stars()!.full && stars()!.half"
+                [class.pi-star]="star > stars()!.full || (star === stars()!.full && !stars()!.half)"
+              ></i>
+            }
+          }
+          @if (writable() && stars() !== undefined) {
+            <button
+              type="button"
+              class="details__star-clear"
+              aria-label="Clear rating"
+              title="Clear rating"
+              (click)="clearRating()"
+            >
+              <i class="pi pi-times"></i>
+            </button>
           }
         </div>
       }
 
-      @if (description(); as text) {
-        <p class="details__desc">{{ text }}</p>
+      @if (writable() || descValue().trim() !== '') {
+        <section class="details__section details__section--desc">
+          <h3>Description</h3>
+          <app-editable-field
+            variant="block"
+            field="desc"
+            label="Description"
+            kind="multiline"
+            [value]="descValue()"
+            placeholder="Add a description"
+            [disabled]="!writable()"
+            (commit)="commitField('desc', $event)"
+          />
+        </section>
       }
 
-      @if (metadata().length > 0) {
+      <section class="details__section">
+        <h3>Details</h3>
+        <dl class="details__grid">
+          @for (row of metadataFields(); track row.descriptor.field) {
+            @if (writable() || row.hasValue) {
+              <dt>{{ row.descriptor.label }}</dt>
+              <dd>
+                <app-editable-field
+                  [field]="row.descriptor.field"
+                  [label]="row.descriptor.label"
+                  [kind]="row.descriptor.kind"
+                  [value]="row.value"
+                  [display]="row.display"
+                  [disabled]="!writable()"
+                  (commit)="commitField(row.descriptor.field, $event)"
+                />
+              </dd>
+            }
+          }
+        </dl>
+      </section>
+
+      @if (playInfo().length > 0) {
         <section class="details__section">
-          <h3>Details</h3>
+          <h3>Play history</h3>
           <dl class="details__grid">
-            @for (row of metadata(); track row.label) {
+            @for (row of playInfo(); track row.label) {
               <dt>{{ row.label }}</dt>
               <dd>{{ row.value }}</dd>
             }

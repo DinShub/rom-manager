@@ -2,6 +2,7 @@ import type { IpcError } from './errors';
 import type { LibraryDiff } from '../library/diff';
 import type { GamelistLocation } from '../library/layout';
 import type { IndexedGame, LibraryIndex } from '../library/library-index';
+import type { MediaType } from '../library/media';
 import type { GameMetadata, LibraryRoot } from '../library/model';
 import type { GameFreshness } from '../library/staleness';
 import type { AppSettings } from '../settings/settings';
@@ -73,6 +74,37 @@ export interface GameMetadataResult {
   readonly game: IndexedGame;
 }
 
+/** Copies a local file into `Data/<system>/<type>/<basename>.<ext>` (§8.3, task 6.5). */
+export interface MediaReplaceRequest {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  readonly type: MediaType;
+  /** The file the user picked, from `library:choose-media-file`. */
+  readonly sourcePath: string;
+}
+
+/** Removes one media file for a game (§8.3, task 6.6). */
+export interface MediaDeleteRequest {
+  readonly rootPath: string;
+  readonly system: string;
+  readonly romPath: string;
+  readonly type: MediaType;
+}
+
+export interface MediaChangeResult {
+  /** The index entry as it now stands; already patched into the stored index. */
+  readonly game: IndexedGame;
+  /** Where the new file landed (replace), or the file that was removed (delete). */
+  readonly path?: string;
+  /**
+   * Other files a replace had to remove so the resolver picks the new one — a
+   * differently-cased or differently-extensioned copy of the same basename
+   * (§2.2). Empty for a clean add.
+   */
+  readonly replaced?: readonly string[];
+}
+
 /** Renderer → main, request/response. */
 export interface IpcContract {
   'app:info': { request: void; response: AppInfo };
@@ -100,6 +132,16 @@ export interface IpcContract {
   };
   /** Writes one game's metadata to `gamelist.xml` and patches the index (§6). */
   'library:write-metadata': { request: GameMetadataWrite; response: GameMetadataResult };
+  /**
+   * Native open dialog for a local artwork/video/manual file, filtered to the
+   * extensions the media type accepts (§8.3, task 6.5). Chooses only — the copy
+   * is a separate, confirmable step.
+   */
+  'library:choose-media-file': { request: { type: MediaType }; response: ChosenPath };
+  /** Copies a chosen file into place and patches the index (§8.3, task 6.5). */
+  'library:replace-media': { request: MediaReplaceRequest; response: MediaChangeResult };
+  /** Deletes one media file and patches the index (§8.3, task 6.6). */
+  'library:delete-media': { request: MediaDeleteRequest; response: MediaChangeResult };
   /**
    * Hands a media file to the OS default application — the manual-open action
    * (§4.3, task 5.13). Restricted to files inside the open library, like every
@@ -135,6 +177,9 @@ export const IPC_CHANNELS = [
   'library:read-index',
   'library:check-game',
   'library:write-metadata',
+  'library:choose-media-file',
+  'library:replace-media',
+  'library:delete-media',
   'media:open-external',
 ] as const satisfies readonly IpcChannel[];
 

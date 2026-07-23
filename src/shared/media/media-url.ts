@@ -39,18 +39,34 @@ export interface MediaRequest {
   readonly size?: number;
 }
 
-/** The file itself, unmodified — large artwork, video, and PDF manuals. */
-export function mediaFileUrl(filePath: string): string {
-  return `${MEDIA_SCHEME}://${MEDIA_HOST}/file/${encodePath(filePath)}`;
+/**
+ * The file itself, unmodified — large artwork, video, and PDF manuals.
+ *
+ * `version` is an opaque cache-buster, the media file's mtime: replacing a cover
+ * with another `.png` leaves the path — and so the URL — unchanged, and the
+ * browser would keep showing the old bytes from its own cache. A changing
+ * version makes the URL change with the file, so a replace shows at once (6.5).
+ * The protocol handler ignores it; only the browser cache reads it.
+ */
+export function mediaFileUrl(filePath: string, version?: number): string {
+  return `${MEDIA_SCHEME}://${MEDIA_HOST}/file/${encodePath(filePath)}${versionQuery('?', version)}`;
 }
 
 /**
  * A cached, downscaled copy for a grid tile (task 5.6). `size` is the longest
  * edge: a cover and a marquee have wildly different aspect ratios, and fitting
- * both into the same box is what keeps a row of tiles aligned.
+ * both into the same box is what keeps a row of tiles aligned. `version` busts
+ * the browser cache on a replace, exactly as it does for the full file.
  */
-export function mediaThumbnailUrl(filePath: string, size: number): string {
-  return `${MEDIA_SCHEME}://${MEDIA_HOST}/thumb/${encodePath(filePath)}?s=${clampSize(size)}`;
+export function mediaThumbnailUrl(filePath: string, size: number, version?: number): string {
+  return `${MEDIA_SCHEME}://${MEDIA_HOST}/thumb/${encodePath(filePath)}?s=${clampSize(size)}${versionQuery('&', version)}`;
+}
+
+/** `?v=…` / `&v=…`, or nothing — the parser ignores it, so it only ever cache-busts. */
+function versionQuery(separator: '?' | '&', version: number | undefined): string {
+  return version === undefined || !Number.isFinite(version)
+    ? ''
+    : `${separator}v=${Math.round(version)}`;
 }
 
 /**

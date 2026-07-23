@@ -1,0 +1,145 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+/* The read-only state is a button so it is reachable by keyboard and reads as
+   "activatable" — Enter or a click starts editing. */
+.value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 100%;
+  margin: -0.15rem -0.3rem;
+  padding: 0.15rem 0.3rem;
+  border: 1px solid transparent;
+  border-radius: var(--p-border-radius-sm, 6px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: text;
+
+  &:not(:disabled):hover {
+    border-color: var(--p-content-border-color);
+    background: var(--p-surface-800, rgb(255 255 255 / 4%));
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+}
+
+.value__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.value__hint {
+  color: var(--p-text-muted-color);
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.value__pencil {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  opacity: 0;
+  color: var(--p-text-muted-color);
+  transition: opacity 0.12s ease;
+}
+
+.value:not(:disabled):hover .value__pencil,
+.value:not(:disabled):focus-visible .value__pencil {
+  opacity: 0.7;
+}
+
+/* The title variant carries the game name; it inherits the h2's size from the
+   pane so it lines up with the flags next to it. */
+:host(.editable-field--title) .value {
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+:host(.editable-field--block) {
+  .value {
+    display: flex;
+    width: 100%;
+    align-items: flex-start;
+  }
+
+  .value__text {
+    white-space: pre-wrap;
+    line-height: 1.5;
+  }
+}
+
+.edit {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.edit__control {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--p-primary-color);
+  border-radius: var(--p-border-radius-sm, 6px);
+  background: var(--p-surface-900, rgb(0 0 0 / 25%));
+  color: var(--p-text-color);
+  font: inherit;
+
+  &:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--p-primary-color) 35%, transparent);
+  }
+
+  &[aria-invalid='true'] {
+    border-color: var(--p-red-400, #f87171);
+  }
+}
+
+.edit__control--area {
+  resize: vertical;
+  min-height: 5rem;
+  line-height: 1.5;
+  font-size: 0.85rem;
+}
+
+.edit__actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
+}
+
+.edit__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-border-radius-sm, 6px);
+  background: var(--p-surface-800, rgb(255 255 255 / 5%));
+  color: var(--p-text-color);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--p-primary-color);
+  }
+}
+
+.edit__btn--save {
+  color: var(--p-primary-color);
+  border-color: color-mix(in srgb, var(--p-primary-color) 55%, transparent);
+}
+
+.edit__error {
+  margin: 0.3rem 0 0;
+  color: var(--p-red-400, #f87171);
+  font-size: 0.75rem;
+}

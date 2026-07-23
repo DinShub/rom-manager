@@ -1,0 +1,61 @@
+@if (editing()) {
+  <div class="edit">
+    @if (kind() === 'multiline') {
+      <textarea
+        #input
+        class="edit__control edit__control--area"
+        rows="5"
+        [value]="draft()"
+        [attr.aria-label]="label()"
+        [attr.aria-invalid]="error() !== undefined"
+        (input)="onInput($any($event.target).value)"
+        (keydown)="onKeydown($event)"
+      ></textarea>
+    } @else {
+      <input
+        #input
+        class="edit__control"
+        [type]="kind() === 'date' ? 'date' : 'text'"
+        [value]="draft()"
+        [attr.aria-label]="label()"
+        [attr.aria-invalid]="error() !== undefined"
+        (input)="onInput($any($event.target).value)"
+        (keydown)="onKeydown($event)"
+      />
+    }
+    <div class="edit__actions">
+      <button
+        type="button"
+        class="edit__btn edit__btn--save"
+        [attr.aria-label]="'Save ' + label()"
+        (click)="save()"
+      >
+        <i class="pi pi-check"></i>
+      </button>
+      <button type="button" class="edit__btn" aria-label="Cancel" (click)="cancel()">
+        <i class="pi pi-times"></i>
+      </button>
+    </div>
+  </div>
+  @if (error(); as message) {
+    <p class="edit__error" role="alert">{{ message }}</p>
+  }
+} @else {
+  <button
+    type="button"
+    class="value"
+    [class.value--empty]="isEmpty()"
+    [disabled]="disabled()"
+    [attr.title]="disabled() ? null : 'Edit ' + label()"
+    (click)="start()"
+  >
+    @if (isEmpty()) {
+      <span class="value__hint">{{ hint() }}</span>
+    } @else {
+      <span class="value__text">{{ shown() }}</span>
+    }
+    @if (!disabled()) {
+      <i class="pi pi-pencil value__pencil" aria-hidden="true"></i>
+    }
+  </button>
+}

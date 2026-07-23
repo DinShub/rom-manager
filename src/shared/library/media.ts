@@ -59,3 +59,12 @@ export const DEFAULT_TILE_MEDIA_TYPE: TileMediaType = 'covers';
 export function isMediaType(value: unknown): value is MediaType {
   return typeof value === 'string' && (MEDIA_TYPES as readonly string[]).includes(value);
 }
+
+/**
+ * True when `extension` is one this media type accepts (§2.2). The gate on
+ * importing a local file as artwork (task 6.5): a `.gba` is not a cover, and a
+ * `.png` is not a video, however the file was picked.
+ */
+export function acceptsMediaExtension(type: MediaType, extension: string): boolean {
+  return MEDIA_EXTENSIONS[type].includes(extension.toLowerCase());
+}

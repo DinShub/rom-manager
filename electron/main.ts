@@ -3,10 +3,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { toIpcError } from '../src/shared/ipc/errors';
+import type { LibraryDiff } from '../src/shared/library/diff';
 import { samePath } from '../src/shared/library/paths';
 import { broadcast, notifyError, registerIpcHandlers } from './ipc';
 import { GamelistStore } from './library/gamelist-store';
 import { IndexStore } from './library/index-store';
+import { MediaFileStore } from './library/media-file-store';
 import { nodeLibraryFs } from './library/node-fs';
 import { watchLibrary } from './library/watcher';
 import type { LibraryWatcher } from './library/watcher';
@@ -127,9 +129,10 @@ function bootstrap(): void {
   const settings = new SettingsStore(app.getPath('userData'), logger);
   const indexes = new IndexStore(app.getPath('userData'), logger);
   serveMedia({ logger, thumbnails: new ThumbnailCache(app.getPath('userData'), logger) });
-  const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, (rootPath, diff) =>
-    broadcast('library:patched', { rootPath, diff }),
-  );
+  const onPatched = (rootPath: string, diff: LibraryDiff): void =>
+    broadcast('library:patched', { rootPath, diff });
+  const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, onPatched);
+  const mediaFiles = new MediaFileStore(indexes, logger, onPatched);
   tasks = createTaskManager(logger, nodeLibraryFs, indexes, settings, () => app.getVersion());
   registerIpcHandlers({
     logger,
@@ -138,6 +141,7 @@ function bootstrap(): void {
     fs: nodeLibraryFs,
     indexes,
     gamelists,
+    mediaFiles,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
   });
   createWindow();
