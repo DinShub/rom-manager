@@ -28,6 +28,7 @@ import type { RomFileStore } from './library/rom-file-store';
 import { openLibraryRoot } from './library/root';
 import { isInsideMediaRoot } from './media/protocol';
 import type { Logger } from './logger';
+import type { ScrapeStore } from './scrape/scrape-store';
 import type { SettingsStore } from './settings-store';
 
 /** Typed `ipcMain.handle` — the handler signature is derived from the contract. */
@@ -138,6 +139,7 @@ export interface IpcDependencies {
   readonly gamelists: GamelistStore;
   readonly mediaFiles: MediaFileStore;
   readonly romFiles: RomFileStore;
+  readonly scrape: ScrapeStore;
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
 }
@@ -151,6 +153,7 @@ export function registerIpcHandlers({
   gamelists,
   mediaFiles,
   romFiles,
+  scrape,
   onRootOpened,
 }: IpcDependencies): void {
   const rendererLog = logger.child('renderer');
@@ -491,4 +494,70 @@ export function registerIpcHandlers({
     shell.showItemInFolder(request.path);
     return { revealed: true };
   });
+
+  handle(logger, 'scrape:credentials-status', () => scrape.credentialsStatus());
+
+  handle(logger, 'scrape:save-credentials', (request) => {
+    if (request === null || typeof request !== 'object') {
+      throw invalidRequest('scrape:save-credentials requires the member account fields.');
+    }
+    // Only the member account is user-entered — the developer key is embedded at
+    // build time. A blank password means "keep the saved one" (§7.2).
+    return scrape.saveCredentials({
+      ssid: asString(request.ssid),
+      sspassword: asString(request.sspassword),
+    });
+  });
+
+  handle(logger, 'scrape:clear-credentials', () => scrape.clearCredentials());
+
+  handle(logger, 'scrape:test-connection', () => scrape.testConnection());
+
+  handle(logger, 'scrape:match', (request) => {
+    if (!namesOneGame(request)) {
+      throw invalidRequest('scrape:match requires a rootPath, system and romPath.');
+    }
+    return scrape.match(request);
+  });
+
+  handle(logger, 'scrape:apply', (request) => {
+    if (!namesOneGame(request)) {
+      throw invalidRequest('scrape:apply requires a rootPath, system and romPath.');
+    }
+    const mediaTypes = Array.isArray(request.mediaTypes) ? request.mediaTypes.filter(isMediaType) : [];
+    const replaceMediaTypes = Array.isArray(request.replaceMediaTypes)
+      ? request.replaceMediaTypes.filter(isMediaType)
+      : undefined;
+    return scrape.apply({
+      rootPath: request.rootPath,
+      system: request.system,
+      romPath: request.romPath,
+      mediaTypes,
+      ...(request.mode === 'overwrite' || request.mode === 'fill-gaps' ? { mode: request.mode } : {}),
+      ...(replaceMediaTypes === undefined ? {} : { replaceMediaTypes }),
+      ...(typeof request.gameId === 'number' ? { gameId: request.gameId } : {}),
+    });
+  });
+
+  handle(logger, 'scrape:search', (request) => {
+    if (!namesOneGame(request) || typeof request.term !== 'string' || request.term.trim() === '') {
+      throw invalidRequest('scrape:search requires a rootPath, system, romPath and term.');
+    }
+    return scrape.search(request);
+  });
+}
+
+/** True when a request carries the rootPath/system/romPath a scrape needs. */
+function namesOneGame(request: unknown): boolean {
+  return (
+    request !== null &&
+    typeof request === 'object' &&
+    typeof (request as Record<string, unknown>)['rootPath'] === 'string' &&
+    typeof (request as Record<string, unknown>)['system'] === 'string' &&
+    typeof (request as Record<string, unknown>)['romPath'] === 'string'
+  );
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
 }

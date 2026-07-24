@@ -1,7 +1,9 @@
 import type { IpcError } from './errors';
 import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
 import type { ExportScope, ExportTarget } from '../library/export-plan';
-import type { LibraryIndex } from '../library/library-index';
+import type { GameRef, LibraryIndex } from '../library/library-index';
+import type { MediaType } from '../library/media';
+import type { ScrapeMode } from '../scrape/scrape-merge';
 
 /**
  * Long-running work (scan, hash, scrape, export) never blocks an IPC call.
@@ -9,7 +11,13 @@ import type { LibraryIndex } from '../library/library-index';
  */
 
 /** Task kinds grow as features land; `diagnostics:selftest` exercises the plumbing. */
-export const TASK_KINDS = ['diagnostics:selftest', 'library:scan', 'library:export'] as const;
+export const TASK_KINDS = [
+  'diagnostics:selftest',
+  'library:scan',
+  'library:export',
+  'library:hash',
+  'library:scrape',
+] as const;
 
 /**
  * `incremental` reuses the persisted index (§5.5) and degrades to a first scan
@@ -67,6 +75,52 @@ export interface LibraryExportResult {
   readonly filesSkipped: number;
   readonly gamelistsWritten: number;
   readonly bytesWritten: number;
+}
+
+/**
+ * Payload for `library:hash` (§7.2, tasks 7.7–7.9). Computes the CRC-32 the
+ * scraper matches by, streamed and cancellable. Scoped to systems, or the whole
+ * library; `force` re-hashes even files that already have a cached hash.
+ */
+export interface LibraryHashPayload {
+  readonly rootPath: string;
+  readonly systems?: readonly string[];
+  readonly force?: boolean;
+}
+
+export interface LibraryHashResult {
+  readonly hashed: number;
+  readonly skipped: number;
+  readonly failed: number;
+}
+
+/**
+ * Payload for `library:scrape` — the batch scrape (task 7.17). The renderer
+ * resolves the selection to game refs and the media preset; the main process
+ * matches, downloads and writes each game, honouring the fill-gaps policy (§7.5)
+ * and the account's thread allowance (§7.6).
+ */
+export interface LibraryScrapePayload {
+  readonly rootPath: string;
+  readonly games: readonly GameRef[];
+  /** Which media slots to download for each game — the remembered preset (7.12). */
+  readonly mediaTypes: readonly MediaType[];
+  /** `fill-gaps` (default, §7.5) or an explicit overwrite (7.15). */
+  readonly mode?: ScrapeMode;
+  /** Configured region preference, prepended to each ROM's inferred chain (§7.3). */
+  readonly regionChain?: readonly string[];
+}
+
+/** The end-of-run summary (task 7.17): scraped / skipped / unmatched / failed. */
+export interface LibraryScrapeResult {
+  readonly scraped: number;
+  readonly skipped: number;
+  readonly unmatched: number;
+  readonly failed: number;
+  /** Games left unmatched, for the needs-attention list (7.18). */
+  readonly unmatchedGames: readonly GameRef[];
+  /** Set when the run was halted early by a quota or auth failure (§7.6). */
+  readonly stoppedReason?: string;
 }
 
 export type TaskKind = (typeof TASK_KINDS)[number];

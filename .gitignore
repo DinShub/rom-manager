@@ -53,3 +53,10 @@ Thumbs.db
 # PrimeNG license key — never commit
 /primeng-license.local
 /src/generated
+
+# ScreenScraper developer key — never commit (§7.1). This is the app author's
+# secret, embedded into the build by scripts/build-electron.mjs (or via the
+# SCREENSCRAPER_DEVID/SCREENSCRAPER_DEVPASSWORD env vars in CI). The user's own
+# member account is entered in-app and stored encrypted via safeStorage.
+/screenscraper.dev.json
+/screenscraper-credentials.local.json

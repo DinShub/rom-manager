@@ -1,0 +1,84 @@
+:host {
+  display: contents;
+}
+
+.attention__intro {
+  margin: 0 0 1rem;
+  color: var(--p-text-muted-color);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.attention__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 26rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.attention__row {
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-border-radius-sm, 6px);
+  padding: 0.6rem 0.75rem;
+}
+
+.attention__game {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.attention__name {
+  font-size: 0.9rem;
+  color: var(--p-text-color);
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention__system {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--p-text-muted-color);
+}
+
+.attention__search {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+
+  input {
+    flex: 1 1 auto;
+  }
+}
+
+.attention__candidates {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0;
+    font-size: 0.85rem;
+
+    & + li {
+      border-top: 1px solid var(--p-content-border-color);
+    }
+  }
+}
+
+.attention__none {
+  display: block;
+  margin-top: 0.5rem;
+  color: var(--p-text-muted-color);
+}

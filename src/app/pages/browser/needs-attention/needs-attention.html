@@ -1,0 +1,85 @@
+@if (available() && configured() && count() > 0) {
+  <p-button
+    [label]="'Needs attention (' + count() + ')'"
+    icon="pi pi-flag"
+    size="small"
+    severity="warn"
+    [text]="true"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="Needs attention"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '38rem' }"
+  >
+    <p class="attention__intro">
+      These games could not be matched automatically. Search ScreenScraper and pick the right game;
+      a match fills its metadata and artwork and clears it from this list.
+    </p>
+
+    <ul class="attention__list">
+      @for (game of unmatched(); track keyOf(game)) {
+        <li class="attention__row">
+          <div class="attention__game">
+            <span class="attention__name">{{ game.basename }}</span>
+            <span class="attention__system">{{ game.system }}</span>
+            @if (activeKey() !== keyOf(game)) {
+              <p-button
+                label="Search"
+                icon="pi pi-search"
+                size="small"
+                [text]="true"
+                (onClick)="openRow(game)"
+              />
+            }
+          </div>
+
+          @if (activeKey() === keyOf(game)) {
+            <div class="attention__search">
+              <input
+                pInputText
+                [ngModel]="term()"
+                (ngModelChange)="term.set($event)"
+                (keydown.enter)="search(game)"
+                placeholder="Game title"
+              />
+              <p-button
+                label="Search"
+                icon="pi pi-search"
+                size="small"
+                [loading]="searching()"
+                (onClick)="search(game)"
+              />
+            </div>
+            @if (candidates().length > 0) {
+              <ul class="attention__candidates">
+                @for (candidate of candidates(); track candidate.gameId) {
+                  <li>
+                    <span>{{ candidate.name }}</span>
+                    <p-button
+                      label="Use"
+                      size="small"
+                      [text]="true"
+                      [loading]="applyingKey() === keyOf(game)"
+                      (onClick)="use(game, candidate)"
+                    />
+                  </li>
+                }
+              </ul>
+            } @else if (!searching()) {
+              <small class="attention__none">Enter a title and search.</small>
+            }
+          }
+        </li>
+      }
+    </ul>
+
+    <ng-template #footer>
+      <p-button label="Close" (onClick)="onVisible(false)" />
+    </ng-template>
+  </p-dialog>
+}

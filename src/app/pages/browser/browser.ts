@@ -5,12 +5,16 @@ import { TagModule } from 'primeng/tag';
 
 import { LibraryService } from '../../core/library/library.service';
 import { LibraryStore } from '../../core/library/library-store';
+import { ScraperService } from '../../core/scrape/scraper.service';
 import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
 import { DetailsPane } from './details-pane/details-pane';
 import { ExportWizard } from './export/export-wizard';
 import { GameGrid } from './game-grid/game-grid';
+import { NeedsAttention } from './needs-attention/needs-attention';
 import { OrphanCleanup } from './orphan-cleanup/orphan-cleanup';
 import { PaneResizer } from './pane-resizer/pane-resizer';
+import { ScrapeBatch } from './scrape-batch/scrape-batch';
+import { ScraperSettings } from './scraper-settings/scraper-settings';
 import { SystemList } from './system-list/system-list';
 
 /**
@@ -29,9 +33,12 @@ import { SystemList } from './system-list/system-list';
     DetailsPane,
     ExportWizard,
     GameGrid,
+    NeedsAttention,
     OrphanCleanup,
     PaneResizer,
     ProgressBarModule,
+    ScrapeBatch,
+    ScraperSettings,
     SystemList,
     TagModule,
   ],
@@ -42,6 +49,7 @@ import { SystemList } from './system-list/system-list';
 export default class Browser {
   readonly library = inject(LibraryService);
   readonly store = inject(LibraryStore);
+  readonly #scraper = inject(ScraperService);
   readonly #preferences = inject(ViewPreferencesService);
 
   readonly grid = viewChild<GameGrid>(GameGrid);
@@ -51,6 +59,9 @@ export default class Browser {
     // §5.4: read settings, render the stored index, then rescan behind it. Safe
     // to call more than once — the service no-ops when a scan is already live.
     void this.library.load();
+    // Read the stored ScreenScraper credential status so the scraper actions
+    // know whether they are enabled (§7.3) — no secrets cross, only presence.
+    void this.#scraper.loadStatus();
   }
 
   readonly leftWidth = this.#preferences.leftPaneWidth;

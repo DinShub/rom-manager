@@ -1,0 +1,216 @@
+/**
+ * Reading a ROM's CRC-32 out of a ZIP without decompressing it (task 7.8, §7.2).
+ *
+ * ScreenScraper matches a `.zip` by the CRC of the ROM inside it, and that CRC
+ * is already recorded — authoritatively — in the archive's central directory.
+ * So there is no need to inflate anything: read the End Of Central Directory
+ * record at the tail, seek to the central directory, and read each entry's CRC
+ * straight out of it. This is what ES-DE and Skraper do, and it turns hashing a
+ * multi-hundred-megabyte compressed ISO into reading a few kilobytes.
+ *
+ * Pure over a small random-access {@link ByteReader} port, so it is tested
+ * against archives built by the project's own ZIP writer (`src/shared/zip`) — a
+ * true round trip — and only the file-backed reader needs the Electron side.
+ */
+
+/** Just enough of a file to read its ZIP structure without loading the whole thing. */
+export interface ByteReader {
+  readonly size: number;
+  /** Bytes `[offset, offset+length)`; may return fewer at end-of-file. */
+  read(offset: number, length: number): Promise<Uint8Array>;
+}
+
+export interface ZipEntry {
+  readonly name: string;
+  /** CRC-32 as eight lower-case hex chars — the key ScreenScraper matches (§7.2). */
+  readonly crc32: string;
+  readonly compressedSize: number;
+  readonly uncompressedSize: number;
+  readonly method: number;
+}
+
+const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
+const ZIP64_LOCATOR_SIG = 0x07064b50;
+const ZIP64_END_OF_CENTRAL_DIR_SIG = 0x06064b50;
+const CENTRAL_FILE_SIG = 0x02014b50;
+const ZIP64_EXTRA_ID = 0x0001;
+const MAX_UINT32 = 0xffffffff;
+const MAX_UINT16 = 0xffff;
+const EOCD_MIN_SIZE = 22;
+/** The comment after the EOCD is a u16 length, so the record is within this window. */
+const EOCD_SEARCH_WINDOW = EOCD_MIN_SIZE + MAX_UINT16;
+
+/** A file that is too small to hold even an empty archive is not a ZIP. */
+export function looksLikeZip(size: number): boolean {
+  return size >= EOCD_MIN_SIZE;
+}
+
+/**
+ * Every entry in the archive's central directory (task 7.8). Throws only if the
+ * bytes are not a ZIP at all — a caller hashing a `.zip` treats that as "fall
+ * back to hashing the file itself".
+ */
+export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEntry[]> {
+  const directory = await locateCentralDirectory(reader);
+  const bytes = await reader.read(directory.offset, directory.size);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder();
+
+  const entries: ZipEntry[] = [];
+  let cursor = 0;
+  while (cursor + 46 <= bytes.length && view.getUint32(cursor, true) === CENTRAL_FILE_SIG) {
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const crc = view.getUint32(cursor + 16, true) >>> 0;
+    let compressedSize = view.getUint32(cursor + 20, true) >>> 0;
+    let uncompressedSize = view.getUint32(cursor + 24, true) >>> 0;
+    const method = view.getUint16(cursor + 10, true);
+    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+
+    // Sizes over 4 GiB live in a ZIP64 extra, uncompressed first then
+    // compressed. For a ROM archive uncompressed ≥ compressed, so a promoted
+    // compressed size always travels with a promoted uncompressed one — the
+    // fixed +4/+12 offsets below hold.
+    if (uncompressedSize === MAX_UINT32 || compressedSize === MAX_UINT32) {
+      const extra = readZip64Extra(view, cursor + 46 + nameLength, extraLength);
+      if (extra.uncompressedSize !== undefined && uncompressedSize === MAX_UINT32) {
+        uncompressedSize = extra.uncompressedSize;
+      }
+      if (extra.compressedSize !== undefined && compressedSize === MAX_UINT32) {
+        compressedSize = extra.compressedSize;
+      }
+    }
+
+    entries.push({
+      name,
+      crc32: crc.toString(16).padStart(8, '0'),
+      compressedSize,
+      uncompressedSize,
+      method,
+    });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
+/**
+ * The CRC of the ROM inside a `.zip` (§7.2): the single contained file, or —
+ * when several are present — the largest, which for a ROM archive is the game.
+ * `undefined` when the archive holds no file entry.
+ */
+export async function readInnerRomCrc(
+  reader: ByteReader,
+): Promise<{ name: string; crc32: string; size: number } | undefined> {
+  const files = (await readZipCentralDirectory(reader)).filter((entry) => !entry.name.endsWith('/'));
+  if (files.length === 0) {
+    return undefined;
+  }
+  const rom = files.reduce((largest, entry) =>
+    entry.uncompressedSize > largest.uncompressedSize ? entry : largest,
+  );
+  return { name: rom.name, crc32: rom.crc32, size: rom.uncompressedSize };
+}
+
+interface CentralDirectoryLocation {
+  readonly offset: number;
+  readonly size: number;
+}
+
+/** Reads the EOCD (and a ZIP64 EOCD when present) to find the central directory. */
+async function locateCentralDirectory(reader: ByteReader): Promise<CentralDirectoryLocation> {
+  if (!looksLikeZip(reader.size)) {
+    throw new Error('File is too small to be a ZIP archive.');
+  }
+  const tailLength = Math.min(reader.size, EOCD_SEARCH_WINDOW);
+  const tail = await reader.read(reader.size - tailLength, tailLength);
+  const tailView = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+
+  const eocd = findEocd(tail, tailView);
+  if (eocd === undefined) {
+    throw new Error('No end-of-central-directory record found; not a ZIP archive.');
+  }
+
+  const entries = tailView.getUint16(eocd + 10, true);
+  let size = tailView.getUint32(eocd + 12, true) >>> 0;
+  let offset = tailView.getUint32(eocd + 16, true) >>> 0;
+
+  // A sentinel in any of these means the real value is in the ZIP64 EOCD, which
+  // the 20-byte locator immediately before the EOCD points at.
+  if (entries === MAX_UINT16 || size === MAX_UINT32 || offset === MAX_UINT32) {
+    const zip64 = await readZip64Eocd(reader, tailView, eocd);
+    if (zip64 !== undefined) {
+      size = zip64.size;
+      offset = zip64.offset;
+    }
+  }
+
+  return { offset, size };
+}
+
+/** Scans the tail for the EOCD signature whose comment length is self-consistent. */
+function findEocd(tail: Uint8Array, view: DataView): number | undefined {
+  for (let position = tail.length - EOCD_MIN_SIZE; position >= 0; position--) {
+    if (view.getUint32(position, true) !== END_OF_CENTRAL_DIR_SIG) {
+      continue;
+    }
+    const commentLength = view.getUint16(position + 20, true);
+    if (position + EOCD_MIN_SIZE + commentLength === tail.length) {
+      return position;
+    }
+  }
+  return undefined;
+}
+
+interface Zip64Directory {
+  readonly size: number;
+  readonly offset: number;
+}
+
+/** Follows the ZIP64 locator to the ZIP64 EOCD and reads the real totals. */
+async function readZip64Eocd(
+  reader: ByteReader,
+  tailView: DataView,
+  eocd: number,
+): Promise<Zip64Directory | undefined> {
+  const locator = eocd - 20;
+  if (locator < 0 || tailView.getUint32(locator, true) !== ZIP64_LOCATOR_SIG) {
+    return undefined;
+  }
+  const zip64Offset = Number(tailView.getBigUint64(locator + 8, true));
+  const record = await reader.read(zip64Offset, 56);
+  const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
+  if (record.length < 56 || view.getUint32(0, true) !== ZIP64_END_OF_CENTRAL_DIR_SIG) {
+    return undefined;
+  }
+  return {
+    size: Number(view.getBigUint64(40, true)),
+    offset: Number(view.getBigUint64(48, true)),
+  };
+}
+
+/** Reads the uncompressed/compressed sizes from a central header's ZIP64 extra. */
+function readZip64Extra(
+  view: DataView,
+  start: number,
+  length: number,
+): { uncompressedSize?: number; compressedSize?: number } {
+  let cursor = start;
+  const end = start + length;
+  while (cursor + 4 <= end) {
+    const id = view.getUint16(cursor, true);
+    const size = view.getUint16(cursor + 2, true);
+    if (id === ZIP64_EXTRA_ID) {
+      const result: { uncompressedSize?: number; compressedSize?: number } = {};
+      if (size >= 8) {
+        result.uncompressedSize = Number(view.getBigUint64(cursor + 4, true));
+      }
+      if (size >= 16) {
+        result.compressedSize = Number(view.getBigUint64(cursor + 12, true));
+      }
+      return result;
+    }
+    cursor += 4 + size;
+  }
+  return {};
+}

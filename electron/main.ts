@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, net, shell } from 'electron';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -17,6 +17,9 @@ import { createLogger } from './logger';
 import type { Logger } from './logger';
 import { registerMediaScheme, serveMedia, setMediaRoot } from './media/protocol';
 import { ThumbnailCache } from './media/thumbnails';
+import { CredentialsStore } from './scrape/credentials-store';
+import { ScreenScraperClient } from './scrape/screenscraper-client';
+import { ScrapeStore } from './scrape/scrape-store';
 import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
@@ -135,7 +138,33 @@ function bootstrap(): void {
   const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   const mediaFiles = new MediaFileStore(indexes, logger, onPatched);
   const romFiles = new RomFileStore(nodeLibraryFs, indexes, settings, logger, onPatched);
-  tasks = createTaskManager(logger, nodeLibraryFs, indexes, settings, () => app.getVersion());
+
+  // The ScreenScraper HTTP surface (§7). `net.fetch` uses Electron's own network
+  // stack — system proxy, certificates — which is what a desktop app wants for an
+  // external API; the same transport downloads media (task 7.13).
+  const scraperFetch = (url: string, init?: { signal?: AbortSignal }): Promise<Response> =>
+    net.fetch(url, init);
+  const credentials = new CredentialsStore(app.getPath('userData'), logger);
+  const scraperClient = new ScreenScraperClient({ fetch: scraperFetch, logger });
+  const scrape = new ScrapeStore({
+    indexes,
+    credentials,
+    gamelists,
+    client: scraperClient,
+    mediaFetch: scraperFetch,
+    logger,
+    onPatched,
+  });
+
+  tasks = createTaskManager({
+    logger,
+    fs: nodeLibraryFs,
+    indexes,
+    settings,
+    appVersion: () => app.getVersion(),
+    onPatched,
+    scrape: { credentials, client: scraperClient, store: scrape },
+  });
   registerIpcHandlers({
     logger,
     tasks,
@@ -145,6 +174,7 @@ function bootstrap(): void {
     gamelists,
     mediaFiles,
     romFiles,
+    scrape,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
   });
   createWindow();

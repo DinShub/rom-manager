@@ -5,6 +5,19 @@ import type { IndexedGame, LibraryIndex } from '../library/library-index';
 import type { MediaType } from '../library/media';
 import type { GameMetadata, LibraryRoot } from '../library/model';
 import type { GameFreshness } from '../library/staleness';
+import type {
+  ScraperAccountInput,
+  ScraperConnection,
+  ScraperCredentialsStatus,
+} from '../scrape/screenscraper-credentials';
+import type {
+  ScrapeApplyRequest,
+  ScrapeApplyResult,
+  ScrapeMatchRequest,
+  ScrapeMatchResult,
+  ScrapeSearchRequest,
+  ScrapeSearchResult,
+} from '../scrape/scrape-flow';
 import type { AppSettings } from '../settings/settings';
 import type { TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
@@ -220,6 +233,23 @@ export interface IpcContract {
    * names.
    */
   'shell:reveal': { request: { path: string }; response: RevealResult };
+  /** The non-secret credential status: dev-key presence + member account (§7.1, 7.2). */
+  'scrape:credentials-status': { request: void; response: ScraperCredentialsStatus };
+  /** Saves the user's member account (encrypted, §7.2); a blank password keeps it. */
+  'scrape:save-credentials': {
+    request: ScraperAccountInput;
+    response: ScraperCredentialsStatus;
+  };
+  /** Forgets the stored member account entirely (§7.2). */
+  'scrape:clear-credentials': { request: void; response: ScraperCredentialsStatus };
+  /** **Test connection** — `ssuserInfos`, reporting quota and threads (7.1). */
+  'scrape:test-connection': { request: void; response: ScraperConnection };
+  /** Looks a game up and reports what ScreenScraper offers for it (§7.4, 7.16). */
+  'scrape:match': { request: ScrapeMatchRequest; response: ScrapeMatchResult };
+  /** Downloads the chosen media and writes metadata, fill-gaps (§7.5, 7.16). */
+  'scrape:apply': { request: ScrapeApplyRequest; response: ScrapeApplyResult };
+  /** A manual game search for the needs-attention picker (7.18). */
+  'scrape:search': { request: ScrapeSearchRequest; response: ScrapeSearchResult };
 }
 
 /** `error` is the shell's own explanation, worth showing rather than swallowing. */
@@ -260,6 +290,13 @@ export const IPC_CHANNELS = [
   'export:choose-archive',
   'media:open-external',
   'shell:reveal',
+  'scrape:credentials-status',
+  'scrape:save-credentials',
+  'scrape:clear-credentials',
+  'scrape:test-connection',
+  'scrape:match',
+  'scrape:apply',
+  'scrape:search',
 ] as const satisfies readonly IpcChannel[];
 
 /**

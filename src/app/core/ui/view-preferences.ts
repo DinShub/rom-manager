@@ -1,7 +1,12 @@
 import { Injectable, computed, signal } from '@angular/core';
 
-import type { TileMediaType } from '../../../shared/library/media';
-import { DEFAULT_TILE_MEDIA_TYPE, TILE_MEDIA_TYPES } from '../../../shared/library/media';
+import type { MediaType, TileMediaType } from '../../../shared/library/media';
+import {
+  DEFAULT_TILE_MEDIA_TYPE,
+  MEDIA_TYPES,
+  TILE_MEDIA_TYPES,
+  isMediaType,
+} from '../../../shared/library/media';
 import { pathKey } from '../../../shared/library/paths';
 import { GAME_FILTERS, isGameSort } from '../library/game-view';
 import type { GameFilter, GameSort } from '../library/game-view';
@@ -26,6 +31,14 @@ export const PANE_LIMITS = {
   right: { min: 280, max: 720, initial: 380 },
 } as const;
 
+/** The media a scrape downloads before the user has chosen a set (task 7.12). */
+export const DEFAULT_SCRAPE_MEDIA_TYPES: readonly MediaType[] = [
+  'covers',
+  'screenshots',
+  'marquees',
+  'fanart',
+];
+
 export interface ViewPreferences {
   readonly leftPaneWidth: number;
   readonly rightPaneWidth: number;
@@ -33,6 +46,10 @@ export interface ViewPreferences {
   readonly artType: TileMediaType;
   /** Per-system overrides, keyed case-insensitively like every other system key. */
   readonly artTypeBySystem: Readonly<Record<string, TileMediaType>>;
+  /** The media types a scrape downloads by default (§7.4, task 7.12). */
+  readonly scrapeMediaTypes: readonly MediaType[];
+  /** Per-system scrape media selections, remembered like the art type. */
+  readonly scrapeMediaTypesBySystem: Readonly<Record<string, readonly MediaType[]>>;
   readonly sort: GameSort;
   readonly filters: readonly GameFilter[];
 }
@@ -43,9 +60,19 @@ export function defaultViewPreferences(): ViewPreferences {
     rightPaneWidth: PANE_LIMITS.right.initial,
     artType: DEFAULT_TILE_MEDIA_TYPE,
     artTypeBySystem: {},
+    scrapeMediaTypes: DEFAULT_SCRAPE_MEDIA_TYPES,
+    scrapeMediaTypesBySystem: {},
     sort: 'name',
     filters: [],
   };
+}
+
+/** Keeps a media-type list in the canonical order, deduped, valid only. */
+function normaliseMediaTypes(value: unknown, fallback: readonly MediaType[]): readonly MediaType[] {
+  if (!Array.isArray(value)) {
+    return fallback;
+  }
+  return MEDIA_TYPES.filter((type) => value.some((item) => item === type));
 }
 
 export function isTileMediaType(value: unknown): value is TileMediaType {
@@ -70,11 +97,23 @@ export function normaliseViewPreferences(value: unknown): ViewPreferences {
     }
   }
 
+  const scrapeMediaTypesBySystem: Record<string, readonly MediaType[]> = {};
+  const storedScrape = raw['scrapeMediaTypesBySystem'];
+  if (typeof storedScrape === 'object' && storedScrape !== null) {
+    for (const [key, list] of Object.entries(storedScrape as Record<string, unknown>)) {
+      if (Array.isArray(list) && list.some(isMediaType)) {
+        scrapeMediaTypesBySystem[pathKey(key)] = normaliseMediaTypes(list, []);
+      }
+    }
+  }
+
   return {
     leftPaneWidth: clamp(raw['leftPaneWidth'], PANE_LIMITS.left),
     rightPaneWidth: clamp(raw['rightPaneWidth'], PANE_LIMITS.right),
     artType: isTileMediaType(raw['artType']) ? raw['artType'] : defaults.artType,
     artTypeBySystem,
+    scrapeMediaTypes: normaliseMediaTypes(raw['scrapeMediaTypes'], defaults.scrapeMediaTypes),
+    scrapeMediaTypesBySystem,
     sort: isGameSort(raw['sort']) ? raw['sort'] : defaults.sort,
     // De-duplicated against the canonical order, so the chips always render in
     // the same sequence however the stored list was ordered.
@@ -107,6 +146,32 @@ export class ViewPreferencesService {
       return preferences.artType;
     }
     return preferences.artTypeBySystem[pathKey(systemKey)] ?? preferences.artType;
+  }
+
+  /** The scrape media set for a system: its own choice, or the last one anywhere (7.12). */
+  scrapeMediaTypesFor(systemKey: string | undefined): readonly MediaType[] {
+    const preferences = this.#preferences();
+    if (systemKey === undefined) {
+      return preferences.scrapeMediaTypes;
+    }
+    return preferences.scrapeMediaTypesBySystem[pathKey(systemKey)] ?? preferences.scrapeMediaTypes;
+  }
+
+  /** Remembers the scrape media set for this system *and* as the new default (7.12). */
+  setScrapeMediaTypes(systemKey: string | undefined, types: readonly MediaType[]): void {
+    const normalised = MEDIA_TYPES.filter((type) => types.includes(type));
+    this.#update((current) => ({
+      ...current,
+      scrapeMediaTypes: normalised,
+      ...(systemKey === undefined
+        ? {}
+        : {
+            scrapeMediaTypesBySystem: {
+              ...current.scrapeMediaTypesBySystem,
+              [pathKey(systemKey)]: normalised,
+            },
+          }),
+    }));
   }
 
   setPaneWidths(widths: { left?: number; right?: number }): void {

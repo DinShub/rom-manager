@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+import type { LibraryDiff } from '../src/shared/library/diff';
 import type { LibraryFs } from '../src/shared/library/fs';
 import { TaskManager } from '../src/shared/tasks/task-manager';
 import type { TaskContext } from '../src/shared/tasks/task-manager';
@@ -8,20 +9,35 @@ import { createExportRunner } from './library/export-task';
 import type { IndexStore } from './library/index-store';
 import { createScanRunner } from './library/scan-task';
 import type { Logger } from './logger';
+import type { CredentialsStore } from './scrape/credentials-store';
+import { createHashRunner } from './scrape/hash-task';
+import { createScrapeRunner } from './scrape/scrape-task';
+import type { ScreenScraperClient } from './scrape/screenscraper-client';
+import type { ScrapeStore } from './scrape/scrape-store';
 import type { SettingsStore } from './settings-store';
+
+export interface TaskManagerDeps {
+  readonly logger: Logger;
+  readonly fs: LibraryFs;
+  readonly indexes: IndexStore;
+  readonly settings: SettingsStore;
+  readonly appVersion: () => string;
+  /** Broadcasts an index patch a task made (hash, scrape) to the renderer. */
+  readonly onPatched: (rootPath: string, diff: LibraryDiff) => void;
+  readonly scrape: {
+    readonly credentials: CredentialsStore;
+    readonly client: ScreenScraperClient;
+    readonly store: ScrapeStore;
+  };
+}
 
 /**
  * Owns every long-running job in the main process. Feature phases register
  * their runners here (scan, hash, scrape, export); `diagnostics:selftest`
  * exercises the start → progress → cancel path end to end.
  */
-export function createTaskManager(
-  logger: Logger,
-  fs: LibraryFs,
-  indexes: IndexStore,
-  settings: SettingsStore,
-  appVersion: () => string,
-): TaskManager {
+export function createTaskManager(deps: TaskManagerDeps): TaskManager {
+  const { logger, fs, indexes, settings, appVersion, onPatched, scrape } = deps;
   const taskLog = logger.child('task');
 
   const manager = new TaskManager({
@@ -40,6 +56,16 @@ export function createTaskManager(
   manager.register('diagnostics:selftest', selfTest);
   manager.register('library:scan', createScanRunner(fs, logger, indexes, settings, appVersion));
   manager.register('library:export', createExportRunner(fs, logger, indexes, settings));
+  manager.register('library:hash', createHashRunner(logger, indexes, onPatched));
+  manager.register(
+    'library:scrape',
+    createScrapeRunner({
+      logger,
+      credentials: scrape.credentials,
+      client: scrape.client,
+      scrapeStore: scrape.store,
+    }),
+  );
   return manager;
 }
 

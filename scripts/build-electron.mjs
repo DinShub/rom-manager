@@ -4,10 +4,41 @@
 // `sandbox: true` (a sandboxed preload cannot `require` relative files).
 // Type-checking is a separate `tsc --noEmit` pass; esbuild only transpiles.
 
+import { readFileSync } from 'node:fs';
+
 import { build, context } from 'esbuild';
 
 const watch = process.argv.includes('--watch');
 const dev = process.argv.includes('--dev');
+
+/**
+ * The ScreenScraper *developer* key (§7.1) is the application author's secret, not
+ * something a user types in — so it is injected into the bundle at build time and
+ * never committed. It comes from `SCREENSCRAPER_DEVID`/`SCREENSCRAPER_DEVPASSWORD`
+ * (CI), falling back to a gitignored `screenscraper.dev.json` for local builds. A
+ * build with neither simply ships without a key, and the scraper stays disabled.
+ */
+function readDevKey() {
+  let devid = process.env.SCREENSCRAPER_DEVID ?? '';
+  let devpassword = process.env.SCREENSCRAPER_DEVPASSWORD ?? '';
+  if (devid === '' || devpassword === '') {
+    try {
+      const local = JSON.parse(readFileSync(new URL('../screenscraper.dev.json', import.meta.url), 'utf8'));
+      devid = devid || (typeof local.devid === 'string' ? local.devid : '');
+      devpassword = devpassword || (typeof local.devpassword === 'string' ? local.devpassword : '');
+    } catch {
+      // No local key file — a keyless build, which is fine.
+    }
+  }
+  return { devid, devpassword };
+}
+
+const devKey = readDevKey();
+console.log(
+  devKey.devid !== '' && devKey.devpassword !== ''
+    ? '[build-electron] ScreenScraper developer key embedded.'
+    : '[build-electron] No ScreenScraper developer key found — scraper will be disabled in this build.',
+);
 
 /** @type {import('esbuild').BuildOptions} */
 const common = {
@@ -19,6 +50,11 @@ const common = {
   sourcemap: dev ? 'inline' : true,
   minify: !dev,
   logLevel: 'info',
+  // Replaced with string literals at bundle time; read by electron/scrape/dev-key.ts.
+  define: {
+    __SS_DEVID__: JSON.stringify(devKey.devid),
+    __SS_DEVPASSWORD__: JSON.stringify(devKey.devpassword),
+  },
 };
 
 const targets = [

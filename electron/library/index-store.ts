@@ -111,16 +111,7 @@ export class IndexStore {
     extra: { durationMs: number; appVersion?: string },
   ): Promise<void> {
     this.#cached = index;
-    const run = this.#queue.then(async () => {
-      try {
-        await writeJsonAtomic(this.indexPath(index.rootPath), index);
-        await writeJsonAtomic(this.metaPath(index.rootPath), indexMeta(index, extra));
-      } catch (cause) {
-        this.#logger.error('Could not write the library index', cause);
-      }
-    });
-    this.#queue = run.catch(() => undefined);
-    return run;
+    await this.#run(() => this.#writeToDisk(index, extra));
   }
 
   /**
@@ -130,20 +121,49 @@ export class IndexStore {
    * already knows exactly which entries it touched, so rediscovering them by
    * re-walking the filesystem would be pure waste. Returns the diff to push to
    * the renderer, or `undefined` when there is no index for that root to patch.
+   *
+   * The whole read-modify-write runs inside the same queue as `save`, so two
+   * patches that land together — a batch scrape's parallel games writing
+   * metadata and media at once (§7.6) — cannot both read the same base and have
+   * the second silently drop the first's entry. This is the concurrent-writer
+   * seam Phases 4 and 6 deferred `IndexStore.patch`'s serialisation to.
    */
   async patch(
     rootPath: string,
     patch: IndexPatch,
     extra: { durationMs?: number; appVersion?: string } = {},
   ): Promise<LibraryDiff | undefined> {
-    const previous = await this.load(rootPath);
-    if (previous === undefined) {
-      return undefined;
-    }
+    return this.#run(async () => {
+      // The current in-memory index reflects every patch already applied ahead
+      // of this one in the queue; only fall back to disk when nothing is cached.
+      const previous = this.current(rootPath) ?? (await this.load(rootPath));
+      if (previous === undefined) {
+        return undefined;
+      }
+      const next = patchIndex(previous, patch, this.nextRevision(previous.scannedAt));
+      this.#cached = next;
+      await this.#writeToDisk(next, { durationMs: extra.durationMs ?? 0, ...extra });
+      return diffIndexes(previous, next);
+    });
+  }
 
-    const next = patchIndex(previous, patch, this.nextRevision(previous.scannedAt));
-    await this.save(next, { durationMs: extra.durationMs ?? 0, ...extra });
-    return diffIndexes(previous, next);
+  /** Serialises every disk write — a save, or a patch's read-modify-write. */
+  #run<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(operation);
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #writeToDisk(
+    index: LibraryIndex,
+    extra: { durationMs: number; appVersion?: string },
+  ): Promise<void> {
+    try {
+      await writeJsonAtomic(this.indexPath(index.rootPath), index);
+      await writeJsonAtomic(this.metaPath(index.rootPath), indexMeta(index, extra));
+    } catch (cause) {
+      this.#logger.error('Could not write the library index', cause);
+    }
   }
 
   /** Forgets a library entirely — the index for a root the user removed. */

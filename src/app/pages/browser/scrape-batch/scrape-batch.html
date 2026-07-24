@@ -1,0 +1,114 @@
+@if (available()) {
+  <p-button
+    label="Scrape"
+    icon="pi pi-cloud-download"
+    size="small"
+    severity="secondary"
+    [outlined]="true"
+    [disabled]="!configured()"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="Scrape from ScreenScraper"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="!running()"
+    [closable]="!running()"
+    [style]="{ width: '36rem' }"
+  >
+    @if (summary(); as summary) {
+      <div class="batch__summary">
+        <div class="batch__tallies">
+          <span class="batch__tally"><strong>{{ summary.scraped }}</strong> scraped</span>
+          <span class="batch__tally"><strong>{{ summary.skipped }}</strong> already complete</span>
+          <span class="batch__tally"><strong>{{ summary.unmatched }}</strong> unmatched</span>
+          <span class="batch__tally"><strong>{{ summary.failed }}</strong> failed</span>
+        </div>
+        @if (summary.stoppedReason) {
+          <p class="batch__stopped">Stopped early: {{ summary.stoppedReason }}</p>
+        }
+        @if (summary.unmatched > 0) {
+          <p class="batch__hint">
+            Unmatched games are flagged — open <strong>Needs attention</strong> to search for them by
+            hand.
+          </p>
+        }
+      </div>
+    } @else if (running()) {
+      <div class="batch__progress">
+        <p-progressbar
+          [mode]="percent() === undefined ? 'indeterminate' : 'determinate'"
+          [value]="percent() ?? 0"
+        />
+        <small>{{ progressMessage() ?? 'Scraping…' }}</small>
+      </div>
+    } @else if (failed()) {
+      <p class="batch__error">The scrape run failed. Check your connection and try again.</p>
+    } @else {
+      <div class="batch__body">
+        <div class="batch__section">
+          <span class="batch__heading">What to scrape</span>
+          <p-selectbutton
+            [options]="scopeOptions()"
+            [ngModel]="scope()"
+            (ngModelChange)="scope.set($event)"
+            optionLabel="label"
+            optionValue="value"
+            [allowEmpty]="false"
+          />
+          <small class="batch__hint">{{ scopeCount() }} game{{ scopeCount() === 1 ? '' : 's' }}</small>
+        </div>
+
+        <div class="batch__section">
+          <span class="batch__heading">Media to download</span>
+          <div class="batch__media">
+            @for (type of mediaChoices; track type) {
+              <label class="batch__check">
+                <p-checkbox
+                  [binary]="true"
+                  [ngModel]="isSelected(type)"
+                  (ngModelChange)="toggle(type)"
+                />
+                <span>{{ type }}</span>
+              </label>
+            }
+          </div>
+        </div>
+
+        <div class="batch__section">
+          <span class="batch__heading">Policy</span>
+          <p-selectbutton
+            [options]="modeOptions"
+            [ngModel]="mode()"
+            (ngModelChange)="mode.set($event)"
+            optionLabel="label"
+            optionValue="value"
+            [allowEmpty]="false"
+          />
+          <small class="batch__hint">
+            Fill-gaps never replaces a field or file you already have (§7.5). Overwrite refreshes
+            scraped fields and media, but always protects hand-edited fields.
+          </small>
+        </div>
+      </div>
+    }
+
+    <ng-template #footer>
+      @if (summary() || failed()) {
+        <p-button label="Close" (onClick)="onVisible(false)" />
+      } @else if (running()) {
+        <p-button label="Cancel" icon="pi pi-times" severity="secondary" (onClick)="cancel()" />
+      } @else {
+        <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="onVisible(false)" />
+        <p-button
+          label="Start"
+          icon="pi pi-cloud-download"
+          [disabled]="scopeCount() === 0"
+          (onClick)="start()"
+        />
+      }
+    </ng-template>
+  </p-dialog>
+}

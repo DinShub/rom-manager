@@ -272,6 +272,13 @@
         </dl>
       </section>
 
+      <!-- ScreenScraper: match, choose media, fill gaps (§7, Phase 7). -->
+      @if (writable()) {
+        <div class="details__scrape">
+          <app-scrape-game />
+        </div>
+      }
+
       <!-- ROM file operations: rename, move, reveal, delete (§8.4). -->
       <app-rom-manage />
     </div>
