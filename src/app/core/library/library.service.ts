@@ -21,7 +21,7 @@ import type { GameMetadata, LibraryRoot } from '../../../shared/library/model';
 import { samePath } from '../../../shared/library/paths';
 import type { GameFreshness } from '../../../shared/library/staleness';
 import { defaultSettings } from '../../../shared/settings/settings';
-import type { AppSettings } from '../../../shared/settings/settings';
+import type { AppSettings, SettingsPatch } from '../../../shared/settings/settings';
 import { AppErrorService } from '../ipc/app-error.service';
 import { IpcService } from '../ipc/ipc.service';
 import { TaskService } from '../ipc/task.service';
@@ -427,12 +427,55 @@ export class LibraryService {
    * Points the app at a different gamelist folder (§6, task 4.5), then rescans
    * — the metadata every pane shows comes from the files that folder holds.
    */
-  async setGamelistLocation(location: GamelistLocation): Promise<void> {
+  async setGamelistLocation(location: GamelistLocation): Promise<boolean> {
     try {
       this.settings.set(await this.#ipc.invoke('settings:set-gamelist-location', location));
       this.rescan();
+      return true;
     } catch (cause) {
       this.#report('Could not change where gamelists are kept', cause);
+      return false;
+    }
+  }
+
+  /**
+   * Applies a settings-page change — library watching, the region chain, the
+   * thumbnail cache folder (task 10.1). Returns true on success so the settings
+   * view can confirm. None of these need a rescan: a scrape reads the region
+   * chain fresh, and the cache reconfigures itself in the main process.
+   */
+  async updateSettings(patch: SettingsPatch): Promise<boolean> {
+    try {
+      this.settings.set(await this.#ipc.invoke('settings:update', patch));
+      return true;
+    } catch (cause) {
+      this.#report('Could not save that setting', cause);
+      return false;
+    }
+  }
+
+  /** Native folder picker for a settings path — the thumbnail cache folder (10.1). */
+  async chooseDirectory(title?: string): Promise<string | undefined> {
+    try {
+      const { path } = await this.#ipc.invoke(
+        'settings:choose-directory',
+        title === undefined ? {} : { title },
+      );
+      return path;
+    } catch (cause) {
+      this.#report('Could not open the folder picker', cause);
+      return undefined;
+    }
+  }
+
+  /** Empties the on-disk thumbnail cache (task 10.1). Returns files removed. */
+  async clearThumbnailCache(): Promise<number | undefined> {
+    try {
+      const { cleared } = await this.#ipc.invoke('settings:clear-thumbnail-cache', undefined);
+      return cleared;
+    } catch (cause) {
+      this.#report('Could not clear the thumbnail cache', cause);
+      return undefined;
     }
   }
 

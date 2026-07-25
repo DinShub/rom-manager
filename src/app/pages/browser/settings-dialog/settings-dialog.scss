@@ -1,0 +1,240 @@
+:host {
+  display: contents;
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.settings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--p-content-border-color);
+
+  &:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+}
+
+.settings__heading {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--p-text-muted-color);
+}
+
+.settings__hint,
+.settings__muted {
+  margin: 0;
+  color: var(--p-text-muted-color);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.settings__warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+  color: var(--p-yellow-500, #eab308);
+  font-size: 0.85rem;
+  line-height: 1.5;
+
+  i {
+    margin-top: 0.15rem;
+  }
+}
+
+.settings__path {
+  margin: 0;
+  font-family: var(--p-font-family-monospace, ui-monospace, monospace);
+  font-size: 0.8rem;
+  color: var(--p-text-color);
+  word-break: break-all;
+}
+
+.settings__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+
+  &--wrap {
+    flex-wrap: wrap;
+  }
+}
+
+.settings__spacer {
+  flex: 1 1 auto;
+}
+
+.settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+
+  input {
+    width: 100%;
+  }
+}
+
+.settings__label {
+  font-size: 0.8rem;
+  color: var(--p-text-color);
+
+  em {
+    color: var(--p-text-muted-color);
+    font-weight: 400;
+  }
+}
+
+.settings__error {
+  color: var(--p-red-400, #f87171);
+  font-size: 0.75rem;
+}
+
+.settings__status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  min-height: 2rem;
+}
+
+/* Every custom control shares its interaction states. */
+.settings__toggle,
+.settings__option,
+.settings__chip {
+  font: inherit;
+  color: var(--p-text-color);
+  background: var(--p-content-background);
+  border: 1px solid var(--p-content-border-color);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+
+  &:hover {
+    border-color: var(--p-primary-color);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--p-primary-color);
+    outline-offset: 2px;
+  }
+}
+
+.settings__toggle,
+.settings__chip {
+  border-radius: 999px;
+
+  &--on {
+    color: var(--p-primary-contrast-color);
+    background: var(--p-primary-color);
+    border-color: var(--p-primary-color);
+  }
+}
+
+.settings__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.82rem;
+}
+
+.settings__chip {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8rem;
+}
+
+.settings__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.settings__option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  text-align: left;
+  border-radius: 0.5rem;
+
+  &--on {
+    border-color: var(--p-primary-color);
+    background: color-mix(in srgb, var(--p-primary-color) 12%, transparent);
+  }
+}
+
+.settings__option-name {
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.settings__option-hint {
+  font-size: 0.78rem;
+  color: var(--p-text-muted-color);
+}
+
+.settings__option-path {
+  margin-top: 0.2rem;
+  font-family: var(--p-font-family-monospace, ui-monospace, monospace);
+  font-size: 0.75rem;
+  color: var(--p-primary-color);
+  word-break: break-all;
+}
+
+.settings__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.settings__recents {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+}
+
+.settings__recent {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.3rem 0.4rem;
+  text-align: left;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--p-text-muted-color);
+  background: none;
+  border: none;
+  border-radius: 0.35rem;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover {
+    color: var(--p-primary-color);
+    background: color-mix(in srgb, var(--p-primary-color) 8%, transparent);
+  }
+}

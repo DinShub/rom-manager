@@ -37,6 +37,7 @@ import type { EditableField, EditableValue, FlagField } from '../../../core/libr
 import { MediaService } from '../../../core/media/media.service';
 import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-slots';
 import type { MediaSlot } from '../../../core/media/media-slots';
+import { NotificationService } from '../../../core/ui/notification.service';
 import { EditableField as EditableFieldComponent } from './editable-field/editable-field';
 import { RomManage } from './rom-manage/rom-manage';
 import { ScrapeGame } from './scrape-game/scrape-game';
@@ -73,6 +74,7 @@ export class DetailsPane {
   readonly #media = inject(MediaService);
   readonly #library = inject(LibraryService);
   readonly #confirmation = inject(ConfirmationService);
+  readonly #notify = inject(NotificationService);
 
   readonly game = this.#store.selectedGame;
   /** Editing and artwork writes both go over IPC, so both need the desktop app. */
@@ -304,6 +306,7 @@ export class DetailsPane {
       message: `Delete “${fileNameOf(slot.path)}” from ${game.system}/${slot.type}. This removes the file from disk and cannot be undone.`,
       acceptLabel: 'Delete',
       danger: true,
+      successMessage: `Deleted ${slot.label.toLowerCase()}`,
       accept: () => {
         // A media change supersedes any pending metadata undo.
         this.#lastEdit.set(undefined);
@@ -331,6 +334,7 @@ export class DetailsPane {
         ? `Copy “${fileNameOf(sourcePath)}” to Data/${destination}, replacing the current ${label}. The existing file is overwritten.`
         : `Copy “${fileNameOf(sourcePath)}” to Data/${destination}.`,
       acceptLabel: replacing ? 'Replace' : 'Add',
+      successMessage: replacing ? `Replaced ${label}` : `Added ${label}`,
       accept: () => {
         this.#lastEdit.set(undefined);
         return this.#library.replaceMedia(game, type, sourcePath);
@@ -343,6 +347,8 @@ export class DetailsPane {
     message: string;
     acceptLabel: string;
     danger?: boolean;
+    /** Toasted when the action resolves with a result (task 10.4). */
+    successMessage?: string;
     accept: () => Promise<unknown>;
   }): void {
     this.#confirmation.confirm({
@@ -352,7 +358,15 @@ export class DetailsPane {
       acceptLabel: options.acceptLabel,
       rejectLabel: 'Cancel',
       ...(options.danger === true ? { acceptButtonStyleClass: 'p-button-danger' } : {}),
-      accept: () => void options.accept(),
+      accept: () => {
+        void options.accept().then((result) => {
+          // A store method returns `undefined` on failure (it toasts its own
+          // error); only announce a genuine success.
+          if (result !== undefined && options.successMessage !== undefined) {
+            this.#notify.success(options.successMessage);
+          }
+        });
+      },
     });
   }
 }

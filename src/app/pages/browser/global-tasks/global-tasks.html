@@ -1,0 +1,40 @@
+@if (count() > 0) {
+  <p-button
+    icon="pi pi-spin pi-spinner"
+    size="small"
+    [text]="true"
+    severity="secondary"
+    [badge]="badge()"
+    ariaLabel="Background tasks in progress"
+    (onClick)="op.toggle($event)"
+  />
+
+  <p-popover #op>
+    <div class="tasks" role="status" aria-live="polite">
+      <h4 class="tasks__title">Background tasks</h4>
+      @for (run of active(); track run.handle()?.taskId ?? $index) {
+        <div class="tasks__item">
+          <div class="tasks__head">
+            <span class="tasks__name">{{ labelFor(run.handle()?.kind) }}</span>
+            <button
+              type="button"
+              class="tasks__cancel"
+              [disabled]="run.finished()"
+              (click)="cancel(run)"
+            >
+              Cancel
+            </button>
+          </div>
+          <p-progressbar
+            [mode]="run.percent() === undefined ? 'indeterminate' : 'determinate'"
+            [value]="run.percent() ?? 0"
+            [showValue]="run.percent() !== undefined"
+          />
+          @if (run.progress()?.message; as message) {
+            <small class="tasks__message">{{ message }}</small>
+          }
+        </div>
+      }
+    </div>
+  </p-popover>
+}

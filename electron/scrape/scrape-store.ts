@@ -32,6 +32,7 @@ import type {
 import { pathKey } from '../../src/shared/library/paths';
 import type { GamelistStore } from '../library/gamelist-store';
 import type { IndexStore } from '../library/index-store';
+import type { SettingsStore } from '../settings-store';
 import type { Logger } from '../logger';
 import type { CredentialsStore } from './credentials-store';
 import { fetchMediaBytes, installMediaBytes } from './media-downloader';
@@ -59,6 +60,7 @@ export interface ScrapeStoreDeps {
   readonly gamelists: GamelistStore;
   readonly client: ScreenScraperClient;
   readonly mediaFetch: BinaryFetch;
+  readonly settings: SettingsStore;
   readonly logger: Logger;
   readonly onPatched: (rootPath: string, diff: LibraryDiff) => void;
 }
@@ -179,7 +181,7 @@ export class ScrapeStore {
     }
 
     this.#cacheMatch(request.rootPath, game.romPath, outcome.game);
-    const region = regionChain(fileNameOf(game.romPath));
+    const region = regionChain(fileNameOf(game.romPath), await this.#configuredRegionChain());
     const selection = selectMedia(outcome.game, { regionChain: region });
     return {
       outcome: 'matched',
@@ -230,7 +232,10 @@ export class ScrapeStore {
     if (error !== undefined && games.length === 0) {
       return { candidates: [], message: error.kind === 'not-found' ? 'No matches found.' : error.message };
     }
-    const region = 'error' in context ? [] : regionChain(fileNameOf(context.game.romPath));
+    const region =
+      'error' in context
+        ? []
+        : regionChain(fileNameOf(context.game.romPath), await this.#configuredRegionChain());
     return {
       candidates: games
         .filter((candidate) => Number.isFinite(Number(candidate.gameId)))
@@ -287,6 +292,15 @@ export class ScrapeStore {
 
   // --- internals ------------------------------------------------------------
 
+  /**
+   * The user's configured region preference (§7.3, task 10.1), read fresh so a
+   * change in Settings takes effect on the next scrape with no restart. Spliced
+   * into every ROM's inferred chain by {@link regionChain}, ahead of the tail.
+   */
+  async #configuredRegionChain(): Promise<readonly string[]> {
+    return (await this.#deps.settings.read()).scraperRegionChain;
+  }
+
   /** Downloads the planned media and writes the metadata; patches the index. */
   async #executeScrape(
     rootPath: string,
@@ -307,7 +321,10 @@ export class ScrapeStore {
       });
     }
 
-    const region = regionChain(fileNameOf(game.romPath), options.regionChainConfig ?? []);
+    const region = regionChain(
+      fileNameOf(game.romPath),
+      options.regionChainConfig ?? (await this.#configuredRegionChain()),
+    );
     const selection = selectMedia(candidate, { regionChain: region, types: options.mediaTypes });
     const plan = planScrape(
       { metadata: game.metadata, media: game.media },

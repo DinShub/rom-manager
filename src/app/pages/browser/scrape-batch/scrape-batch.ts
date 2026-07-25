@@ -15,6 +15,7 @@ import { IpcService } from '../../../core/ipc/ipc.service';
 import type { TaskRun } from '../../../core/ipc/task.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { ScraperService } from '../../../core/scrape/scraper.service';
+import { NotificationService } from '../../../core/ui/notification.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
 
 type Scope = 'selected' | 'system' | 'library';
@@ -47,6 +48,7 @@ export class ScrapeBatch {
   readonly #store = inject(LibraryStore);
   readonly #scraper = inject(ScraperService);
   readonly #preferences = inject(ViewPreferencesService);
+  readonly #notify = inject(NotificationService);
 
   readonly available = inject(IpcService).available;
   readonly configured = this.#scraper.configured;
@@ -146,8 +148,23 @@ export class ScrapeBatch {
     const run = this.#scraper.startScrape(games, this.selected(), this.mode());
     if (run !== undefined) {
       this.run.set(run);
-      run.completion.catch(() => undefined); // a toast already reports a failure
+      run.completion.then(
+        (result) => this.#announce(result as LibraryScrapeResult),
+        () => undefined, // cancellation, or a failure a toast already reported
+      );
     }
+  }
+
+  /** A completion toast too, so a long run reports even if the dialog was left. */
+  #announce(result: LibraryScrapeResult): void {
+    const parts = [`${result.scraped} scraped`];
+    if (result.unmatched > 0) {
+      parts.push(`${result.unmatched} unmatched`);
+    }
+    if (result.failed > 0) {
+      parts.push(`${result.failed} failed`);
+    }
+    this.#notify.success('Scrape finished', parts.join(' · '));
   }
 
   cancel(): void {

@@ -117,11 +117,17 @@ export class TaskService {
   readonly #ipc = inject(IpcService);
   readonly #runs = new Map<string, TaskRunController>();
   readonly #buffered = new Map<string, TaskEvent[]>();
-  readonly #running = signal<readonly TaskHandle[]>([]);
+  readonly #active = signal<readonly TaskRun[]>([]);
 
-  /** Handles of every task this window has started and not yet finished. */
-  readonly running = this.#running.asReadonly();
-  readonly busy = computed(() => this.#running().length > 0);
+  /** The live runs this window started and has not yet seen finish (10.3). */
+  readonly active = this.#active.asReadonly();
+  /** Handles of those runs — derived, so there is one source of truth. */
+  readonly running = computed<readonly TaskHandle[]>(() =>
+    this.#active()
+      .map((run) => run.handle())
+      .filter((handle): handle is TaskHandle => handle !== undefined),
+  );
+  readonly busy = computed(() => this.#active().length > 0);
 
   constructor() {
     this.#ipc.listen('task:event', (event) => this.#dispatch(event));
@@ -135,7 +141,7 @@ export class TaskService {
       .then((handle) => {
         run.handle.set(handle);
         this.#runs.set(handle.taskId, run);
-        this.#running.update((handles) => [...handles, handle]);
+        this.#active.update((runs) => [...runs, run]);
         for (const event of this.#buffered.get(handle.taskId) ?? []) {
           this.#apply(handle.taskId, run, event);
         }
@@ -167,7 +173,7 @@ export class TaskService {
     run.apply(event);
     if (isTerminalTaskEvent(event)) {
       this.#runs.delete(taskId);
-      this.#running.update((handles) => handles.filter((handle) => handle.taskId !== taskId));
+      this.#active.update((runs) => runs.filter((active) => active !== run));
     }
   }
 }

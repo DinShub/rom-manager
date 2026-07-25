@@ -53,6 +53,59 @@ const UNIVERSAL_TAIL = ['wor', 'ss', 'world', 'uk', 'fr', 'de', 'sp', 'it', 'kr'
 /** Text prefers English regardless of the art region (§7.3). */
 export const DEFAULT_LANGUAGE_CHAIN: readonly string[] = ['en'];
 
+/** A region a user can put in their preference chain, with a readable label. */
+export interface RegionOption {
+  readonly code: string;
+  readonly label: string;
+}
+
+/**
+ * The regions the settings UI offers for the configurable chain (§7.3, task
+ * 10.1). A subset of the codes {@link regionChain} understands — the ones worth
+ * naming as a deliberate preference — kept here so the picker and the setting's
+ * validation share one source of truth.
+ */
+export const SELECTABLE_REGIONS: readonly RegionOption[] = [
+  { code: 'us', label: 'USA' },
+  { code: 'eu', label: 'Europe' },
+  { code: 'jp', label: 'Japan' },
+  { code: 'wor', label: 'World' },
+  { code: 'uk', label: 'United Kingdom' },
+  { code: 'fr', label: 'France' },
+  { code: 'de', label: 'Germany' },
+  { code: 'sp', label: 'Spain' },
+  { code: 'it', label: 'Italy' },
+  { code: 'au', label: 'Australia' },
+  { code: 'kr', label: 'Korea' },
+  { code: 'cn', label: 'China' },
+  { code: 'br', label: 'Brazil' },
+  { code: 'asi', label: 'Asia' },
+];
+
+const SELECTABLE_REGION_CODES = new Set(SELECTABLE_REGIONS.map((region) => region.code));
+
+/** True for a region code the settings picker offers (task 10.1). */
+export function isSelectableRegion(value: unknown): value is string {
+  return typeof value === 'string' && SELECTABLE_REGION_CODES.has(value.toLowerCase());
+}
+
+/**
+ * Coerces anything at all into a valid configured region chain (task 10.1):
+ * an ordered, deduped list of known region codes. Junk — non-arrays, unknown
+ * codes, duplicates — is dropped rather than allowed to reach a scrape, where
+ * an unknown code would simply never match and quietly widen the fallback.
+ */
+export function normaliseRegionChain(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return dedupe(
+    value
+      .filter(isSelectableRegion)
+      .map((code) => code.toLowerCase()),
+  );
+}
+
 /** Extracts region codes from a ROM filename's `(…)` tags, in order, deduped. */
 export function regionsFromFileName(fileName: string): string[] {
   const found: string[] = [];

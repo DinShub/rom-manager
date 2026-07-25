@@ -186,3 +186,19 @@ export function isTerminalTaskEvent(event: TaskEvent): event is TerminalTaskEven
 export function isTaskKind(value: unknown): value is TaskKind {
   return typeof value === 'string' && (TASK_KINDS as readonly string[]).includes(value);
 }
+
+/** A human label for a task kind — the global task surface's row title (10.3). */
+export function taskKindLabel(kind: TaskKind): string {
+  switch (kind) {
+    case 'library:scan':
+      return 'Scanning library';
+    case 'library:export':
+      return 'Exporting';
+    case 'library:hash':
+      return 'Hashing ROMs';
+    case 'library:scrape':
+      return 'Scraping';
+    case 'diagnostics:selftest':
+      return 'Self-test';
+  }
+}

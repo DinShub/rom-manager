@@ -24,8 +24,26 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  font: inherit;
   font-weight: 600;
   white-space: nowrap;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0.25rem 0.35rem;
+  margin: -0.25rem 0;
+  border-radius: 0.4rem;
+  cursor: pointer;
+  transition: background 120ms ease;
+
+  &:hover {
+    background: color-mix(in srgb, var(--p-primary-color) 10%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--p-primary-color);
+    outline-offset: 2px;
+  }
 
   i {
     color: var(--p-primary-color);
@@ -92,39 +110,4 @@
 
 .browser__pane--center {
   flex: 1 1 auto;
-}
-
-.browser__welcome {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  padding: 2rem;
-  text-align: center;
-
-  i {
-    font-size: 3rem;
-    color: var(--p-primary-color);
-    opacity: 0.8;
-  }
-
-  h1 {
-    margin: 0;
-    font-size: 1.4rem;
-  }
-
-  p {
-    margin: 0;
-    max-width: 28rem;
-    color: var(--p-text-muted-color);
-  }
-
-  code {
-    padding: 0.05rem 0.3rem;
-    border-radius: 4px;
-    background: var(--p-surface-800, rgb(255 255 255 / 8%));
-    font-size: 0.85em;
-  }
 }

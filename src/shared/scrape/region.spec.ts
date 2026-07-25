@@ -1,5 +1,8 @@
 import {
+  SELECTABLE_REGIONS,
+  isSelectableRegion,
   languageChain,
+  normaliseRegionChain,
   pickByPreference,
   regionChain,
   regionsFromFileName,
@@ -45,6 +48,26 @@ describe('regionChain (§7.3 table)', () => {
     const chain = regionChain('Homebrew.nes', ['kr']);
     expect(chain).toContain('kr');
     expect(chain.indexOf('kr')).toBeLessThan(chain.indexOf('')); // before the region-less tail
+  });
+});
+
+describe('normaliseRegionChain (task 10.1)', () => {
+  it('keeps known codes, deduped and lower-cased, in order', () => {
+    expect(normaliseRegionChain(['EU', 'jp', 'eu', 'US'])).toEqual(['eu', 'jp', 'us']);
+  });
+
+  it('drops unknown codes and non-array input', () => {
+    expect(normaliseRegionChain(['eu', 'atlantis', 'jp'])).toEqual(['eu', 'jp']);
+    expect(normaliseRegionChain('eu')).toEqual([]);
+    expect(normaliseRegionChain(undefined)).toEqual([]);
+  });
+
+  it('every selectable region is a valid code, and a configured chain feeds regionChain', () => {
+    for (const region of SELECTABLE_REGIONS) {
+      expect(isSelectableRegion(region.code)).toBe(true);
+    }
+    // A configured European preference reaches the chain a scrape actually uses.
+    expect(regionChain('Homebrew.nes', normaliseRegionChain(['eu']))).toContain('eu');
   });
 });
 

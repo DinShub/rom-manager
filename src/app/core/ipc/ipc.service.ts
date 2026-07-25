@@ -105,8 +105,18 @@ export class IpcService implements OnDestroy {
     return this.invoke('task:list', undefined);
   }
 
+  #appInfo?: Promise<IpcResponse<'app:info'>>;
+
+  /**
+   * App identity — constant for the process lifetime, and asked for by more than
+   * one view (the About and Settings dialogs, the welcome page). Cached so those
+   * share one round trip; a failure is not cached, so a later call can retry.
+   */
   appInfo(): Promise<IpcResponse<'app:info'>> {
-    return this.invoke('app:info', undefined);
+    return (this.#appInfo ??= this.invoke('app:info', undefined).catch((cause: unknown) => {
+      this.#appInfo = undefined;
+      throw cause;
+    }));
   }
 
   /** Writes to the main-process log file; failures are swallowed by design. */

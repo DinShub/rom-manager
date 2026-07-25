@@ -1,5 +1,5 @@
 import { nativeImage } from 'electron';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { pathKey } from '../../src/shared/library/paths';
@@ -42,7 +42,7 @@ export interface Thumbnail {
 }
 
 export class ThumbnailCache {
-  readonly #directory: string;
+  #directory: string;
   readonly #logger: Logger;
   /**
    * Requests in flight, keyed by cache file. A grid scrolled quickly asks for
@@ -51,13 +51,49 @@ export class ThumbnailCache {
    */
   readonly #inFlight = new Map<string, Promise<Thumbnail | undefined>>();
 
-  constructor(userDataPath: string, logger: Logger) {
-    this.#directory = path.join(userDataPath, THUMBNAIL_DIRECTORY_NAME);
+  constructor(baseDir: string, logger: Logger) {
+    this.#directory = path.join(baseDir, THUMBNAIL_DIRECTORY_NAME);
     this.#logger = logger.child('thumbnails');
   }
 
   get directory(): string {
     return this.#directory;
+  }
+
+  /**
+   * Points the cache at a different base folder (task 10.1). Always a
+   * `thumbnails` subfolder of whatever is chosen, so {@link clear} can wipe it
+   * whole without ever touching a sibling the user also keeps there. In-flight
+   * work keyed to the old folder is dropped — its answers would be written where
+   * nothing now reads them.
+   */
+  setBaseDir(baseDir: string): void {
+    const next = path.join(baseDir, THUMBNAIL_DIRECTORY_NAME);
+    if (next === this.#directory) {
+      return;
+    }
+    this.#directory = next;
+    this.#inFlight.clear();
+  }
+
+  /**
+   * Empties the cache (task 10.1). Every entry is derived from a source file and
+   * rebuilt on the next miss, so this only ever costs a little re-decoding — the
+   * escape hatch for a cache that has grown large or gone stale on odd files.
+   */
+  async clear(): Promise<number> {
+    let count: number;
+    try {
+      count = (await readdir(this.#directory)).length;
+    } catch {
+      return 0; // Never written to yet — nothing to clear.
+    }
+    // One recursive remove rather than a concurrent unlink per file: a cache for
+    // a large library can hold tens of thousands, and the next miss recreates the
+    // folder (`writeFileAtomic` makes it), so removing it whole is safe.
+    await rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
+    this.#inFlight.clear();
+    return count;
   }
 
   /**

@@ -67,6 +67,7 @@
   role="listbox"
   aria-label="Games"
   [attr.aria-multiselectable]="true"
+  [attr.aria-activedescendant]="focusedIndex() >= 0 ? 'game-card-' + focusedIndex() : null"
   (scroll)="onScroll()"
   (keydown)="onKeydown($event)"
 >
@@ -102,7 +103,9 @@
             @for (entry of row.games; track entry.game.romPath) {
               <app-game-card
                 role="option"
+                [attr.id]="'game-card-' + entry.index"
                 [attr.aria-selected]="isSelected(entry.game)"
+                [attr.aria-label]="entry.game.metadata.name || entry.game.basename"
                 [game]="entry.game"
                 [artType]="artType()"
                 [thumbnailSize]="thumbnailSize"

@@ -12,6 +12,7 @@ import { LibraryService } from '../../../../core/library/library.service';
 import { LibraryStore } from '../../../../core/library/library-store';
 import { mediaLabel } from '../../../../core/media/media-slots';
 import { MediaService } from '../../../../core/media/media.service';
+import { NotificationService } from '../../../../core/ui/notification.service';
 
 type ManageMode = 'rename' | 'move' | 'delete';
 
@@ -37,6 +38,7 @@ type ManageMode = 'rename' | 'move' | 'delete';
 export class RomManage {
   readonly #store = inject(LibraryStore);
   readonly #library = inject(LibraryService);
+  readonly #notify = inject(NotificationService);
 
   readonly game = this.#store.selectedGame;
   /** File operations go over IPC, so they need the desktop app. */
@@ -150,7 +152,11 @@ export class RomManage {
     if (game === undefined || this.plan() === undefined) {
       return;
     }
-    await this.#run(() => this.#library.renameRom(game, this.newName()).then(Boolean));
+    const newName = this.newName().trim();
+    await this.#run(
+      () => this.#library.renameRom(game, this.newName()).then(Boolean),
+      `Renamed to “${newName}”`,
+    );
   }
 
   async confirmMove(): Promise<void> {
@@ -159,7 +165,10 @@ export class RomManage {
     if (game === undefined || targetSystem === undefined || this.plan() === undefined) {
       return;
     }
-    await this.#run(() => this.#library.moveRom(game, targetSystem).then(Boolean));
+    await this.#run(
+      () => this.#library.moveRom(game, targetSystem).then(Boolean),
+      `Moved to ${targetSystem}`,
+    );
   }
 
   async confirmDelete(): Promise<void> {
@@ -167,11 +176,14 @@ export class RomManage {
     if (game === undefined) {
       return;
     }
-    await this.#run(() =>
-      this.#library.deleteRom(game, {
-        deleteMedia: this.deleteMedia(),
-        deleteGamelistEntry: this.deleteGamelistEntry(),
-      }),
+    const name = game.basename;
+    await this.#run(
+      () =>
+        this.#library.deleteRom(game, {
+          deleteMedia: this.deleteMedia(),
+          deleteGamelistEntry: this.deleteGamelistEntry(),
+        }),
+      `Deleted “${name}”`,
     );
   }
 
@@ -197,11 +209,12 @@ export class RomManage {
     return change.role === 'gamelist' ? 'Gamelist entry removed' : `${noun}: ${change.name}`;
   }
 
-  async #run(operation: () => Promise<boolean>): Promise<void> {
+  async #run(operation: () => Promise<boolean>, successMessage: string): Promise<void> {
     this.busy.set(true);
     try {
       if (await operation()) {
         this.#mode.set(undefined);
+        this.#notify.success(successMessage);
       }
     } finally {
       this.busy.set(false);

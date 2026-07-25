@@ -19,7 +19,8 @@ import { MEDIA_EXTENSIONS, isMediaType } from '../src/shared/library/media';
 import type { MediaType } from '../src/shared/library/media';
 import { checkGameFreshness } from '../src/shared/library/staleness';
 import { isLogLevel } from '../src/shared/logging/log-level';
-import { setGamelistLocation } from '../src/shared/settings/settings';
+import { applySettingsPatch, setGamelistLocation } from '../src/shared/settings/settings';
+import type { SettingsPatch } from '../src/shared/settings/settings';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { GamelistStore } from './library/gamelist-store';
 import type { IndexStore } from './library/index-store';
@@ -27,6 +28,7 @@ import type { MediaFileStore } from './library/media-file-store';
 import type { RomFileStore } from './library/rom-file-store';
 import { openLibraryRoot } from './library/root';
 import { isInsideMediaRoot } from './media/protocol';
+import type { ThumbnailCache } from './media/thumbnails';
 import type { Logger } from './logger';
 import type { ScrapeStore } from './scrape/scrape-store';
 import type { SettingsStore } from './settings-store';
@@ -140,8 +142,13 @@ export interface IpcDependencies {
   readonly mediaFiles: MediaFileStore;
   readonly romFiles: RomFileStore;
   readonly scrape: ScrapeStore;
+  readonly thumbnails: ThumbnailCache;
+  /** The default thumbnail-cache base folder, when the setting names no other (10.1). */
+  readonly userDataPath: string;
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
+  /** Re-applies the `watchLibrary` setting to the open root after a change (10.1). */
+  readonly onWatchSettingChanged: () => void;
 }
 
 export function registerIpcHandlers({
@@ -154,7 +161,10 @@ export function registerIpcHandlers({
   mediaFiles,
   romFiles,
   scrape,
+  thumbnails,
+  userDataPath,
   onRootOpened,
+  onWatchSettingChanged,
 }: IpcDependencies): void {
   const rendererLog = logger.child('renderer');
 
@@ -209,6 +219,49 @@ export function registerIpcHandlers({
     // with no folder behind it — lands on the ES-DE default rather than
     // splitting the rule between here and there.
     return settings.update((current) => setGamelistLocation(current, request));
+  });
+
+  handle(logger, 'settings:update', async (request) => {
+    if (request === null || typeof request !== 'object') {
+      throw invalidRequest('settings:update requires a settings patch.');
+    }
+    const patch = request as SettingsPatch;
+    const next = await settings.update((current) => applySettingsPatch(current, patch));
+
+    // Reconcile the side effects of the fields that have them. `applySettingsPatch`
+    // has already validated everything, so these read the *result*, not the request.
+    if ('thumbnailCacheDir' in patch) {
+      thumbnails.setBaseDir(next.thumbnailCacheDir ?? userDataPath);
+    }
+    if ('watchLibrary' in patch) {
+      onWatchSettingChanged();
+    }
+    return next;
+  });
+
+  handle(logger, 'settings:choose-directory', async (request, event) => {
+    const title =
+      request !== null && typeof request === 'object' && typeof request.title === 'string'
+        ? request.title
+        : 'Choose a folder';
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title,
+      buttonLabel: 'Use this folder',
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'settings:clear-thumbnail-cache', async () => {
+    const cleared = await thumbnails.clear();
+    logger.info('Cleared the thumbnail cache', { cleared });
+    return { cleared };
   });
 
   handle(logger, 'library:choose-root', async (_request, event) => {

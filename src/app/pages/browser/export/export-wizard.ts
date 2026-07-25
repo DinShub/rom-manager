@@ -15,6 +15,7 @@ import type { TaskRun } from '../../../core/ipc/task.service';
 import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { MediaService } from '../../../core/media/media.service';
+import { NotificationService } from '../../../core/ui/notification.service';
 
 type ScopeKind = ExportScope['kind'];
 type TargetKind = 'folder' | 'zip';
@@ -51,6 +52,7 @@ type TargetKind = 'folder' | 'zip';
 export class ExportWizard {
   readonly #store = inject(LibraryStore);
   readonly #library = inject(LibraryService);
+  readonly #notify = inject(NotificationService);
   /** Export goes over IPC, so it needs the desktop app. */
   readonly available = inject(MediaService).available;
   readonly loaded = this.#store.loaded;
@@ -223,7 +225,16 @@ export class ExportWizard {
     if (run !== undefined) {
       this.run.set(run);
       // The run's signals drive the UI; a rejection is already surfaced as a toast.
-      run.completion.catch(() => undefined);
+      run.completion.then(
+        (result) => {
+          const summary = result as LibraryExportResult;
+          this.#notify.success(
+            'Export finished',
+            `${summary.games} games · ${summary.filesWritten} files · ${formatFileSize(summary.bytesWritten)}`,
+          );
+        },
+        () => undefined,
+      );
     }
   }
 

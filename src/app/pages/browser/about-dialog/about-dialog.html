@@ -1,0 +1,44 @@
+<p-dialog
+  header="About ROM Manager"
+  [visible]="open()"
+  (visibleChange)="onVisible($event)"
+  [modal]="true"
+  [dismissableMask]="true"
+  [style]="{ width: '30rem' }"
+>
+  <div class="about">
+    <div class="about__brand">
+      <i class="pi pi-database"></i>
+      <div>
+        <h2>ROM Manager</h2>
+        @if (info(); as info) {
+          <p class="about__version">Version {{ info.version }}</p>
+        }
+      </div>
+    </div>
+
+    <p class="about__tagline">
+      A desktop organiser for an ES-DE ROM library — scan, edit, scrape and export, all offline
+      except the scraper.
+    </p>
+
+    @if (info(); as info) {
+      <dl class="about__facts">
+        <dt>Electron</dt>
+        <dd>{{ info.electronVersion }}</dd>
+        <dt>Platform</dt>
+        <dd>{{ info.platform }} / {{ info.arch }}</dd>
+        <dt>Build</dt>
+        <dd>{{ info.packaged ? 'Packaged' : 'Development' }}</dd>
+        <dt>Data folder</dt>
+        <dd class="about__path" [title]="info.userDataPath">{{ info.userDataPath }}</dd>
+        <dt>Log file</dt>
+        <dd class="about__path" [title]="info.logFilePath">{{ info.logFilePath }}</dd>
+      </dl>
+    }
+  </div>
+
+  <ng-template #footer>
+    <p-button label="Close" (onClick)="onVisible(false)" />
+  </ng-template>
+</p-dialog>

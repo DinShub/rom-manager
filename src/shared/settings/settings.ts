@@ -1,6 +1,7 @@
 import { DEFAULT_GAMELIST_LOCATION, normaliseGamelistLocation } from '../library/layout';
 import type { GamelistLocation } from '../library/layout';
-import { pathKey, samePath } from '../library/paths';
+import { isAbsolutePath, pathKey, samePath } from '../library/paths';
+import { normaliseRegionChain } from '../scrape/region';
 
 /**
  * Persisted user settings (§5.1) — `userData/settings.json`.
@@ -29,6 +30,26 @@ export interface AppSettings {
   readonly watchLibrary: boolean;
   /** Where `gamelist.xml` files are read from and written to (§6, task 4.5). */
   readonly gamelistLocation: GamelistLocation;
+  /**
+   * A region preference spliced into every scrape's inferred chain (§7.3, task
+   * 10.1). Empty by default — the filename's own tags and the USA/EN fallback
+   * already decide well; this is for a user who always wants, say, European art.
+   */
+  readonly scraperRegionChain: readonly string[];
+  /**
+   * A folder to keep the thumbnail cache in, instead of `userData` (task 10.1,
+   * open question Q3). Absent means the default; a `thumbnails` subfolder is used
+   * inside whichever folder this names, so clearing the cache is always safe.
+   */
+  readonly thumbnailCacheDir?: string;
+}
+
+/** The subset of settings the settings UI edits directly (task 10.1). */
+export interface SettingsPatch {
+  readonly watchLibrary?: boolean;
+  readonly scraperRegionChain?: readonly string[];
+  /** An empty string clears the override and returns to the default location. */
+  readonly thumbnailCacheDir?: string;
 }
 
 export function defaultSettings(): AppSettings {
@@ -37,6 +58,7 @@ export function defaultSettings(): AppSettings {
     recentRoots: [],
     watchLibrary: true,
     gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+    scraperRegionChain: [],
   };
 }
 
@@ -52,12 +74,15 @@ export function normaliseSettings(value: unknown): AppSettings {
     ...toStringArray(raw['recentRoots']),
   ]);
 
+  const thumbnailCacheDir = absoluteDirectory(raw['thumbnailCacheDir']);
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
     ...(libraryRoot === undefined ? {} : { libraryRoot }),
     recentRoots,
     watchLibrary: raw['watchLibrary'] !== false,
     gamelistLocation: normaliseGamelistLocation(raw['gamelistLocation']),
+    scraperRegionChain: normaliseRegionChain(raw['scraperRegionChain']),
+    ...(thumbnailCacheDir === undefined ? {} : { thumbnailCacheDir }),
   };
 }
 
@@ -67,6 +92,27 @@ export function setGamelistLocation(
   location: GamelistLocation,
 ): AppSettings {
   return { ...settings, gamelistLocation: normaliseGamelistLocation(location) };
+}
+
+/**
+ * Applies a settings-page change and re-normalises (task 10.1). A single seam
+ * for the scalar preferences, so the same validation that guards the on-disk
+ * file guards a live edit — an unknown region code or a relative cache folder
+ * is dropped here rather than trusted because it came over IPC.
+ */
+export function applySettingsPatch(settings: AppSettings, patch: SettingsPatch): AppSettings {
+  return normaliseSettings({
+    ...settings,
+    ...(patch.watchLibrary === undefined ? {} : { watchLibrary: patch.watchLibrary }),
+    ...(patch.scraperRegionChain === undefined
+      ? {}
+      : { scraperRegionChain: patch.scraperRegionChain }),
+    // An explicit empty string is how the UI clears the override; anything that
+    // is not a usable absolute folder falls back to the default all the same.
+    ...(patch.thumbnailCacheDir === undefined
+      ? {}
+      : { thumbnailCacheDir: patch.thumbnailCacheDir }),
+  });
 }
 
 /** Opening a library makes it current and moves it to the top of the list. */
@@ -123,4 +169,10 @@ function toStringArray(value: unknown): string[] {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+/** An absolute folder path, or `undefined` for anything that is not one. */
+function absoluteDirectory(value: unknown): string | undefined {
+  const trimmed = nonEmptyString(value);
+  return trimmed !== undefined && isAbsolutePath(trimmed) ? trimmed : undefined;
 }

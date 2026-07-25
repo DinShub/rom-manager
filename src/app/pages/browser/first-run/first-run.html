@@ -1,0 +1,58 @@
+<section class="first-run">
+  <div class="first-run__brand">
+    <i class="pi pi-database"></i>
+    <h1>ROM Manager</h1>
+  </div>
+
+  <p class="first-run__lead">
+    @if (firstTime()) {
+      Organise your ROM library and its artwork, and keep everything ready for ES-DE.
+    } @else {
+      Choose a library to open, or reopen a recent one.
+    }
+  </p>
+
+  <div class="first-run__layout" aria-hidden="true">
+    <span class="first-run__folder"><i class="pi pi-folder"></i> Roms/</span>
+    <span class="first-run__folder"><i class="pi pi-folder"></i> Data/</span>
+    <span class="first-run__folder"><i class="pi pi-folder"></i> gamelists/</span>
+  </div>
+  <p class="first-run__hint">
+    Point ROM Manager at the folder that holds your <code>Roms</code> folder. It reads what is there,
+    adds <code>Data</code> and <code>gamelists</code> if they are missing, and never moves anything on
+    its own.
+  </p>
+
+  <p-button
+    label="Choose your library folder"
+    icon="pi pi-folder-open"
+    size="large"
+    [loading]="opening()"
+    (onClick)="choose()"
+  />
+
+  @if (recents().length > 0) {
+    <div class="first-run__recents">
+      <h2>Recent libraries</h2>
+      <ul>
+        @for (recent of recents(); track recent) {
+          <li>
+            <button type="button" class="first-run__recent" [title]="recent" (click)="open(recent)">
+              <i class="pi pi-history"></i>
+              <span class="first-run__recent-path">{{ recent }}</span>
+            </button>
+            <p-button
+              icon="pi pi-times"
+              severity="secondary"
+              [text]="true"
+              [rounded]="true"
+              size="small"
+              ariaLabel="Forget this library"
+              (onClick)="forget(recent)"
+            />
+          </li>
+        }
+      </ul>
+    </div>
+  }
+</section>

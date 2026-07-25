@@ -1,16 +1,23 @@
 <div class="browser">
   <header class="browser__bar">
-    <div class="browser__brand">
+    <button
+      type="button"
+      class="browser__brand"
+      title="About ROM Manager"
+      aria-label="About ROM Manager"
+      (click)="about.show()"
+    >
       <i class="pi pi-database"></i>
       <span>ROM Manager</span>
-    </div>
+    </button>
+    <app-about-dialog #about />
 
     @if (hasLibrary()) {
       <span class="browser__root" [title]="library.currentRoot()">
         {{ library.currentRoot() }}
       </span>
 
-      <div class="browser__status">
+      <div class="browser__status" role="status" aria-live="polite">
         @if (showProgressBar()) {
           <span class="browser__scan-label">Scanning…</span>
         } @else if (showSpinner()) {
@@ -23,6 +30,7 @@
       </div>
 
       <div class="browser__actions">
+        <app-global-tasks />
         @if (scanning()) {
           <p-button
             label="Cancel"
@@ -52,17 +60,9 @@
         }
         <app-scrape-batch />
         <app-needs-attention />
-        <app-scraper-settings />
         <app-export-wizard />
         <app-orphan-cleanup />
-        <p-button
-          label="Change library"
-          icon="pi pi-folder-open"
-          size="small"
-          [outlined]="true"
-          [loading]="library.opening()"
-          (onClick)="choose()"
-        />
+        <app-settings-dialog />
       </div>
     }
   </header>
@@ -76,18 +76,8 @@
   }
 
   @if (!hasLibrary()) {
-    <!-- Empty state: no library selected (task 5.16). -->
-    <div class="browser__welcome">
-      <i class="pi pi-database"></i>
-      <h1>No library open</h1>
-      <p>Choose the folder that holds your <code>Roms/</code> directory to get started.</p>
-      <p-button
-        label="Choose library folder"
-        icon="pi pi-folder-open"
-        [loading]="library.opening()"
-        (onClick)="choose()"
-      />
-    </div>
+    <!-- First-run / no-library state (tasks 5.16, 10.2). -->
+    <app-first-run />
   } @else {
     <div class="browser__panes">
       <section class="browser__pane" [style.width.px]="leftWidth()" [style.flex]="'0 0 auto'">

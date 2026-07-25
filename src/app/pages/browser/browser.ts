@@ -7,14 +7,17 @@ import { LibraryService } from '../../core/library/library.service';
 import { LibraryStore } from '../../core/library/library-store';
 import { ScraperService } from '../../core/scrape/scraper.service';
 import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
+import { AboutDialog } from './about-dialog/about-dialog';
 import { DetailsPane } from './details-pane/details-pane';
 import { ExportWizard } from './export/export-wizard';
+import { FirstRun } from './first-run/first-run';
 import { GameGrid } from './game-grid/game-grid';
+import { GlobalTasks } from './global-tasks/global-tasks';
 import { NeedsAttention } from './needs-attention/needs-attention';
 import { OrphanCleanup } from './orphan-cleanup/orphan-cleanup';
 import { PaneResizer } from './pane-resizer/pane-resizer';
 import { ScrapeBatch } from './scrape-batch/scrape-batch';
-import { ScraperSettings } from './scraper-settings/scraper-settings';
+import { SettingsDialog } from './settings-dialog/settings-dialog';
 import { SystemList } from './system-list/system-list';
 
 /**
@@ -29,16 +32,19 @@ import { SystemList } from './system-list/system-list';
 @Component({
   selector: 'app-browser',
   imports: [
+    AboutDialog,
     ButtonModule,
     DetailsPane,
     ExportWizard,
+    FirstRun,
     GameGrid,
+    GlobalTasks,
     NeedsAttention,
     OrphanCleanup,
     PaneResizer,
     ProgressBarModule,
     ScrapeBatch,
-    ScraperSettings,
+    SettingsDialog,
     SystemList,
     TagModule,
   ],
@@ -112,10 +118,6 @@ export default class Browser {
 
   focusSystems(): void {
     this.systemList()?.focus();
-  }
-
-  choose(): void {
-    void this.library.chooseRoot();
   }
 
   runRescan(): void {

@@ -18,7 +18,7 @@ import type {
   ScrapeSearchRequest,
   ScrapeSearchResult,
 } from '../scrape/scrape-flow';
-import type { AppSettings } from '../settings/settings';
+import type { AppSettings, SettingsPatch } from '../settings/settings';
 import type { TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
 /**
@@ -172,6 +172,11 @@ export interface RevealResult {
   readonly error?: string;
 }
 
+/** How many thumbnail cache files were removed (task 10.1). */
+export interface ThumbnailCacheClearResult {
+  readonly cleared: number;
+}
+
 /** Renderer → main, request/response. */
 export interface IpcContract {
   'app:info': { request: void; response: AppInfo };
@@ -185,6 +190,12 @@ export interface IpcContract {
   'settings:read': { request: void; response: AppSettings };
   /** Where `gamelist.xml` files live (§6, task 4.5). */
   'settings:set-gamelist-location': { request: GamelistLocation; response: AppSettings };
+  /** Applies a settings-page change — watch, region chain, cache folder (10.1). */
+  'settings:update': { request: SettingsPatch; response: AppSettings };
+  /** Native folder picker for a settings path (the thumbnail cache folder, 10.1). */
+  'settings:choose-directory': { request: { title?: string }; response: ChosenPath };
+  /** Empties the on-disk thumbnail cache (task 10.1, §5.6). */
+  'settings:clear-thumbnail-cache': { request: void; response: ThumbnailCacheClearResult };
   /** Opens the native folder dialog. Does not validate or persist anything. */
   'library:choose-root': { request: void; response: ChosenPath };
   /** Validates, creates `Data/` and `gamelists/` if needed, and persists (2.1). */
@@ -273,6 +284,9 @@ export const IPC_CHANNELS = [
   'log:write',
   'settings:read',
   'settings:set-gamelist-location',
+  'settings:update',
+  'settings:choose-directory',
+  'settings:clear-thumbnail-cache',
   'library:choose-root',
   'library:open-root',
   'library:forget-root',

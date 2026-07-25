@@ -2,6 +2,7 @@ import { DEFAULT_GAMELIST_LOCATION } from '../library/layout';
 import {
   MAX_RECENT_ROOTS,
   SETTINGS_SCHEMA_VERSION,
+  applySettingsPatch,
   defaultSettings,
   forgetRoot,
   normaliseSettings,
@@ -29,6 +30,7 @@ describe('normaliseSettings', () => {
       recentRoots: ['D:\\Emulators Stuff', 'D:\\Old', 'D:\\Older'],
       watchLibrary: true,
       gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+      scraperRegionChain: [],
     });
   });
 
@@ -38,6 +40,7 @@ describe('normaliseSettings', () => {
       recentRoots: ['D:\\Old'],
       watchLibrary: true,
       gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+      scraperRegionChain: [],
     });
   });
 
@@ -93,6 +96,64 @@ describe('gamelistLocation (task 4.5)', () => {
   });
 });
 
+describe('scraperRegionChain (task 10.1)', () => {
+  it('defaults to an empty chain', () => {
+    expect(defaultSettings().scraperRegionChain).toEqual([]);
+  });
+
+  it('keeps known region codes, in order, deduped and lower-cased', () => {
+    expect(
+      normaliseSettings({ scraperRegionChain: ['EU', 'jp', 'eu', 'nonsense', 'us'] })
+        .scraperRegionChain,
+    ).toEqual(['eu', 'jp', 'us']);
+  });
+
+  it('drops a chain that is not a list of strings', () => {
+    for (const junk of ['eu', 42, { 0: 'eu' }, null]) {
+      expect(normaliseSettings({ scraperRegionChain: junk }).scraperRegionChain).toEqual([]);
+    }
+  });
+});
+
+describe('thumbnailCacheDir (task 10.1)', () => {
+  it('is absent by default', () => {
+    expect(defaultSettings().thumbnailCacheDir).toBeUndefined();
+  });
+
+  it('keeps an absolute folder and drops anything that is not one', () => {
+    expect(normaliseSettings({ thumbnailCacheDir: 'D:\\Thumbs' }).thumbnailCacheDir).toBe(
+      'D:\\Thumbs',
+    );
+    for (const bad of ['', '   ', 'thumbs', 42, null]) {
+      expect(normaliseSettings({ thumbnailCacheDir: bad }).thumbnailCacheDir).toBeUndefined();
+    }
+  });
+});
+
+describe('applySettingsPatch (task 10.1)', () => {
+  it('changes only the fields the patch names', () => {
+    const before = { ...defaultSettings(), libraryRoot: 'D:\\Lib', recentRoots: ['D:\\Lib'] };
+    const after = applySettingsPatch(before, { watchLibrary: false });
+    expect(after.watchLibrary).toBe(false);
+    expect(after.libraryRoot).toBe('D:\\Lib');
+    expect(after.scraperRegionChain).toEqual([]);
+  });
+
+  it('normalises a region chain and a cache folder as it applies them', () => {
+    const after = applySettingsPatch(defaultSettings(), {
+      scraperRegionChain: ['jp', 'bogus', 'jp'],
+      thumbnailCacheDir: 'D:\\Cache',
+    });
+    expect(after.scraperRegionChain).toEqual(['jp']);
+    expect(after.thumbnailCacheDir).toBe('D:\\Cache');
+  });
+
+  it('clears the cache-folder override when handed an empty string', () => {
+    const before = { ...defaultSettings(), thumbnailCacheDir: 'D:\\Cache' };
+    expect(applySettingsPatch(before, { thumbnailCacheDir: '' }).thumbnailCacheDir).toBeUndefined();
+  });
+});
+
 describe('rememberRoot', () => {
   it('makes the root current and moves it to the front', () => {
     const settings = rememberRoot(
@@ -102,6 +163,7 @@ describe('rememberRoot', () => {
         recentRoots: ['D:\\A', 'D:\\B'],
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+        scraperRegionChain: [],
       },
       'D:\\B',
     );
@@ -117,6 +179,7 @@ describe('rememberRoot', () => {
         recentRoots: ['D:\\Emulators Stuff'],
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+        scraperRegionChain: [],
       },
       'd:\\emulators stuff\\',
     );
@@ -147,6 +210,7 @@ describe('forgetRoot', () => {
         recentRoots: ['D:\\A', 'D:\\B'],
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+        scraperRegionChain: [],
       },
       'D:\\B',
     );
@@ -163,6 +227,7 @@ describe('forgetRoot', () => {
         recentRoots: ['D:\\A', 'D:\\B'],
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
+        scraperRegionChain: [],
       },
       'd:\\a\\',
     );

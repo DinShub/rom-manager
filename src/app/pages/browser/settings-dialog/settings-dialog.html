@@ -1,0 +1,299 @@
+@if (available()) {
+  <p-button
+    label="Settings"
+    icon="pi pi-cog"
+    size="small"
+    [text]="true"
+    severity="secondary"
+    ariaLabel="Open settings"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="Settings"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '42rem' }"
+    [contentStyle]="{ 'max-height': '72vh' }"
+  >
+    <div class="settings">
+      <!-- Library ------------------------------------------------------------ -->
+      <section class="settings__section">
+        <h3 class="settings__heading">Library</h3>
+        @if (root(); as path) {
+          <p class="settings__path" [title]="path">{{ path }}</p>
+        } @else {
+          <p class="settings__muted">No library is open.</p>
+        }
+        <div class="settings__row">
+          <p-button
+            [label]="root() ? 'Change folder…' : 'Choose library folder…'"
+            icon="pi pi-folder-open"
+            size="small"
+            [outlined]="true"
+            [loading]="library.opening()"
+            (onClick)="changeLibrary()"
+          />
+          <button
+            type="button"
+            class="settings__toggle"
+            role="switch"
+            [attr.aria-checked]="settings().watchLibrary"
+            [class.settings__toggle--on]="settings().watchLibrary"
+            (click)="toggleWatch()"
+          >
+            <i class="pi" [class.pi-eye]="settings().watchLibrary" [class.pi-eye-slash]="!settings().watchLibrary"></i>
+            Watch for changes
+          </button>
+        </div>
+        <p class="settings__hint">
+          When on, the library is rescanned automatically after it changes on disk. Worth turning off
+          on a network share.
+        </p>
+
+        @if (recents().length > 0) {
+          <div class="settings__recents">
+            <span class="settings__label">Recent libraries</span>
+            <ul>
+              @for (recent of recents(); track recent) {
+                <li>
+                  <button type="button" class="settings__recent" [title]="recent" (click)="openRecent(recent)">
+                    {{ recent }}
+                  </button>
+                  <p-button
+                    icon="pi pi-times"
+                    severity="secondary"
+                    [text]="true"
+                    [rounded]="true"
+                    size="small"
+                    ariaLabel="Forget this library"
+                    (onClick)="forgetRecent(recent)"
+                  />
+                </li>
+              }
+            </ul>
+          </div>
+        }
+      </section>
+
+      <!-- Gamelist location -------------------------------------------------- -->
+      <section class="settings__section">
+        <h3 class="settings__heading">Gamelist location</h3>
+        <p class="settings__hint">Where <code>gamelist.xml</code> files are read from and written to.</p>
+        <div class="settings__options" role="radiogroup" aria-label="Gamelist location">
+          @for (option of gamelistOptions; track option.mode) {
+            <button
+              type="button"
+              class="settings__option"
+              role="radio"
+              [attr.aria-checked]="gamelistMode() === option.mode"
+              [class.settings__option--on]="gamelistMode() === option.mode"
+              (click)="chooseGamelistMode(option.mode)"
+            >
+              <span class="settings__option-name">{{ option.label }}</span>
+              <span class="settings__option-hint">{{ option.hint }}</span>
+              @if (option.mode === 'custom' && gamelistMode() === 'custom' && gamelistCustomPath(); as path) {
+                <span class="settings__option-path" [title]="path">{{ path }}</span>
+              }
+            </button>
+          }
+        </div>
+      </section>
+
+      <!-- ScreenScraper account --------------------------------------------- -->
+      <section class="settings__section">
+        <h3 class="settings__heading">ScreenScraper</h3>
+        @if (!scraperConfigured()) {
+          <p class="settings__warn">
+            <i class="pi pi-exclamation-triangle"></i>
+            This build was compiled without a ScreenScraper developer key, so scraping is
+            unavailable. Everything else works normally.
+          </p>
+        } @else {
+          <p class="settings__hint">
+            Metadata and artwork come from <strong>ScreenScraper.fr</strong> via a built-in developer
+            key. Signing in with your own account is optional — it raises your daily quota and lets
+            more requests run at once.
+          </p>
+          <div class="settings__field">
+            <label class="settings__label" for="ss-id">Member id <em>(optional)</em></label>
+            <input
+              id="ss-id"
+              pInputText
+              [ngModel]="ssid()"
+              (ngModelChange)="ssid.set($event)"
+              autocomplete="off"
+            />
+          </div>
+          <div class="settings__field">
+            <label class="settings__label" for="ss-pw">Member password</label>
+            <input
+              id="ss-pw"
+              pInputText
+              type="password"
+              [ngModel]="sspassword()"
+              (ngModelChange)="sspassword.set($event)"
+              [placeholder]="scraperStatus().hasSsPassword ? '•••••••• (saved)' : ''"
+              autocomplete="new-password"
+            />
+            @if (memberError()) {
+              <small class="settings__error">{{ memberError() }}</small>
+            }
+          </div>
+
+          <div class="settings__row settings__row--wrap">
+            <div class="settings__status">
+              @switch (scraperConnection().state) {
+                @case ('connected') {
+                  <p-tag severity="success" value="Connected" icon="pi pi-check" />
+                  @if (scraperAccount(); as account) {
+                    @if (account.maxRequestsPerDay > 0) {
+                      <span class="settings__muted">
+                        {{ account.id }} · {{ account.requestsToday }}/{{ account.maxRequestsPerDay }}
+                        today · {{ account.maxThreads }} thread{{ account.maxThreads === 1 ? '' : 's' }}
+                      </span>
+                    } @else {
+                      <span class="settings__muted">{{ account.id }} — add a member account for a higher quota</span>
+                    }
+                  }
+                }
+                @case ('error') {
+                  <p-tag severity="danger" value="Not connected" icon="pi pi-times" />
+                  <span class="settings__muted">{{ scraperConnectionError() }}</span>
+                }
+                @case ('testing') {
+                  <p-tag severity="info" value="Testing…" />
+                }
+                @case ('untested') {
+                  <p-tag severity="secondary" value="Ready — not tested" />
+                }
+                @default {
+                  <p-tag severity="secondary" value="No developer key" />
+                }
+              }
+            </div>
+            <span class="settings__spacer"></span>
+            <p-button
+              label="Sign out"
+              icon="pi pi-trash"
+              [text]="true"
+              severity="danger"
+              size="small"
+              [disabled]="savingScraper() || !scraperStatus().hasSsPassword"
+              (onClick)="clearScraper()"
+            />
+            <p-button
+              label="Test connection"
+              icon="pi pi-bolt"
+              [text]="true"
+              severity="secondary"
+              size="small"
+              [loading]="scraperTesting()"
+              [disabled]="savingScraper()"
+              (onClick)="testScraper()"
+            />
+            <p-button
+              label="Save"
+              icon="pi pi-check"
+              size="small"
+              [disabled]="!canSaveScraper() || savingScraper()"
+              [loading]="savingScraper()"
+              (onClick)="saveScraper()"
+            />
+          </div>
+        }
+      </section>
+
+      <!-- Default scrape media ---------------------------------------------- -->
+      <section class="settings__section">
+        <h3 class="settings__heading">Default media to download</h3>
+        <p class="settings__hint">
+          The media types a scrape selects to begin with. A per-system choice still overrides this.
+        </p>
+        <div class="settings__chips">
+          @for (type of allMediaTypes; track type) {
+            <button
+              type="button"
+              class="settings__chip"
+              role="checkbox"
+              [attr.aria-checked]="isDefaultMedia(type)"
+              [class.settings__chip--on]="isDefaultMedia(type)"
+              (click)="toggleDefaultMedia(type)"
+            >
+              {{ mediaLabelFor(type) }}
+            </button>
+          }
+        </div>
+      </section>
+
+      <!-- Region preference -------------------------------------------------- -->
+      <section class="settings__section">
+        <h3 class="settings__heading">Region preference</h3>
+        <p class="settings__hint">
+          Preferred regions for scraped art and release dates, after a ROM's own filename tags.
+          Leave empty to use the USA-first default.
+        </p>
+        <div class="settings__chips">
+          @for (region of regions; track region.code) {
+            <button
+              type="button"
+              class="settings__chip"
+              role="checkbox"
+              [attr.aria-checked]="isRegionSelected(region.code)"
+              [class.settings__chip--on]="isRegionSelected(region.code)"
+              (click)="toggleRegion(region.code)"
+            >
+              {{ region.label }}
+            </button>
+          }
+        </div>
+      </section>
+
+      <!-- Thumbnails --------------------------------------------------------- -->
+      <section class="settings__section">
+        <h3 class="settings__heading">Thumbnail cache</h3>
+        <p class="settings__hint">
+          Resized grid art, kept outside your library so it never travels with an export.
+        </p>
+        @if (thumbnailLocation(); as location) {
+          <p class="settings__path" [title]="location">{{ location }}</p>
+        }
+        <div class="settings__row settings__row--wrap">
+          <p-button
+            label="Change folder…"
+            icon="pi pi-folder-open"
+            size="small"
+            [outlined]="true"
+            (onClick)="chooseThumbnailDir()"
+          />
+          @if (thumbnailDir()) {
+            <p-button
+              label="Use default"
+              icon="pi pi-undo"
+              size="small"
+              [text]="true"
+              severity="secondary"
+              (onClick)="useDefaultThumbnailDir()"
+            />
+          }
+          <span class="settings__spacer"></span>
+          <p-button
+            label="Clear cache"
+            icon="pi pi-trash"
+            size="small"
+            [text]="true"
+            severity="secondary"
+            [loading]="clearing()"
+            (onClick)="clearCache()"
+          />
+        </div>
+      </section>
+    </div>
+
+    <ng-template #footer>
+      <p-button label="Done" icon="pi pi-check" (onClick)="onVisible(false)" />
+    </ng-template>
+  </p-dialog>
+}

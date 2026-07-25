@@ -29,12 +29,22 @@ const DEV_SERVER_URL = 'http://localhost:4200';
 /** Renderer output, relative to the compiled `dist/electron/main.js`. */
 const RENDERER_INDEX = path.join(__dirname, '..', 'rom-manager', 'browser', 'index.html');
 
+/**
+ * The window icon (task 10.5). Only used in development: a packaged build takes
+ * its icon from the executable itself, which `electron-builder` stamps from the
+ * same `build/icon.ico`. `build/` is not bundled into the app, so this path only
+ * resolves when running from the source tree.
+ */
+const APP_ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
+
 /** `--dev` is passed by the `desktop` script; packaged builds never load the dev server. */
 const isDevelopment = !app.isPackaged && process.argv.includes('--dev');
 
 let logger: Logger;
 let tasks: TaskManager;
 let watcher: LibraryWatcher | undefined;
+/** The library currently open, so watching can be re-evaluated on a settings change. */
+let openRoot: string | undefined;
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -43,7 +53,9 @@ function createWindow(): BrowserWindow {
     minWidth: 900,
     minHeight: 600,
     show: false,
+    title: 'ROM Manager',
     backgroundColor: '#09090b',
+    ...(existsSync(APP_ICON) ? { icon: APP_ICON } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -93,6 +105,7 @@ function createWindow(): BrowserWindow {
 async function startWatching(rootPath: string, settings: SettingsStore): Promise<void> {
   // The open library is also the only place media may be served from (5.6).
   setMediaRoot(rootPath);
+  openRoot = rootPath;
 
   if (watcher !== undefined && samePath(watcher.rootPath, rootPath)) {
     return;
@@ -107,6 +120,20 @@ async function startWatching(rootPath: string, settings: SettingsStore): Promise
     logger,
     onChange: (systems) => broadcast('library:changed', { rootPath, systems }),
   });
+}
+
+/**
+ * Re-applies the `watchLibrary` setting to whatever library is open (task 10.1).
+ * Toggling watching off in Settings should stop the watcher now, not on the next
+ * library open — so the settings handler calls this after a change.
+ */
+async function reevaluateWatch(settings: SettingsStore): Promise<void> {
+  if (openRoot === undefined) {
+    return;
+  }
+  watcher?.close();
+  watcher = undefined;
+  await startWatching(openRoot, settings);
 }
 
 function installErrorBoundary(): void {
@@ -130,9 +157,17 @@ function bootstrap(): void {
     logFile: logger.filePath,
   });
 
-  const settings = new SettingsStore(app.getPath('userData'), logger);
-  const indexes = new IndexStore(app.getPath('userData'), logger);
-  serveMedia({ logger, thumbnails: new ThumbnailCache(app.getPath('userData'), logger) });
+  const userDataPath = app.getPath('userData');
+  const settings = new SettingsStore(userDataPath, logger);
+  const indexes = new IndexStore(userDataPath, logger);
+  const thumbnails = new ThumbnailCache(userDataPath, logger);
+  serveMedia({ logger, thumbnails });
+  // Honour a saved thumbnail-cache-folder override once settings are read (10.1).
+  void settings.read().then((current) => {
+    if (current.thumbnailCacheDir !== undefined) {
+      thumbnails.setBaseDir(current.thumbnailCacheDir);
+    }
+  });
   const onPatched = (rootPath: string, diff: LibraryDiff): void =>
     broadcast('library:patched', { rootPath, diff });
   const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, onPatched);
@@ -152,6 +187,7 @@ function bootstrap(): void {
     gamelists,
     client: scraperClient,
     mediaFetch: scraperFetch,
+    settings,
     logger,
     onPatched,
   });
@@ -175,7 +211,10 @@ function bootstrap(): void {
     mediaFiles,
     romFiles,
     scrape,
+    thumbnails,
+    userDataPath,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
+    onWatchSettingChanged: () => void reevaluateWatch(settings),
   });
   createWindow();
 
