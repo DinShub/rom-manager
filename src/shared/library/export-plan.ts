@@ -1,3 +1,4 @@
+import { identifyInventory } from '../bios/bios-inventory';
 import { gameKey } from './library-index';
 import type { GameRef, IndexedGame, LibraryIndex } from './library-index';
 import { MEDIA_TYPES } from './media';
@@ -46,9 +47,21 @@ export interface ExportFile {
   readonly from: string;
   /** POSIX path under the export root, e.g. `Roms/gba/Golden Sun (USA).gba`. */
   readonly path: string;
-  readonly role: 'rom' | 'media';
+  readonly role: 'rom' | 'media' | 'bios';
   readonly system: string;
   readonly mediaType?: MediaType;
+}
+
+/** Extra choices beyond the scope (§10.7, task 12.8). */
+export interface ExportOptions {
+  /** Include the BIOS the exported systems need, so the package is playable (§10.7). */
+  readonly includeBios?: boolean;
+  /**
+   * Also carry `bad` and `unknown` BIOS files, under their on-disk names — the
+   * "include unidentified BIOS" override for the user who knows better (§10.7).
+   * Off by default: a corrupt image is never propagated.
+   */
+  readonly includeUnidentifiedBios?: boolean;
 }
 
 /**
@@ -70,9 +83,11 @@ export interface ExportPlan {
   readonly games: number;
   /** System keys with at least one exported game, in display order. */
   readonly systems: readonly string[];
-  /** Every ROM and media file to copy, ROMs first within each system. */
+  /** Every ROM, media and BIOS file to copy, ROMs first within each system. */
   readonly files: readonly ExportFile[];
   readonly gamelists: readonly ExportGamelistPlan[];
+  /** How many of `files` are BIOS images — for the wizard's preview (§10.7). */
+  readonly biosFiles: number;
   /**
    * The total size of the ROM files, from the index — a preview estimate only.
    * Media sizes are not indexed, so the honest total bytes is measured while
@@ -84,6 +99,7 @@ export interface ExportPlan {
 export const EXPORT_ROMS_DIRECTORY = 'Roms';
 export const EXPORT_DATA_DIRECTORY = 'Data';
 export const EXPORT_GAMELISTS_DIRECTORY = 'gamelists';
+export const EXPORT_BIOS_DIRECTORY = 'BIOS';
 const GAMELIST_FILE_NAME = 'gamelist.xml';
 
 /**
@@ -129,8 +145,12 @@ export function resolveExportGames(index: LibraryIndex, scope: ExportScope): Ind
   return games;
 }
 
-/** Builds the full export plan for a scope (tasks 9.1–9.3). */
-export function planExport(index: LibraryIndex, scope: ExportScope): ExportPlan {
+/** Builds the full export plan for a scope (tasks 9.1–9.3, 12.8). */
+export function planExport(
+  index: LibraryIndex,
+  scope: ExportScope,
+  options: ExportOptions = {},
+): ExportPlan {
   const games = resolveExportGames(index, scope);
 
   const files: ExportFile[] = [];
@@ -173,7 +193,79 @@ export function planExport(index: LibraryIndex, scope: ExportScope): ExportPlan 
     basenames: basenamesBySystem.get(system) ?? [],
   }));
 
-  return { games: games.length, systems: orderedSystems, files, gamelists, romBytes };
+  // BIOS ride along as ordinary files with a `BIOS/<name>` destination, so the
+  // executor copies them like any other; the plan only decides which (§10.7).
+  const biosFiles = options.includeBios
+    ? planBiosFiles(index, new Set(orderedSystems.map((key) => key.toLowerCase())), scope.kind === 'library', options)
+    : [];
+  files.push(...biosFiles);
+
+  return {
+    games: games.length,
+    systems: orderedSystems,
+    files,
+    gamelists,
+    biosFiles: biosFiles.length,
+    romBytes,
+  };
+}
+
+/**
+ * The BIOS files to carry, scoped to the exported systems (§10.7).
+ *
+ * A whole-library export ships the whole identified set; a scoped one ships only
+ * the BIOS the systems it contains need. Identified files (present or misnamed)
+ * travel under their **canonical** name, so the package is directly usable —
+ * de-duplicated by that destination, a correctly-named copy winning a misnamed
+ * one. `bad`/`unknown` files are skipped unless the override asks for them, so a
+ * corrupt image is never propagated.
+ */
+function planBiosFiles(
+  index: LibraryIndex,
+  exportedSystems: ReadonlySet<string>,
+  allSystems: boolean,
+  options: ExportOptions,
+): ExportFile[] {
+  const inventory = index.bios;
+  if (inventory === undefined) {
+    return [];
+  }
+
+  const priority = { present: 0, misnamed: 1, bad: 2, unknown: 3 } as const;
+  const ordered = identifyInventory(inventory).sort(
+    (a, b) => priority[a.state] - priority[b.state],
+  );
+
+  const files: ExportFile[] = [];
+  const claimed = new Set<string>();
+  for (const file of ordered) {
+    const identified = file.state === 'present' || file.state === 'misnamed';
+    if (identified && file.requirement !== undefined) {
+      const system = file.requirement.system;
+      if (!allSystems && !exportedSystems.has(system.toLowerCase())) {
+        continue;
+      }
+      const destination = posix(EXPORT_BIOS_DIRECTORY, file.requirement.filename);
+      if (claimed.has(destination.toLowerCase())) {
+        continue; // a correctly-named copy already claimed this name
+      }
+      claimed.add(destination.toLowerCase());
+      files.push({ from: file.file.path, path: destination, role: 'bios', system });
+    } else if (options.includeUnidentifiedBios && !identified) {
+      const destination = posix(EXPORT_BIOS_DIRECTORY, file.name);
+      if (claimed.has(destination.toLowerCase())) {
+        continue;
+      }
+      claimed.add(destination.toLowerCase());
+      files.push({
+        from: file.file.path,
+        path: destination,
+        role: 'bios',
+        system: file.requirement?.system ?? '',
+      });
+    }
+  }
+  return files;
 }
 
 /**

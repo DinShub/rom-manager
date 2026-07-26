@@ -144,3 +144,65 @@ describe('filterGamelist (task 9.3)', () => {
     expect(filtered).not.toContain('<game>');
   });
 });
+
+describe('planExport — BIOS (§10.7, task 12.8)', () => {
+  const inventory = {
+    biosPath: `${FIXTURE_ROOT}/BIOS`,
+    scannedAt: '2026-07-23T12:00:00.000Z',
+    files: [
+      // psx has games in the fixture; segacd does not — yet its BIOS still ships
+      // in a whole-library export (§10.7).
+      { path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`, size: 524288, mtimeMs: 1, md5: '490f666e1afb15b7362b406ed1cea246' },
+      { path: `${FIXTURE_ROOT}/BIOS/bios_CD_U.bin`, size: 131072, mtimeMs: 2, md5: '2efd74e3232ff260e371b99f84024f7f' },
+      // A misnamed PlayStation image and a corrupt one under a real name.
+      { path: `${FIXTURE_ROOT}/BIOS/ps1-eu.bin`, size: 524288, mtimeMs: 3, md5: '32736f17079d0b2b7024407c39bd3050' },
+      { path: `${FIXTURE_ROOT}/BIOS/gba_bios.bin`, size: 16384, mtimeMs: 4, md5: 'ffffffffffffffffffffffffffffffff' },
+    ],
+  };
+
+  async function withBios(): Promise<LibraryIndex> {
+    return { ...(await buildIndex()), bios: inventory };
+  }
+
+  it('adds nothing unless asked', async () => {
+    const plan = planExport(await withBios(), { kind: 'library' });
+    expect(plan.biosFiles).toBe(0);
+    expect(plan.files.some((file) => file.role === 'bios')).toBe(false);
+  });
+
+  it('ships the whole identified set for a whole-library export', async () => {
+    const plan = planExport(await withBios(), { kind: 'library' }, { includeBios: true });
+    const bios = plan.files.filter((file) => file.role === 'bios').map((file) => file.path);
+    // present psx + present segacd + the misnamed psx (EU) under its canonical name.
+    expect(bios).toContain('BIOS/scph5501.bin');
+    expect(bios).toContain('BIOS/bios_CD_U.bin');
+    expect(bios).toContain('BIOS/scph5502.bin');
+    // The corrupt gba_bios.bin is skipped by default.
+    expect(bios.some((path) => path.includes('gba'))).toBe(false);
+    expect(plan.biosFiles).toBe(bios.length);
+  });
+
+  it('scopes BIOS to the exported systems (§10.7)', async () => {
+    const plan = planExport(await withBios(), { kind: 'systems', systems: ['psx'] }, { includeBios: true });
+    const bios = plan.files.filter((file) => file.role === 'bios').map((file) => file.path);
+    // Only psx BIOS — a favourites-only PS1 export ships scph5501.bin, not the Sega CD set.
+    expect(bios).toContain('BIOS/scph5501.bin');
+    expect(bios).not.toContain('BIOS/bios_CD_U.bin');
+  });
+
+  it('exports a misnamed image under its canonical name so the package is usable', async () => {
+    const plan = planExport(await withBios(), { kind: 'systems', systems: ['psx'] }, { includeBios: true });
+    const misnamed = plan.files.find((file) => file.from.endsWith('ps1-eu.bin'));
+    expect(misnamed?.path).toBe('BIOS/scph5502.bin');
+  });
+
+  it('carries a bad/unknown file only under the explicit override', async () => {
+    const plan = planExport(
+      await withBios(),
+      { kind: 'library' },
+      { includeBios: true, includeUnidentifiedBios: true },
+    );
+    // The corrupt gba_bios.bin now travels, under its on-disk name.
+    expect(plan.files.some((file) => file.path === 'BIOS/gba_bios.bin')).toBe(true);
+  });
+});

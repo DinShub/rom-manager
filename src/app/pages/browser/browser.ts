@@ -8,6 +8,7 @@ import { LibraryStore } from '../../core/library/library-store';
 import { ScraperService } from '../../core/scrape/scraper.service';
 import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
 import { AboutDialog } from './about-dialog/about-dialog';
+import { BiosPanel } from './bios/bios-panel';
 import { DetailsPane } from './details-pane/details-pane';
 import { ExportWizard } from './export/export-wizard';
 import { FirstRun } from './first-run/first-run';
@@ -33,6 +34,7 @@ import { SystemList } from './system-list/system-list';
   selector: 'app-browser',
   imports: [
     AboutDialog,
+    BiosPanel,
     ButtonModule,
     DetailsPane,
     ExportWizard,

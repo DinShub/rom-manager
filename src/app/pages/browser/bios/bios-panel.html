@@ -1,0 +1,205 @@
+@if (available() && loaded()) {
+  <p-button
+    size="small"
+    [severity]="unsatisfiedCount() > 0 ? 'warn' : 'secondary'"
+    [text]="true"
+    icon="pi pi-microchip"
+    [label]="unsatisfiedCount() > 0 ? 'BIOS (' + unsatisfiedCount() + ')' : 'BIOS'"
+    title="BIOS inventory and per-system coverage"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="BIOS"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="true"
+    [style]="{ width: '46rem' }"
+  >
+    <div class="bios__toolbar">
+      <span class="bios__path" [title]="biosPath()">
+        @if (biosPath(); as path) {
+          {{ path }}
+        } @else {
+          Scanning the BIOS folder…
+        }
+      </span>
+      <span class="bios__toolbar-actions">
+        <p-button
+          size="small"
+          severity="secondary"
+          [text]="true"
+          icon="pi pi-refresh"
+          [label]="scanning() ? 'Scanning…' : 'Rescan'"
+          [disabled]="scanning()"
+          (onClick)="rescan()"
+        />
+        <p-button
+          size="small"
+          icon="pi pi-plus"
+          label="Import BIOS"
+          [loading]="busy()"
+          (onClick)="importFile()"
+        />
+      </span>
+    </div>
+
+    <p class="bios__intro">
+      Files are identified by content, so a correct image under the wrong name is still recognised
+      and a wrong image under the right name is flagged. Nothing is downloaded or changed on its own.
+    </p>
+
+    @for (system of systems(); track system.key) {
+      <section class="bios__system">
+        <header class="bios__system-head">
+          <span class="bios__system-name">{{ system.name }}</span>
+          <p-tag [severity]="statusSeverity(system.status)" [value]="statusLabel(system.status)" />
+        </header>
+        <ul class="bios__entries">
+          @for (entry of system.coverage.entries; track entry.requirement.filename) {
+            <li class="bios__entry">
+              <span class="bios__entry-name">
+                {{ entry.requirement.filename }}
+                @if (entry.requirement.optional) {
+                  <span class="bios__flag">optional</span>
+                }
+                @if (entry.status === 'misnamed' && entry.presentAs) {
+                  <span class="bios__note">on disk as “{{ entry.presentAs }}”</span>
+                }
+              </span>
+              <span class="bios__entry-meta">
+                @if (entry.requirement.region) {
+                  <span class="bios__region">{{ entry.requirement.region }}</span>
+                }
+                <span class="bios__size">{{ formatFileSize(entry.requirement.size) }}</span>
+                <p-tag [severity]="entrySeverity(entry.status)" [value]="entryLabel(entry.status)" />
+              </span>
+              <span class="bios__entry-actions">
+                @if (entry.status === 'misnamed' && entry.path) {
+                  <p-button
+                    size="small"
+                    severity="secondary"
+                    [text]="true"
+                    icon="pi pi-pencil"
+                    label="Fix name"
+                    [disabled]="busy()"
+                    (onClick)="fixName(entry.path, entry.requirement.filename)"
+                  />
+                }
+                @if (entry.path) {
+                  <p-button
+                    size="small"
+                    severity="secondary"
+                    [text]="true"
+                    icon="pi pi-folder-open"
+                    title="Reveal in Explorer"
+                    (onClick)="reveal(entry.path)"
+                  />
+                }
+                @if (entry.status === 'bad' && entry.path) {
+                  @if (confirming() === entry.path) {
+                    <span class="bios__confirm">
+                      <p-button
+                        size="small"
+                        severity="danger"
+                        icon="pi pi-trash"
+                        label="Delete"
+                        [loading]="busy()"
+                        (onClick)="confirmDelete(entry.path)"
+                      />
+                      <p-button
+                        size="small"
+                        severity="secondary"
+                        [text]="true"
+                        label="Cancel"
+                        (onClick)="cancelDelete()"
+                      />
+                    </span>
+                  } @else {
+                    <p-button
+                      size="small"
+                      severity="danger"
+                      [text]="true"
+                      icon="pi pi-trash"
+                      title="Delete this bad file"
+                      (onClick)="askDelete(entry.path)"
+                    />
+                  }
+                }
+              </span>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    @if (unknownFiles().length > 0) {
+      <section class="bios__system">
+        <header class="bios__system-head">
+          <span class="bios__system-name">Unknown files</span>
+          <p-tag severity="secondary" [value]="unknownFiles().length + ''" />
+        </header>
+        <p class="bios__note bios__note--block">
+          These match no known BIOS — they may be a system the table does not cover yet, or something
+          unrelated. Surfaced, never removed on their own.
+        </p>
+        <ul class="bios__entries">
+          @for (file of unknownFiles(); track file.file.path) {
+            <li class="bios__entry">
+              <span class="bios__entry-name">{{ file.name }}</span>
+              <span class="bios__entry-meta">
+                <span class="bios__size">{{ formatFileSize(file.file.size) }}</span>
+              </span>
+              <span class="bios__entry-actions">
+                <p-button
+                  size="small"
+                  severity="secondary"
+                  [text]="true"
+                  icon="pi pi-folder-open"
+                  title="Reveal in Explorer"
+                  (onClick)="reveal(file.file.path)"
+                />
+                @if (confirming() === file.file.path) {
+                  <span class="bios__confirm">
+                    <p-button
+                      size="small"
+                      severity="danger"
+                      icon="pi pi-trash"
+                      label="Delete"
+                      [loading]="busy()"
+                      (onClick)="confirmDelete(file.file.path)"
+                    />
+                    <p-button
+                      size="small"
+                      severity="secondary"
+                      [text]="true"
+                      label="Cancel"
+                      (onClick)="cancelDelete()"
+                    />
+                  </span>
+                } @else {
+                  <p-button
+                    size="small"
+                    severity="danger"
+                    [text]="true"
+                    icon="pi pi-trash"
+                    title="Delete this file"
+                    (onClick)="askDelete(file.file.path)"
+                  />
+                }
+              </span>
+            </li>
+          }
+        </ul>
+      </section>
+    }
+
+    @if (hasInventory() && systems().length === 0 && unknownFiles().length === 0) {
+      <p class="bios__empty">
+        No BIOS files found in this folder, and no known requirement to report. Drop images into the
+        folder or use <strong>Import BIOS</strong>.
+      </p>
+    }
+  </p-dialog>
+}

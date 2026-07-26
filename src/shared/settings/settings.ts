@@ -42,6 +42,12 @@ export interface AppSettings {
    * inside whichever folder this names, so clearing the cache is always safe.
    */
   readonly thumbnailCacheDir?: string;
+  /**
+   * Where the BIOS collection lives (§10.2, task 12.2). Absent means the default
+   * `<root>/BIOS`; an absolute folder overrides it, and may sit **outside** the
+   * library root, since one BIOS set is commonly shared across several libraries.
+   */
+  readonly biosPath?: string;
 }
 
 /** The subset of settings the settings UI edits directly (task 10.1). */
@@ -50,6 +56,8 @@ export interface SettingsPatch {
   readonly scraperRegionChain?: readonly string[];
   /** An empty string clears the override and returns to the default location. */
   readonly thumbnailCacheDir?: string;
+  /** An empty string clears the override and returns to `<root>/BIOS` (§10.2). */
+  readonly biosPath?: string;
 }
 
 export function defaultSettings(): AppSettings {
@@ -75,6 +83,7 @@ export function normaliseSettings(value: unknown): AppSettings {
   ]);
 
   const thumbnailCacheDir = absoluteDirectory(raw['thumbnailCacheDir']);
+  const biosPath = absoluteDirectory(raw['biosPath']);
   return {
     schemaVersion: SETTINGS_SCHEMA_VERSION,
     ...(libraryRoot === undefined ? {} : { libraryRoot }),
@@ -83,6 +92,7 @@ export function normaliseSettings(value: unknown): AppSettings {
     gamelistLocation: normaliseGamelistLocation(raw['gamelistLocation']),
     scraperRegionChain: normaliseRegionChain(raw['scraperRegionChain']),
     ...(thumbnailCacheDir === undefined ? {} : { thumbnailCacheDir }),
+    ...(biosPath === undefined ? {} : { biosPath }),
   };
 }
 
@@ -112,6 +122,7 @@ export function applySettingsPatch(settings: AppSettings, patch: SettingsPatch):
     ...(patch.thumbnailCacheDir === undefined
       ? {}
       : { thumbnailCacheDir: patch.thumbnailCacheDir }),
+    ...(patch.biosPath === undefined ? {} : { biosPath: patch.biosPath }),
   });
 }
 

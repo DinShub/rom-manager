@@ -204,3 +204,5 @@ export const LIBRARY_ROMS_DIRECTORY = 'Roms';
 export const LIBRARY_DATA_DIRECTORY = 'Data';
 export const LIBRARY_GAMELISTS_DIRECTORY = 'gamelists';
 export const GAMELIST_FILE_NAME = 'gamelist.xml';
+/** The default BIOS collection folder — a top-level sibling of the ES-DE tree (§10.2). */
+export const LIBRARY_BIOS_DIRECTORY = 'BIOS';

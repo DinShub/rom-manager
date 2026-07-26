@@ -251,6 +251,40 @@
         </div>
       </section>
 
+      <!-- BIOS folder -------------------------------------------------------- -->
+      <section class="settings__section">
+        <h3 class="settings__heading">BIOS folder</h3>
+        <p class="settings__hint">
+          Where the app looks for BIOS/firmware images to inventory and verify. The default is a
+          <code>BIOS</code> folder in your library root; point it elsewhere to share one set across
+          libraries.
+        </p>
+        @if (biosPath(); as path) {
+          <p class="settings__path" [title]="path">{{ path }}</p>
+        } @else {
+          <p class="settings__path settings__path--muted">Default — the BIOS folder in your library root.</p>
+        }
+        <div class="settings__row settings__row--wrap">
+          <p-button
+            label="Change folder…"
+            icon="pi pi-folder-open"
+            size="small"
+            [outlined]="true"
+            (onClick)="chooseBiosDir()"
+          />
+          @if (biosPath()) {
+            <p-button
+              label="Use default"
+              icon="pi pi-undo"
+              size="small"
+              [text]="true"
+              severity="secondary"
+              (onClick)="useDefaultBiosDir()"
+            />
+          }
+        </div>
+      </section>
+
       <!-- Thumbnails --------------------------------------------------------- -->
       <section class="settings__section">
         <h3 class="settings__heading">Thumbnail cache</h3>

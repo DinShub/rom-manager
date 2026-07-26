@@ -41,6 +41,8 @@ export class LibraryStore {
   readonly orphanMedia = computed(() => this.#index()?.orphans.media ?? []);
   readonly orphanGamelistEntries = computed(() => this.#index()?.orphans.gamelistEntries ?? []);
   readonly warnings = computed(() => this.#index()?.warnings ?? []);
+  /** The BIOS folder inventory (§10.5), or undefined until a BIOS scan has run. */
+  readonly bios = computed(() => this.#index()?.bios);
 
   readonly selectedSystemKey = this.#selectedSystem.asReadonly();
   readonly selectedSystem = computed(() =>

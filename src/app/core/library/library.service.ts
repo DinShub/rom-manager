@@ -11,7 +11,12 @@ import type { LibraryExportPayload } from '../../../shared/ipc/tasks';
 import { describeChanges } from '../../../shared/library/diff';
 import type { LibraryChangeSummary } from '../../../shared/library/diff';
 import { planExport } from '../../../shared/library/export-plan';
-import type { ExportPlan, ExportScope, ExportTarget } from '../../../shared/library/export-plan';
+import type {
+  ExportOptions,
+  ExportPlan,
+  ExportScope,
+  ExportTarget,
+} from '../../../shared/library/export-plan';
 import { planRomOperation } from '../../../shared/library/file-ops';
 import type { RomOperationPlan, RomOperationRequest } from '../../../shared/library/file-ops';
 import type { GamelistLocation } from '../../../shared/library/layout';
@@ -378,9 +383,9 @@ export class LibraryService {
    * game and file counts without a round trip — the plan it shows is the plan
    * that will run.
    */
-  planExport(scope: ExportScope): ExportPlan | undefined {
+  planExport(scope: ExportScope, options: ExportOptions = {}): ExportPlan | undefined {
     const index = this.store.index();
-    return index === undefined ? undefined : planExport(index, scope);
+    return index === undefined ? undefined : planExport(index, scope, options);
   }
 
   /** Native folder picker for a direct-copy export target (§9, task 9.4). */
@@ -414,12 +419,24 @@ export class LibraryService {
    * as the scan flow does — the work runs in the main process, never on the UI
    * thread. `undefined` when no library is open.
    */
-  startExport(scope: ExportScope, target: ExportTarget, overwrite: boolean): TaskRun | undefined {
+  startExport(
+    scope: ExportScope,
+    target: ExportTarget,
+    overwrite: boolean,
+    options: ExportOptions = {},
+  ): TaskRun | undefined {
     const rootPath = this.currentRoot();
     if (rootPath === undefined) {
       return undefined;
     }
-    const payload: LibraryExportPayload = { rootPath, scope, target, overwrite };
+    const payload: LibraryExportPayload = {
+      rootPath,
+      scope,
+      target,
+      overwrite,
+      ...(options.includeBios ? { includeBios: true } : {}),
+      ...(options.includeUnidentifiedBios ? { includeUnidentifiedBios: true } : {}),
+    };
     return this.#tasks.start('library:export', payload);
   }
 

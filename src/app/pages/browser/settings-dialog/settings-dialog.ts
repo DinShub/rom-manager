@@ -11,6 +11,7 @@ import { MEDIA_TYPES } from '../../../../shared/library/media';
 import type { MediaType } from '../../../../shared/library/media';
 import { SELECTABLE_REGIONS } from '../../../../shared/scrape/region';
 import { mediaLabel } from '../../../core/media/media-slots';
+import { BiosService } from '../../../core/bios/bios.service';
 import { IpcService } from '../../../core/ipc/ipc.service';
 import { LibraryService } from '../../../core/library/library.service';
 import { ScraperService } from '../../../core/scrape/scraper.service';
@@ -53,6 +54,7 @@ export class SettingsDialog {
   readonly library = inject(LibraryService);
   readonly #preferences = inject(ViewPreferencesService);
   readonly #scraper = inject(ScraperService);
+  readonly #bios = inject(BiosService);
   readonly #ipc = inject(IpcService);
   readonly #notify = inject(NotificationService);
 
@@ -84,6 +86,9 @@ export class SettingsDialog {
   readonly regions = SELECTABLE_REGIONS;
   readonly regionChain = computed(() => this.settings().scraperRegionChain);
   readonly #selectedRegions = computed(() => new Set(this.regionChain()));
+
+  // --- BIOS folder (§10.2, task 12.2) ----------------------------------------
+  readonly biosPath = computed(() => this.settings().biosPath);
 
   // --- thumbnails (open question Q3) -----------------------------------------
   readonly thumbnailDir = computed(() => this.settings().thumbnailCacheDir);
@@ -212,6 +217,22 @@ export class SettingsDialog {
     // were clicked; the filename's own tags still come first at scrape time.
     const chain = this.regions.map((region) => region.code).filter((c) => selected.has(c));
     await this.library.updateSettings({ scraperRegionChain: chain });
+  }
+
+  // --- BIOS folder actions (§10.2, task 12.2) --------------------------------
+  async chooseBiosDir(): Promise<void> {
+    const path = await this.library.chooseDirectory('Choose the folder that holds your BIOS files');
+    if (path !== undefined && (await this.library.updateSettings({ biosPath: path }))) {
+      this.#bios.rescan(); // scan the newly chosen folder
+      this.#notify.success('BIOS folder changed', 'Rescanning for BIOS files…');
+    }
+  }
+
+  async useDefaultBiosDir(): Promise<void> {
+    if (await this.library.updateSettings({ biosPath: '' })) {
+      this.#bios.rescan();
+      this.#notify.success('BIOS folder back to the default', 'The BIOS folder in the library root.');
+    }
   }
 
   // --- thumbnail actions -----------------------------------------------------

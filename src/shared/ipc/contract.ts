@@ -1,4 +1,6 @@
 import type { IpcError } from './errors';
+import type { BiosInventory } from '../bios/bios-inventory';
+import type { BiosRequirement } from '../bios/bios-table';
 import type { LibraryDiff } from '../library/diff';
 import type { GamelistLocation } from '../library/layout';
 import type { IndexedGame, LibraryIndex } from '../library/library-index';
@@ -177,6 +179,44 @@ export interface ThumbnailCacheClearResult {
   readonly cleared: number;
 }
 
+/** Imports a local file into the BIOS folder under its canonical name (§10.6, task 12.6). */
+export interface BiosImportRequest {
+  readonly rootPath: string;
+  /** The file the user picked, from `bios:choose-file`. */
+  readonly sourcePath: string;
+}
+
+export interface BiosImportResult {
+  /** The table entry the imported file's hash resolved to. */
+  readonly requirement: BiosRequirement;
+  /** Where it landed — `<biosPath>/<canonical name>`. */
+  readonly path: string;
+  /** The refreshed inventory; already patched into the stored index. */
+  readonly inventory: BiosInventory;
+}
+
+/** Places a correctly-named copy of a misnamed BIOS file (§10.6, task 12.6). */
+export interface BiosFixNameRequest {
+  readonly rootPath: string;
+  /** The misnamed file's current path. */
+  readonly path: string;
+  /** Remove the original after copying, rather than keep it (§16.7; default keep). */
+  readonly removeOriginal?: boolean;
+}
+
+/** Deletes an unknown or bad BIOS file (§10.6, task 12.6). */
+export interface BiosDeleteRequest {
+  readonly rootPath: string;
+  readonly path: string;
+}
+
+export interface BiosChangeResult {
+  /** The file written (fix) or removed (delete). */
+  readonly path: string;
+  /** The refreshed inventory; already patched into the stored index. */
+  readonly inventory: BiosInventory;
+}
+
 /** Renderer → main, request/response. */
 export interface IpcContract {
   'app:info': { request: void; response: AppInfo };
@@ -228,6 +268,14 @@ export interface IpcContract {
   'library:delete-rom': { request: DeleteRomRequest; response: RomOperationResult };
   /** Removes chosen orphan media / gamelist entries and patches the index (§8.4). */
   'library:cleanup-orphans': { request: OrphanCleanupRequest; response: OrphanCleanupResult };
+  /** Native open dialog for a BIOS file to import (§10.6, task 12.6). Chooses only. */
+  'bios:choose-file': { request: void; response: ChosenPath };
+  /** Copies a chosen file in under its canonical name; refused if its hash is unknown (§10.6). */
+  'bios:import': { request: BiosImportRequest; response: BiosImportResult };
+  /** Places a correctly-named copy of a misnamed BIOS file and patches the index (§10.6). */
+  'bios:fix-name': { request: BiosFixNameRequest; response: BiosChangeResult };
+  /** Deletes an unknown or bad BIOS file and patches the index (§10.6). */
+  'bios:delete': { request: BiosDeleteRequest; response: BiosChangeResult };
   /** Native folder picker for a direct-copy export target — SD card, device (§9, task 9.4). */
   'export:choose-directory': { request: void; response: ChosenPath };
   /** Native save dialog for a zip export target, seeded with a suggested name (§9, task 9.5). */
@@ -300,6 +348,10 @@ export const IPC_CHANNELS = [
   'library:move-rom',
   'library:delete-rom',
   'library:cleanup-orphans',
+  'bios:choose-file',
+  'bios:import',
+  'bios:fix-name',
+  'bios:delete',
   'export:choose-directory',
   'export:choose-archive',
   'media:open-external',
@@ -333,6 +385,15 @@ export interface LibraryPatchedNotice {
   readonly diff: LibraryDiff;
 }
 
+/**
+ * The BIOS folder changed on disk while the app was open (§10.5, task 12.4).
+ * The renderer answers with a BIOS rescan — the folder is not attributed to a
+ * system, so it rides its own channel rather than `library:changed`.
+ */
+export interface BiosChangedNotice {
+  readonly rootPath: string;
+}
+
 /** A main-process failure the user must be told about (surfaced as a toast). */
 export interface AppErrorNotice {
   readonly error: IpcError;
@@ -348,6 +409,7 @@ export interface IpcEventContract {
   'app:error': AppErrorNotice;
   'library:changed': LibraryChangedNotice;
   'library:patched': LibraryPatchedNotice;
+  'library:bios-changed': BiosChangedNotice;
 }
 
 export type IpcEventChannel = keyof IpcEventContract;
@@ -359,6 +421,7 @@ export const IPC_EVENT_CHANNELS = [
   'app:error',
   'library:changed',
   'library:patched',
+  'library:bios-changed',
 ] as const satisfies readonly IpcEventChannel[];
 
 /**

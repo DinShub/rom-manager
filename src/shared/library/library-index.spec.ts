@@ -1,3 +1,4 @@
+import type { BiosInventory } from '../bios/bios-inventory';
 import { diffIndexes, summariseDiff } from './diff';
 import {
   INDEX_SCHEMA_VERSION,
@@ -412,6 +413,53 @@ describe('parseLibraryIndex (task 3.3)', () => {
     const stored = { ...(JSON.parse(JSON.stringify(index)) as LibraryIndex) };
 
     expect(parseLibraryIndex(stored, `${FIXTURE_ROOT}/`)?.rootPath).toBe(FIXTURE_ROOT);
+  });
+});
+
+describe('BIOS inventory in the index (§10.5, task 12.4)', () => {
+  const inventory: BiosInventory = {
+    biosPath: `${FIXTURE_ROOT}/BIOS`,
+    scannedAt: '2026-07-22T12:00:00.000Z',
+    files: [
+      {
+        path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`,
+        size: 524288,
+        mtimeMs: 5,
+        md5: '490f666e1afb15b7362b406ed1cea246',
+      },
+    ],
+  };
+
+  it('is patched in wholesale, leaving games untouched', async () => {
+    const index = await firstIndex(createFixtureLibrary());
+    const patched = patchIndex(index, { bios: inventory }, 'r2');
+
+    expect(patched.bios).toEqual(inventory);
+    expect(patched.gameCount).toBe(index.gameCount);
+  });
+
+  it('survives a ROM rescan — a scan never touches the BIOS folder', async () => {
+    const fs = createFixtureLibrary();
+    const withBios = patchIndex(await firstIndex(fs), { bios: inventory }, 'r2');
+    const rescanned = mergeScan(withBios, await scan(fs), { revision: 'r3' });
+
+    expect(rescanned.bios).toEqual(inventory);
+  });
+
+  it('is dropped by a rebuild, for the next BIOS scan to rebuild', async () => {
+    const fs = createFixtureLibrary();
+    patchIndex(await firstIndex(fs), { bios: inventory }, 'r2');
+    // A rebuild passes no previous index, so nothing carries over.
+    expect(mergeScan(undefined, await scan(fs), { revision: 'r3' }).bios).toBeUndefined();
+  });
+
+  it('round-trips through the parser, and a mangled section is dropped not fatal', async () => {
+    const index = patchIndex(await firstIndex(createFixtureLibrary()), { bios: inventory }, 'r2');
+    const stored = JSON.parse(JSON.stringify(index)) as Record<string, unknown>;
+
+    expect(parseLibraryIndex(stored, FIXTURE_ROOT)?.bios).toEqual(inventory);
+    // A broken `bios` does not reject the whole index — a BIOS scan rebuilds it.
+    expect(parseLibraryIndex({ ...stored, bios: 'nonsense' }, FIXTURE_ROOT)?.bios).toBeUndefined();
   });
 });
 

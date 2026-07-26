@@ -14,6 +14,7 @@ import type { ScrapeMode } from '../scrape/scrape-merge';
 export const TASK_KINDS = [
   'diagnostics:selftest',
   'library:scan',
+  'library:scan-bios',
   'library:export',
   'library:hash',
   'library:scrape',
@@ -55,6 +56,27 @@ export interface LibraryScanResult {
   readonly diff?: LibraryDiff;
 }
 
+/** Payload for `library:scan-bios` (§10.5, task 12.3) — MD5s the BIOS folder. */
+export interface LibraryBiosScanPayload {
+  readonly rootPath: string;
+}
+
+/** The end-of-run summary of a BIOS scan: what was found and how it identified. */
+export interface LibraryBiosScanResult {
+  readonly biosPath: string;
+  readonly files: number;
+  /** Files freshly MD5'd this run. */
+  readonly hashed: number;
+  /** Files whose hash was reused from the previous inventory (§5.5). */
+  readonly reused: number;
+  readonly present: number;
+  readonly misnamed: number;
+  readonly bad: number;
+  readonly unknown: number;
+  /** Systems whose required BIOS are unsatisfied — the header badge (§10.6). */
+  readonly unsatisfiedSystems: number;
+}
+
 /**
  * Payload for `library:export` (§9). The main process resolves the scope against
  * the persisted index and plans the export itself, so only the scope, the
@@ -65,6 +87,10 @@ export interface LibraryExportPayload {
   readonly scope: ExportScope;
   readonly target: ExportTarget;
   readonly overwrite: boolean;
+  /** Carry the BIOS the exported systems need, so the package is playable (§10.7). */
+  readonly includeBios?: boolean;
+  /** Also carry bad/unknown BIOS files — the explicit override (§10.7). */
+  readonly includeUnidentifiedBios?: boolean;
 }
 
 /** The end-of-run summary (task 9.7): what was written, skipped, and how big. */
@@ -192,6 +218,8 @@ export function taskKindLabel(kind: TaskKind): string {
   switch (kind) {
     case 'library:scan':
       return 'Scanning library';
+    case 'library:scan-bios':
+      return 'Scanning BIOS';
     case 'library:export':
       return 'Exporting';
     case 'library:hash':

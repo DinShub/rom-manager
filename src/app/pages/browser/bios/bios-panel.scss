@@ -1,0 +1,136 @@
+:host {
+  display: contents;
+}
+
+.bios__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.bios__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-text-muted-color);
+}
+
+.bios__toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+}
+
+.bios__intro {
+  margin: 0 0 1rem;
+  color: var(--p-text-muted-color);
+  font-size: 0.85rem;
+}
+
+.bios__system {
+  margin-bottom: 1rem;
+}
+
+.bios__system-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.4rem;
+}
+
+.bios__system-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.bios__entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-border-radius-sm, 6px);
+  overflow: hidden;
+}
+
+.bios__entry {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0.65rem;
+
+  & + & {
+    border-top: 1px solid var(--p-content-border-color);
+  }
+}
+
+.bios__entry-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.bios__entry-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 0 0 auto;
+}
+
+.bios__entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 0 0 auto;
+}
+
+.bios__confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.bios__region {
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--p-text-muted-color);
+}
+
+.bios__size {
+  font-size: 0.78rem;
+  color: var(--p-text-muted-color);
+  font-variant-numeric: tabular-nums;
+}
+
+.bios__flag {
+  font-size: 0.72rem;
+  color: var(--p-text-muted-color);
+}
+
+.bios__note {
+  font-size: 0.78rem;
+  color: var(--p-text-muted-color);
+  font-style: italic;
+}
+
+.bios__note--block {
+  display: block;
+  margin: 0 0 0.5rem;
+  font-style: normal;
+}
+
+.bios__empty {
+  margin: 0;
+  color: var(--p-text-muted-color);
+  font-size: 0.9rem;
+}

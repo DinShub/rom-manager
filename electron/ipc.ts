@@ -22,6 +22,7 @@ import { isLogLevel } from '../src/shared/logging/log-level';
 import { applySettingsPatch, setGamelistLocation } from '../src/shared/settings/settings';
 import type { SettingsPatch } from '../src/shared/settings/settings';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
+import type { BiosStore } from './bios/bios-store';
 import type { GamelistStore } from './library/gamelist-store';
 import type { IndexStore } from './library/index-store';
 import type { MediaFileStore } from './library/media-file-store';
@@ -141,6 +142,7 @@ export interface IpcDependencies {
   readonly gamelists: GamelistStore;
   readonly mediaFiles: MediaFileStore;
   readonly romFiles: RomFileStore;
+  readonly bios: BiosStore;
   readonly scrape: ScrapeStore;
   readonly thumbnails: ThumbnailCache;
   /** The default thumbnail-cache base folder, when the setting names no other (10.1). */
@@ -160,6 +162,7 @@ export function registerIpcHandlers({
   gamelists,
   mediaFiles,
   romFiles,
+  bios,
   scrape,
   thumbnails,
   userDataPath,
@@ -233,7 +236,9 @@ export function registerIpcHandlers({
     if ('thumbnailCacheDir' in patch) {
       thumbnails.setBaseDir(next.thumbnailCacheDir ?? userDataPath);
     }
-    if ('watchLibrary' in patch) {
+    // Both toggling watching and moving the BIOS folder change what the watcher
+    // should be watching, so both re-evaluate it (task 12.4).
+    if ('watchLibrary' in patch || 'biosPath' in patch) {
       onWatchSettingChanged();
     }
     return next;
@@ -480,6 +485,67 @@ export function registerIpcHandlers({
           )
         : [],
     });
+  });
+
+  handle(logger, 'bios:choose-file', async (_request, event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose a BIOS file to import',
+      buttonLabel: 'Import',
+      properties: ['openFile'],
+      filters: [
+        { name: 'BIOS images', extensions: ['bin', 'rom', 'img', 'bios'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'bios:import', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      typeof request.sourcePath !== 'string'
+    ) {
+      throw invalidRequest('bios:import requires a rootPath and sourcePath.');
+    }
+    // The store hashes the file, refuses it if no known BIOS matches, copies it
+    // in under the canonical name, then patches the index and announces it.
+    return bios.import({ rootPath: request.rootPath, sourcePath: request.sourcePath });
+  });
+
+  handle(logger, 'bios:fix-name', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      typeof request.path !== 'string'
+    ) {
+      throw invalidRequest('bios:fix-name requires a rootPath and path.');
+    }
+    return bios.fixName({
+      rootPath: request.rootPath,
+      path: request.path,
+      ...(request.removeOriginal === true ? { removeOriginal: true } : {}),
+    });
+  });
+
+  handle(logger, 'bios:delete', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      typeof request.path !== 'string'
+    ) {
+      throw invalidRequest('bios:delete requires a rootPath and path.');
+    }
+    return bios.delete({ rootPath: request.rootPath, path: request.path });
   });
 
   handle(logger, 'export:choose-directory', async (_request, event) => {

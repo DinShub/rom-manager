@@ -130,6 +130,25 @@ describe('thumbnailCacheDir (task 10.1)', () => {
   });
 });
 
+describe('biosPath (task 12.2)', () => {
+  it('is absent by default', () => {
+    expect(defaultSettings().biosPath).toBeUndefined();
+  });
+
+  it('keeps an absolute folder — inside or outside the library root — and drops the rest', () => {
+    expect(normaliseSettings({ biosPath: 'E:\\Shared\\BIOS' }).biosPath).toBe('E:\\Shared\\BIOS');
+    for (const bad of ['', '   ', 'BIOS', 42, null]) {
+      expect(normaliseSettings({ biosPath: bad }).biosPath).toBeUndefined();
+    }
+  });
+
+  it('applies and clears through applySettingsPatch, like the other path settings', () => {
+    const set = applySettingsPatch(defaultSettings(), { biosPath: 'E:\\Shared\\BIOS' });
+    expect(set.biosPath).toBe('E:\\Shared\\BIOS');
+    expect(applySettingsPatch(set, { biosPath: '' }).biosPath).toBeUndefined();
+  });
+});
+
 describe('applySettingsPatch (task 10.1)', () => {
   it('changes only the fields the patch names', () => {
     const before = { ...defaultSettings(), libraryRoot: 'D:\\Lib', recentRoots: ['D:\\Lib'] };

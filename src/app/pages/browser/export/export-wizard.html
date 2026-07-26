@@ -134,6 +134,22 @@
           <small>Otherwise files that already exist are skipped.</small>
         </label>
       </div>
+
+      @if (hasBios()) {
+        <div class="export__option export__option--inline">
+          <p-checkbox
+            inputId="export-bios"
+            [binary]="true"
+            [ngModel]="includeBios()"
+            (ngModelChange)="setIncludeBios($event)"
+            [disabled]="running()"
+          />
+          <label for="export-bios" class="export__option-label">
+            Include BIOS
+            <small>The identified BIOS the exported systems need, so the package is playable.</small>
+          </label>
+        </div>
+      }
     </section>
 
     <!-- Preview (task 9.1) -->
@@ -142,6 +158,9 @@
         <p class="export__preview">
           <p-tag severity="info" [value]="plan.games + (plan.games === 1 ? ' game' : ' games')" />
           <span>{{ plan.files.length }} files across {{ plan.systems.length }} systems</span>
+          @if (plan.biosFiles > 0) {
+            <p-tag severity="secondary" [value]="plan.biosFiles + ' BIOS'" />
+          }
           @if (plan.romBytes > 0) {
             <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
           }

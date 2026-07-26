@@ -1,3 +1,5 @@
+import { parseBiosInventory } from '../bios/bios-inventory';
+import type { BiosInventory } from '../bios/bios-inventory';
 import { isMediaType } from './media';
 import type { MediaType } from './media';
 import { isScanWarningCode } from './model';
@@ -27,8 +29,11 @@ import { compareNames, pathKey } from './paths';
  * Bumped whenever the shape below changes incompatibly. An index written by an
  * older version is discarded rather than migrated — a rescan is cheap, and a
  * half-understood index is worse than no index (§5.4).
+ *
+ * **3** adds the `bios` section (§10.5, task 12.4): a bump invalidates every
+ * stored index, so the next start rebuilds and picks the new shape up.
  */
-export const INDEX_SCHEMA_VERSION = 2;
+export const INDEX_SCHEMA_VERSION = 3;
 
 /** Sub-directory of `userData` holding one index per library root (§5.1). */
 export const INDEX_DIRECTORY_NAME = 'indexes';
@@ -59,6 +64,12 @@ export interface LibraryIndex {
   readonly mediaOnlySystems: readonly MediaOnlySystem[];
   readonly orphans: LibraryOrphans;
   readonly warnings: readonly ScanWarning[];
+  /**
+   * The BIOS folder inventory (§10.5, task 12.4). Absent until a BIOS scan has
+   * run; carried across a ROM rescan untouched, since a ROM scan never looks at
+   * it, and replaced wholesale by a BIOS scan or a `BiosStore` write.
+   */
+  readonly bios?: BiosInventory;
 }
 
 /**
@@ -208,6 +219,10 @@ export function mergeScan(
         : []),
       ...scan.warnings,
     ],
+    // A ROM scan never touches the BIOS folder, so its inventory is carried
+    // forward as-is; a rebuild (no previous) drops it for the next BIOS scan to
+    // rebuild (§10.5, task 12.4).
+    ...(previous?.bios === undefined ? {} : { bios: previous.bios }),
   });
 }
 
@@ -222,6 +237,8 @@ export interface IndexPatch {
   readonly removeOrphanMedia?: readonly string[];
   /** Orphan gamelist entries removed by a cleanup, by system + basename (task 8.6). */
   readonly removeOrphanGamelistEntries?: readonly OrphanEntryRef[];
+  /** The new BIOS inventory after a BIOS scan or a `BiosStore` write (task 12.4). */
+  readonly bios?: BiosInventory;
 }
 
 /** Identifies an orphan gamelist entry within its system. */
@@ -290,6 +307,9 @@ export function patchIndex(index: LibraryIndex, patch: IndexPatch, revision: str
     systems: [...systems.values()],
     games,
     orphans: patchOrphans(index.orphans, patch),
+    // A BIOS scan or a BIOS-file write hands over a whole new inventory; every
+    // other patch leaves the section untouched (carried by `...index`).
+    ...(patch.bios === undefined ? {} : { bios: patch.bios }),
   });
 }
 
@@ -344,6 +364,9 @@ export function parseLibraryIndex(value: unknown, rootPath?: string): LibraryInd
   }
 
   const orphans = isRecord(value['orphans']) ? value['orphans'] : {};
+  // A `bios` section that does not parse is dropped, not fatal — a BIOS scan
+  // simply rebuilds it. The rest of the index is still perfectly usable.
+  const bios = parseBiosInventory(value['bios']);
   return finalise({
     schemaVersion: INDEX_SCHEMA_VERSION,
     rootPath: indexRoot,
@@ -359,6 +382,7 @@ export function parseLibraryIndex(value: unknown, rootPath?: string): LibraryInd
       gamelistEntries: parseArray(orphans['gamelistEntries'], parseOrphanGamelistEntry) ?? [],
     },
     warnings: parseArray(value['warnings'], parseWarning) ?? [],
+    ...(bios === undefined ? {} : { bios }),
   });
 }
 

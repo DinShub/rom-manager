@@ -47,7 +47,10 @@ export function createExportRunner(
       throw fail('not-found', `${rootPath} has no library index; rescan before exporting.`);
     }
 
-    const plan = planExport(index, scope);
+    const plan = planExport(index, scope, {
+      includeBios: payload?.includeBios === true,
+      includeUnidentifiedBios: payload?.includeUnidentifiedBios === true,
+    });
     if (plan.games === 0) {
       throw invalid('Nothing to export — the chosen scope contains no games.');
     }

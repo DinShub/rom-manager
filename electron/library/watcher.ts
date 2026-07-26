@@ -32,6 +32,13 @@ export interface LibraryWatcherOptions {
   readonly logger: Logger;
   /** `systems` is empty when the change is too broad to attribute (see above). */
   readonly onChange: (systems: readonly string[]) => void;
+  /**
+   * The resolved BIOS folder to watch beside the library (§10.5, task 12.4). It
+   * is not attributed to a system, so its changes fire {@link onBiosChange}
+   * rather than {@link onChange}; may sit outside the library root.
+   */
+  readonly biosPath?: string;
+  readonly onBiosChange?: () => void;
   readonly debounceMs?: number;
 }
 
@@ -49,6 +56,7 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
   const pending = new Set<string>();
 
   let timer: NodeJS.Timeout | undefined;
+  let biosTimer: NodeJS.Timeout | undefined;
   let overflowed = false;
   let closed = false;
 
@@ -109,6 +117,49 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
     }
   }
 
+  // The BIOS folder is watched on its own: it is not attributed to a system,
+  // and it may live outside the library root (§10.2). A burst there collapses
+  // into one BIOS rescan, the same debounce discipline as the rest.
+  if (options.biosPath !== undefined && options.onBiosChange !== undefined) {
+    const onBiosChange = options.onBiosChange;
+    const flushBios = (): void => {
+      biosTimer = undefined;
+      if (!closed) {
+        log.debug('BIOS folder changed on disk', { biosPath: options.biosPath });
+        onBiosChange();
+      }
+    };
+    const recordBios = (name: string | null): void => {
+      if (closed || (name !== null && isTemporary(name))) {
+        return;
+      }
+      if (biosTimer !== undefined) {
+        clearTimeout(biosTimer);
+      }
+      biosTimer = setTimeout(flushBios, debounceMs);
+      biosTimer.unref?.();
+    };
+    try {
+      const watcher = watch(options.biosPath, { recursive: true, persistent: false }, (_event, name) =>
+        recordBios(typeof name === 'string' ? name : null),
+      );
+      watcher.on('error', (cause) => {
+        log.warn('Stopped watching the BIOS folder', {
+          target: options.biosPath,
+          cause: String(cause),
+        });
+        watcher.close();
+      });
+      watchers.push(watcher);
+    } catch (cause) {
+      // An absent BIOS folder is normal (created on demand) — not worth a warning.
+      log.debug('Could not watch the BIOS folder', {
+        target: options.biosPath,
+        cause: String(cause),
+      });
+    }
+  }
+
   log.info(
     watchers.length > 0 ? 'Watching the library for changes' : 'Library watching unavailable',
     {
@@ -122,10 +173,13 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
     active: watchers.length > 0,
     close: (): void => {
       closed = true;
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
+      for (const pending of [timer, biosTimer]) {
+        if (pending !== undefined) {
+          clearTimeout(pending);
+        }
       }
+      timer = undefined;
+      biosTimer = undefined;
       for (const watcher of watchers.splice(0)) {
         watcher.close();
       }

@@ -62,7 +62,11 @@ export class ExportWizard {
   readonly targetKind = signal<TargetKind>('folder');
   readonly destination = signal<string | undefined>(undefined);
   readonly overwrite = signal(false);
+  readonly includeBios = signal(false);
   readonly choosing = signal(false);
+
+  /** BIOS can be carried only when the folder holds some (§10.7). */
+  readonly hasBios = computed(() => (this.#store.bios()?.files.length ?? 0) > 0);
 
   /** The active export run, or the last finished one while its summary shows. */
   readonly run = signal<TaskRun | undefined>(undefined);
@@ -108,7 +112,9 @@ export class ExportWizard {
   /** The live preview of what would be exported (task 9.1). */
   readonly plan = computed(() => {
     const scope = this.scope();
-    return scope === undefined ? undefined : this.#library.planExport(scope);
+    return scope === undefined
+      ? undefined
+      : this.#library.planExport(scope, { includeBios: this.includeBios() });
   });
 
   // --- Run state, derived from the task ---------------------------------------
@@ -158,6 +164,8 @@ export class ExportWizard {
     this.targetKind.set('folder');
     this.destination.set(undefined);
     this.overwrite.set(false);
+    // Default the BIOS toggle on when there is a BIOS folder to draw from (§10.7).
+    this.includeBios.set(this.hasBios());
     this.run.set(undefined);
     this.open.set(true);
   }
@@ -195,6 +203,11 @@ export class ExportWizard {
     this.#reset();
   }
 
+  setIncludeBios(value: boolean): void {
+    this.includeBios.set(value);
+    this.#reset();
+  }
+
   async chooseDestination(): Promise<void> {
     this.choosing.set(true);
     try {
@@ -221,6 +234,7 @@ export class ExportWizard {
       scope,
       { kind: this.targetKind(), path },
       this.overwrite(),
+      { includeBios: this.includeBios() },
     );
     if (run !== undefined) {
       this.run.set(run);

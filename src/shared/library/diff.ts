@@ -1,3 +1,4 @@
+import type { BiosInventory } from '../bios/bios-inventory';
 import { gameKey } from './library-index';
 import type { GameRef, IndexedGame, LibraryIndex } from './library-index';
 import type { LibraryOrphans, MediaOnlySystem, ScanWarning, SystemEntry } from './model';
@@ -33,6 +34,8 @@ export interface LibraryDiff {
   readonly mediaOnlySystems?: readonly MediaOnlySystem[];
   readonly orphans?: LibraryOrphans;
   readonly warnings?: readonly ScanWarning[];
+  /** The BIOS inventory, replaced wholesale when a BIOS scan or write changed it. */
+  readonly bios?: BiosInventory;
 }
 
 /** The counts behind "+3 games, −1 removed" (task 3.7). */
@@ -106,6 +109,7 @@ export function diffIndexes(previous: LibraryIndex, next: LibraryIndex): Library
     ...whenChanged('mediaOnlySystems', previous.mediaOnlySystems, next.mediaOnlySystems),
     ...whenChanged('orphans', previous.orphans, next.orphans),
     ...whenChanged('warnings', previous.warnings, next.warnings),
+    ...whenChanged('bios', previous.bios, next.bios),
   };
 }
 
@@ -166,6 +170,7 @@ export function applyDiff(index: LibraryIndex, diff: LibraryDiff): LibraryIndex 
     mediaOnlySystems: diff.mediaOnlySystems ?? index.mediaOnlySystems,
     orphans: diff.orphans ?? index.orphans,
     warnings: diff.warnings ?? index.warnings,
+    bios: diff.bios ?? index.bios,
   };
 }
 

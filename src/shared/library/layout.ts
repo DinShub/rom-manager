@@ -1,6 +1,7 @@
 import type { LibraryFs } from './fs';
 import {
   GAMELIST_FILE_NAME,
+  LIBRARY_BIOS_DIRECTORY,
   LIBRARY_DATA_DIRECTORY,
   LIBRARY_GAMELISTS_DIRECTORY,
   LIBRARY_ROMS_DIRECTORY,
@@ -73,6 +74,18 @@ export function normaliseGamelistLocation(value: unknown): GamelistLocation {
 
   const path = typeof raw['path'] === 'string' ? raw['path'].trim() : '';
   return path === '' || !isAbsolutePath(path) ? DEFAULT_GAMELIST_LOCATION : { mode, path };
+}
+
+/**
+ * The BIOS folder to scan (§10.2, task 12.2): the configured `biosPath` when set,
+ * otherwise `<root>/BIOS`. The setting is already normalised to an absolute path
+ * (or absent) upstream, so a non-empty value is used as-is — it may sit outside
+ * the library root, since one BIOS set is often shared across libraries.
+ */
+export function biosDirectoryFor(fs: LibraryFs, rootPath: string, biosPath?: string): string {
+  return biosPath !== undefined && biosPath.trim() !== ''
+    ? biosPath
+    : fs.join(rootPath, LIBRARY_BIOS_DIRECTORY);
 }
 
 export function libraryLayout(fs: LibraryFs, rootPath: string): LibraryLayout {

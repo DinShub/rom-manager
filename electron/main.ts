@@ -4,8 +4,10 @@ import path from 'node:path';
 
 import { toIpcError } from '../src/shared/ipc/errors';
 import type { LibraryDiff } from '../src/shared/library/diff';
+import { biosDirectoryFor } from '../src/shared/library/layout';
 import { samePath } from '../src/shared/library/paths';
 import { broadcast, notifyError, registerIpcHandlers } from './ipc';
+import { BiosStore } from './bios/bios-store';
 import { GamelistStore } from './library/gamelist-store';
 import { IndexStore } from './library/index-store';
 import { MediaFileStore } from './library/media-file-store';
@@ -113,12 +115,17 @@ async function startWatching(rootPath: string, settings: SettingsStore): Promise
   watcher?.close();
   watcher = undefined;
 
-  if (!(await settings.read()).watchLibrary) {
+  const current = await settings.read();
+  if (!current.watchLibrary) {
     return;
   }
   watcher = watchLibrary(rootPath, {
     logger,
     onChange: (systems) => broadcast('library:changed', { rootPath, systems }),
+    // Watch the BIOS folder too (§10.5): a file dropped in shows in the coverage
+    // view within the debounce window, with no reload (task 12.4).
+    biosPath: biosDirectoryFor(nodeLibraryFs, rootPath, current.biosPath),
+    onBiosChange: () => broadcast('library:bios-changed', { rootPath }),
   });
 }
 
@@ -173,6 +180,7 @@ function bootstrap(): void {
   const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   const mediaFiles = new MediaFileStore(indexes, logger, onPatched);
   const romFiles = new RomFileStore(nodeLibraryFs, indexes, settings, logger, onPatched);
+  const bios = new BiosStore(nodeLibraryFs, indexes, settings, logger, onPatched);
 
   // The ScreenScraper HTTP surface (§7). `net.fetch` uses Electron's own network
   // stack — system proxy, certificates — which is what a desktop app wants for an
@@ -199,6 +207,7 @@ function bootstrap(): void {
     settings,
     appVersion: () => app.getVersion(),
     onPatched,
+    bios,
     scrape: { credentials, client: scraperClient, store: scrape },
   });
   registerIpcHandlers({
@@ -210,6 +219,7 @@ function bootstrap(): void {
     gamelists,
     mediaFiles,
     romFiles,
+    bios,
     scrape,
     thumbnails,
     userDataPath,
