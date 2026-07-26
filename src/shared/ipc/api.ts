@@ -23,9 +23,15 @@ export interface RomManagerApi {
     channel: C,
     listener: (payload: IpcEventPayload<C>) => void,
   ): () => void;
+  /**
+   * The absolute path of a dropped/selected `File`, for drag-and-drop import
+   * (§8.5.1, task 14.7). Uses Electron `webUtils.getPathForFile`, the only way
+   * to recover a path under `contextIsolation`; `undefined` if unavailable.
+   */
+  pathForFile(file: File): string | undefined;
 }
 
-export const BRIDGE_VERSION = 1;
+export const BRIDGE_VERSION = 2;
 
 /** Property name of the bridge on `window`. */
 export const BRIDGE_KEY = 'romManager';

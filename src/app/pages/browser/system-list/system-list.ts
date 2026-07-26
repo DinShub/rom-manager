@@ -36,6 +36,8 @@ export class SystemList {
 
   /** Arrow-right off the list hands focus to the grid (task 5.17). */
   readonly exitRight = output<void>();
+  /** "Add to this system" — pre-resolves an import to this system (task 14.7). */
+  readonly addToSystem = output<string>();
 
   readonly rowRefs = viewChildren<ElementRef<HTMLElement>>('row');
 
@@ -80,6 +82,11 @@ export class SystemList {
   rescanSystem(system: SystemEntry, event: Event): void {
     event.stopPropagation();
     this.#library.rescanSystem(system.key);
+  }
+
+  addTo(system: SystemEntry, event: Event): void {
+    event.stopPropagation();
+    this.addToSystem.emit(system.key);
   }
 
   onKeydown(event: KeyboardEvent, index: number): void {

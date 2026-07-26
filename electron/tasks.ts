@@ -10,6 +10,8 @@ import type { BiosStore } from './bios/bios-store';
 import { createPrepareLaunchRunner } from './launch/launch-task';
 import type { LaunchStore } from './launch/launch-store';
 import { createExportRunner } from './library/export-task';
+import { createImportRunner } from './library/import-task';
+import type { ImportStore } from './library/import-store';
 import type { IndexStore } from './library/index-store';
 import { createScanRunner } from './library/scan-task';
 import type { Logger } from './logger';
@@ -29,6 +31,7 @@ export interface TaskManagerDeps {
   /** Broadcasts an index patch a task made (hash, scrape) to the renderer. */
   readonly onPatched: (rootPath: string, diff: LibraryDiff) => void;
   readonly bios: BiosStore;
+  readonly imports: ImportStore;
   readonly launch: LaunchStore;
   readonly scrape: {
     readonly credentials: CredentialsStore;
@@ -43,7 +46,8 @@ export interface TaskManagerDeps {
  * exercises the start → progress → cancel path end to end.
  */
 export function createTaskManager(deps: TaskManagerDeps): TaskManager {
-  const { logger, fs, indexes, settings, appVersion, onPatched, bios, launch, scrape } = deps;
+  const { logger, fs, indexes, settings, appVersion, onPatched, bios, imports, launch, scrape } =
+    deps;
   const taskLog = logger.child('task');
 
   const manager = new TaskManager({
@@ -64,6 +68,7 @@ export function createTaskManager(deps: TaskManagerDeps): TaskManager {
   manager.register('library:scan-bios', createBiosScanRunner(bios));
   manager.register('library:prepare-launch', createPrepareLaunchRunner(launch));
   manager.register('library:export', createExportRunner(fs, logger, indexes, settings));
+  manager.register('library:import', createImportRunner(imports));
   manager.register('library:hash', createHashRunner(logger, indexes, onPatched));
   manager.register(
     'library:scrape',

@@ -50,6 +50,11 @@ Thumbs.db
 # Electron packaging output
 /release
 
+# Bundled 7-Zip console binaries (redistributable but large/version-specific,
+# added per build machine — §8.5.2, task 14.1). The README is kept.
+/resources/7-Zip/*
+!/resources/7-Zip/README.md
+
 # PrimeNG license key — never commit
 /primeng-license.local
 /src/generated

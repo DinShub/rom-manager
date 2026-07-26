@@ -41,6 +41,13 @@
       "!node_modules/**/*"
     ],
     "asar": true,
+    "extraResources": [
+      {
+        "from": "resources/7-Zip",
+        "to": "7-Zip",
+        "filter": ["7z.exe", "7z.dll"]
+      }
+    ],
     "win": {
       "icon": "build/icon.ico",
       "target": [

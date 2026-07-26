@@ -13,6 +13,7 @@ import { ipcFail, ipcOk, toIpcError } from '../src/shared/ipc/errors';
 import type { IpcError, IpcResult } from '../src/shared/ipc/errors';
 import { isTaskKind } from '../src/shared/ipc/tasks';
 import type { LibraryWriteFs } from '../src/shared/library/fs';
+import { importableExtensions } from '../src/shared/library/import-plan';
 import { findGame } from '../src/shared/library/library-index';
 import type { IndexPatch } from '../src/shared/library/library-index';
 import { MEDIA_EXTENSIONS, isMediaType } from '../src/shared/library/media';
@@ -30,6 +31,8 @@ import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { BiosStore } from './bios/bios-store';
 import type { LaunchStore } from './launch/launch-store';
 import type { GamelistStore } from './library/gamelist-store';
+import { isCollisionMode, normaliseImportOverrides } from './library/import-store';
+import type { ImportStore } from './library/import-store';
 import type { IndexStore } from './library/index-store';
 import type { MediaFileStore } from './library/media-file-store';
 import type { RomFileStore } from './library/rom-file-store';
@@ -148,6 +151,7 @@ export interface IpcDependencies {
   readonly gamelists: GamelistStore;
   readonly mediaFiles: MediaFileStore;
   readonly romFiles: RomFileStore;
+  readonly imports: ImportStore;
   readonly bios: BiosStore;
   readonly launch: LaunchStore;
   readonly scrape: ScrapeStore;
@@ -169,6 +173,7 @@ export function registerIpcHandlers({
   gamelists,
   mediaFiles,
   romFiles,
+  imports,
   bios,
   launch,
   scrape,
@@ -493,6 +498,65 @@ export function registerIpcHandlers({
           )
         : [],
     });
+  });
+
+  handle(logger, 'library:choose-import', async (_request, event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose ROMs or archives to import',
+      buttonLabel: 'Add these',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'ROMs & archives', extensions: importableExtensions() },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    return result.canceled ? { paths: [] } : { paths: result.filePaths };
+  });
+
+  handle(logger, 'library:choose-import-folder', async (_request, event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose a folder of ROMs to import',
+      buttonLabel: 'Add this folder',
+      properties: ['openDirectory'],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'library:plan-import', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      !Array.isArray(request.paths)
+    ) {
+      throw invalidRequest('library:plan-import requires a rootPath and paths.');
+    }
+    const paths = request.paths.filter((path): path is string => typeof path === 'string');
+    if (paths.length === 0) {
+      throw invalidRequest('library:plan-import needs at least one file or folder.');
+    }
+    // The store lists each archive and runs the same pure planner the renderer
+    // will show — no bytes are touched, only peeked.
+    const plan = await imports.plan({
+      rootPath: request.rootPath,
+      paths,
+      overrides: normaliseImportOverrides(request.overrides),
+      ...(isCollisionMode(request.defaultCollision)
+        ? { defaultCollision: request.defaultCollision }
+        : {}),
+    });
+    return { plan };
   });
 
   handle(logger, 'bios:choose-file', async (_request, event) => {

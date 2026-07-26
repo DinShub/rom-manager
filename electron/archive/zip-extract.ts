@@ -97,7 +97,7 @@ function safeJoin(destDir: string, name: string): string {
 }
 
 /** A random-access {@link ByteReader} over an open file handle (see `rom-hasher`). */
-function fileByteReader(handle: Awaited<ReturnType<typeof open>>, size: number): ByteReader {
+export function fileByteReader(handle: Awaited<ReturnType<typeof open>>, size: number): ByteReader {
   return {
     size,
     read: async (offset, length) => {

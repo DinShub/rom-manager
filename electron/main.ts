@@ -11,6 +11,7 @@ import { BiosStore } from './bios/bios-store';
 import { LaunchStore } from './launch/launch-store';
 import { RetroArchInstaller } from './launch/retroarch-install';
 import { GamelistStore } from './library/gamelist-store';
+import { ImportStore } from './library/import-store';
 import { IndexStore } from './library/index-store';
 import { MediaFileStore } from './library/media-file-store';
 import { RomFileStore } from './library/rom-file-store';
@@ -183,6 +184,7 @@ function bootstrap(): void {
   const gamelists = new GamelistStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   const mediaFiles = new MediaFileStore(indexes, logger, onPatched);
   const romFiles = new RomFileStore(nodeLibraryFs, indexes, settings, logger, onPatched);
+  const imports = new ImportStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   const bios = new BiosStore(nodeLibraryFs, indexes, settings, logger, onPatched);
 
   // Game launching (§11). `net.fetch` (Electron's own network stack) streams the
@@ -231,6 +233,7 @@ function bootstrap(): void {
     appVersion: () => app.getVersion(),
     onPatched,
     bios,
+    imports,
     launch,
     scrape: { credentials, client: scraperClient, store: scrape },
   });
@@ -243,6 +246,7 @@ function bootstrap(): void {
     gamelists,
     mediaFiles,
     romFiles,
+    imports,
     bios,
     launch,
     scrape,

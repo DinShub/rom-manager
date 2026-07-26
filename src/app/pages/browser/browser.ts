@@ -8,6 +8,7 @@ import { LibraryStore } from '../../core/library/library-store';
 import { ScraperService } from '../../core/scrape/scraper.service';
 import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
 import { AboutDialog } from './about-dialog/about-dialog';
+import { AddGames } from './add-games/add-games';
 import { BiosPanel } from './bios/bios-panel';
 import { DetailsPane } from './details-pane/details-pane';
 import { ExportWizard } from './export/export-wizard';
@@ -34,6 +35,7 @@ import { SystemList } from './system-list/system-list';
   selector: 'app-browser',
   imports: [
     AboutDialog,
+    AddGames,
     BiosPanel,
     ButtonModule,
     DetailsPane,
@@ -62,6 +64,7 @@ export default class Browser {
 
   readonly grid = viewChild<GameGrid>(GameGrid);
   readonly systemList = viewChild<SystemList>(SystemList);
+  readonly addGames = viewChild<AddGames>(AddGames);
 
   constructor() {
     // §5.4: read settings, render the stored index, then rescan behind it. Safe
@@ -132,5 +135,25 @@ export default class Browser {
 
   cancel(): void {
     this.library.cancelScan();
+  }
+
+  /** Allows a ROM drag onto the grid to become an import (task 14.7). */
+  onPanesDragOver(event: DragEvent): void {
+    if (event.dataTransfer?.types.includes('Files') === true) {
+      event.preventDefault();
+    }
+  }
+
+  onPanesDrop(event: DragEvent): void {
+    if (event.dataTransfer?.types.includes('Files') !== true) {
+      return;
+    }
+    event.preventDefault();
+    this.addGames()?.handleDrop(event);
+  }
+
+  /** The per-system "Add to this system" shortcut opens the dialog pre-resolved. */
+  openAddForSystem(system: string): void {
+    this.addGames()?.showForSystem(system);
   }
 }

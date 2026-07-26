@@ -56,6 +56,15 @@ export class IpcService implements OnDestroy {
     return result.value;
   }
 
+  /**
+   * The absolute path of a dropped/selected file, for drag-and-drop import
+   * (task 14.7). Only the preload bridge can recover it under `contextIsolation`;
+   * `undefined` outside Electron or when the path is unavailable.
+   */
+  pathForFile(file: File): string | undefined {
+    return this.#api?.pathForFile(file);
+  }
+
   /** Push-channel stream, re-entered into the Angular zone. */
   observe<C extends IpcEventChannel>(channel: C): Observable<IpcEventPayload<C>> {
     return new Observable<IpcEventPayload<C>>((subscriber) => {

@@ -83,7 +83,7 @@
 
 /* Hidden until the row is hovered or focused, so it does not compete with the
    name for attention on every one of dozens of rows. */
-.systems__rescan {
+.systems__action {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -109,7 +109,7 @@
   }
 }
 
-.systems__row:hover .systems__rescan,
-.systems__row:focus-visible .systems__rescan {
+.systems__row:hover .systems__action,
+.systems__row:focus-visible .systems__action {
   opacity: 1;
 }

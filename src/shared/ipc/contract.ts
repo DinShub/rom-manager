@@ -10,6 +10,7 @@ import type {
 } from '../launch/launch-ipc';
 import type { LaunchSettingsPatch } from '../launch/launch-settings';
 import type { LibraryDiff } from '../library/diff';
+import type { CollisionMode, ImportOverride, ImportPlan } from '../library/import-plan';
 import type { GamelistLocation } from '../library/layout';
 import type { IndexedGame, LibraryIndex } from '../library/library-index';
 import type { MediaType } from '../library/media';
@@ -52,6 +53,25 @@ export interface AppInfo {
 /** Result of the native folder picker; `path` is absent when cancelled. */
 export interface ChosenPath {
   readonly path?: string;
+}
+
+/** Result of the multi-select import picker; empty when cancelled (§8.5.1, task 14.7). */
+export interface ChosenPaths {
+  readonly paths: readonly string[];
+}
+
+/** Peek the chosen files/folders and preview the import plan (§8.5, task 14.7). */
+export interface ImportPlanRequest {
+  readonly rootPath: string;
+  /** Files and folders the user chose; folders are recursed. */
+  readonly paths: readonly string[];
+  /** Per-source target-system / collision decisions made in the preview. */
+  readonly overrides?: readonly ImportOverride[];
+  readonly defaultCollision?: CollisionMode;
+}
+
+export interface ImportPlanResult {
+  readonly plan: ImportPlan;
 }
 
 /** A library opened successfully, with the settings that change implied. */
@@ -276,6 +296,12 @@ export interface IpcContract {
   'library:delete-rom': { request: DeleteRomRequest; response: RomOperationResult };
   /** Removes chosen orphan media / gamelist entries and patches the index (§8.4). */
   'library:cleanup-orphans': { request: OrphanCleanupRequest; response: OrphanCleanupResult };
+  /** Multi-select native picker for ROMs/archives to import (§8.5.1, task 14.7). */
+  'library:choose-import': { request: void; response: ChosenPaths };
+  /** Native folder picker for a folder of ROMs to import, recursed (§8.5.1). */
+  'library:choose-import-folder': { request: void; response: ChosenPath };
+  /** Peeks the chosen files and returns the import plan for the preview (§8.5). */
+  'library:plan-import': { request: ImportPlanRequest; response: ImportPlanResult };
   /** Native open dialog for a BIOS file to import (§10.6, task 12.6). Chooses only. */
   'bios:choose-file': { request: void; response: ChosenPath };
   /** Copies a chosen file in under its canonical name; refused if its hash is unknown (§10.6). */
@@ -368,6 +394,9 @@ export const IPC_CHANNELS = [
   'library:move-rom',
   'library:delete-rom',
   'library:cleanup-orphans',
+  'library:choose-import',
+  'library:choose-import-folder',
+  'library:plan-import',
   'bios:choose-file',
   'bios:import',
   'bios:fix-name',

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { sevenZipExtractArgs, tarExtractArgs } from '../../src/shared/archive/seven-zip-args';
+import { sevenZipExtractArgs, sevenZipListArgs, tarExtractArgs } from '../../src/shared/archive/seven-zip-args';
 import type { Logger } from '../logger';
 
 /**
@@ -91,35 +91,106 @@ const tarPlan = (archivePath: string, destDir: string): ExtractPlan => ({
   cwd: destDir,
 });
 
-/** The extractors to try, best first. */
-function resolveExtractors(): Extractor[] {
-  const list: Extractor[] = [];
+interface SevenZipConsole {
+  readonly label: string;
+  readonly exe: string;
+  /** An absolute path that must exist to be tried; a bare command is tried via PATH. */
+  readonly requireFile?: boolean;
+}
+
+/**
+ * The 7-Zip console candidates, best first — a caller override, the copy the app
+ * bundles (task 14.1, `extraResources` → `resources/7-Zip`), a dev copy in the
+ * source tree, then `7z`/`7za` on PATH. Shared by extraction and by import's
+ * `.7z`/`.rar` listing, so both discover the same binary.
+ */
+export function sevenZipConsoles(): SevenZipConsole[] {
+  const list: SevenZipConsole[] = [];
   const override = process.env['ROM_MANAGER_7ZIP'];
   if (override !== undefined && override.trim() !== '') {
-    list.push({ label: 'override 7-Zip', exe: override.trim(), plan: sevenZipPlan, requireFile: true });
+    list.push({ label: 'override 7-Zip', exe: override.trim(), requireFile: true });
   }
-  // A copy bundled with the app (electron-builder extraResources → resources/7-Zip).
   if (typeof process.resourcesPath === 'string' && process.resourcesPath !== '') {
-    list.push({
-      label: 'bundled 7-Zip',
-      exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'),
-      plan: sevenZipPlan,
-      requireFile: true,
-    });
+    list.push({ label: 'bundled 7-Zip', exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'), requireFile: true });
   }
-  // A copy checked into the source tree for development.
-  list.push({
-    label: 'dev 7-Zip',
-    exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'),
+  list.push({ label: 'dev 7-Zip', exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'), requireFile: true });
+  list.push({ label: '7z (PATH)', exe: '7z' });
+  list.push({ label: '7za (PATH)', exe: '7za' });
+  return list;
+}
+
+/** The extractors to try, best first: every 7-Zip console, then bsdtar. */
+function resolveExtractors(): Extractor[] {
+  const list: Extractor[] = sevenZipConsoles().map((console) => ({
+    label: console.label,
+    exe: console.exe,
     plan: sevenZipPlan,
-    requireFile: true,
-  });
-  // A 7-Zip console on PATH.
-  list.push({ label: '7z (PATH)', exe: '7z', plan: sevenZipPlan });
-  list.push({ label: '7za (PATH)', exe: '7za', plan: sevenZipPlan });
+    ...(console.requireFile === undefined ? {} : { requireFile: console.requireFile }),
+  }));
   // Windows' built-in bsdtar reads 7-Zip archives — the always-there fallback.
   list.push({ label: 'tar (bsdtar)', exe: 'tar', plan: tarPlan });
   return list;
+}
+
+/**
+ * Lists an archive's members with the 7-Zip console (`l -slt`), for import's
+ * peek phase (task 14.1) — the raw stdout for `parseSevenZipListing`. Only
+ * `.7z`/`.rar` come here (`.zip` is read in-process from its central directory),
+ * and it needs a real 7-Zip console: bsdtar cannot produce the `-slt` format.
+ * Throws when none is available, or when the archive cannot be read.
+ */
+export async function listWithSevenZip(
+  archivePath: string,
+  options: ExtractArchiveOptions = {},
+): Promise<string> {
+  let lastError: unknown;
+  for (const console of sevenZipConsoles()) {
+    if (console.requireFile === true && !existsSync(console.exe)) {
+      continue;
+    }
+    try {
+      return await runList(console.exe, archivePath, options);
+    } catch (cause) {
+      if (isMissingExecutable(cause)) {
+        continue;
+      }
+      lastError = cause;
+      options.logger?.warn('A 7-Zip listing failed', { with: console.label, cause: describe(cause) });
+    }
+  }
+  throw new Error(
+    lastError === undefined
+      ? 'No 7-Zip console is available to read this archive (need a bundled or PATH 7-Zip).'
+      : `Could not read the archive: ${describe(lastError)}`,
+  );
+}
+
+/** Spawns `7z l -slt`, resolving with captured stdout on a clean exit. */
+function runList(exe: string, archivePath: string, options: ExtractArchiveOptions): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(exe, sevenZipListArgs(archivePath), {
+      windowsHide: true,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4096) {
+        stderr += chunk.toString('utf8');
+      }
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve(stdout);
+      } else {
+        reject(new Error(`7-Zip list exited with code ${code ?? 'null'}: ${stderr.trim()}`));
+      }
+    });
+  });
 }
 
 /** Spawns one extractor and resolves on a clean exit, capturing stderr for the message. */

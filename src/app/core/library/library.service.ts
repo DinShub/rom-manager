@@ -7,7 +7,7 @@ import type {
   LibraryScanOutcome,
   LibraryScanResult,
 } from '../../../shared/ipc/tasks';
-import type { LibraryExportPayload } from '../../../shared/ipc/tasks';
+import type { LibraryExportPayload, LibraryImportPayload } from '../../../shared/ipc/tasks';
 import { describeChanges } from '../../../shared/library/diff';
 import type { LibraryChangeSummary } from '../../../shared/library/diff';
 import { planExport } from '../../../shared/library/export-plan';
@@ -17,6 +17,11 @@ import type {
   ExportScope,
   ExportTarget,
 } from '../../../shared/library/export-plan';
+import type {
+  CollisionMode,
+  ImportOverride,
+  ImportPlan,
+} from '../../../shared/library/import-plan';
 import { planRomOperation } from '../../../shared/library/file-ops';
 import type { RomOperationPlan, RomOperationRequest } from '../../../shared/library/file-ops';
 import type { GamelistLocation } from '../../../shared/library/layout';
@@ -438,6 +443,81 @@ export class LibraryService {
       ...(options.includeUnidentifiedBios ? { includeUnidentifiedBios: true } : {}),
     };
     return this.#tasks.start('library:export', payload);
+  }
+
+  // ── Adding games — import (§8.5, tasks 14.7) ──────────────────────────────
+
+  /** Multi-select native picker for ROMs/archives to import. */
+  async chooseImportFiles(): Promise<string[]> {
+    try {
+      const { paths } = await this.#ipc.invoke('library:choose-import', undefined);
+      return [...paths];
+    } catch (cause) {
+      this.#report('Could not open the file picker', cause);
+      return [];
+    }
+  }
+
+  /** Native folder picker for a folder of ROMs to import (recursed). */
+  async chooseImportFolder(): Promise<string | undefined> {
+    try {
+      const { path } = await this.#ipc.invoke('library:choose-import-folder', undefined);
+      return path;
+    } catch (cause) {
+      this.#report('Could not open the folder picker', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Peeks the chosen files (listing each archive in the main process) and returns
+   * the import preview plan (§8.5). Unlike the export/rename plans, this needs a
+   * round trip because only the main process can read an archive's contents.
+   */
+  async planImport(
+    paths: readonly string[],
+    overrides: readonly ImportOverride[] = [],
+    defaultCollision: CollisionMode = 'skip',
+  ): Promise<ImportPlan | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined || paths.length === 0) {
+      return undefined;
+    }
+    try {
+      const { plan } = await this.#ipc.invoke('library:plan-import', {
+        rootPath,
+        paths,
+        overrides,
+        defaultCollision,
+      });
+      return plan;
+    } catch (cause) {
+      this.#report('Could not read those files', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Runs the import as a cancellable task (§8.5, task 14.6). The main process
+   * re-plans with these overrides and places each game, patching the index as it
+   * goes (§8.5.5), so the grid fills live. `undefined` when no library is open.
+   */
+  startImport(
+    paths: readonly string[],
+    overrides: readonly ImportOverride[] = [],
+    defaultCollision: CollisionMode = 'skip',
+  ): TaskRun | undefined {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined || paths.length === 0) {
+      return undefined;
+    }
+    const payload: LibraryImportPayload = { rootPath, paths, overrides, defaultCollision };
+    return this.#tasks.start('library:import', payload);
+  }
+
+  /** The absolute path of a dropped file, for drag-and-drop import (task 14.7). */
+  pathForFile(file: File): string | undefined {
+    return this.#ipc.pathForFile(file);
   }
 
   /**

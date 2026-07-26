@@ -1,6 +1,7 @@
 import type { IpcError } from './errors';
 import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
 import type { ExportScope, ExportTarget } from '../library/export-plan';
+import type { CollisionMode, ImportOverride } from '../library/import-plan';
 import type { GameRef, LibraryIndex } from '../library/library-index';
 import type { MediaType } from '../library/media';
 import type { ScrapeMode } from '../scrape/scrape-merge';
@@ -16,6 +17,7 @@ export const TASK_KINDS = [
   'library:scan',
   'library:scan-bios',
   'library:export',
+  'library:import',
   'library:hash',
   'library:scrape',
   'library:prepare-launch',
@@ -102,6 +104,30 @@ export interface LibraryExportResult {
   readonly filesSkipped: number;
   readonly gamelistsWritten: number;
   readonly bytesWritten: number;
+}
+
+/**
+ * Payload for `library:import` (§8.5, task 14.6). The chosen files/folders plus
+ * the preview's per-source overrides (target system, collision rule) cross IPC;
+ * the main process re-lists archives, re-plans and executes.
+ */
+export interface LibraryImportPayload {
+  readonly rootPath: string;
+  readonly paths: readonly string[];
+  readonly overrides?: readonly ImportOverride[];
+  readonly defaultCollision?: CollisionMode;
+}
+
+/** The end-of-run summary (task 14.6): added / skipped / failed, and touched systems. */
+export interface LibraryImportResult {
+  readonly added: number;
+  readonly skippedDuplicate: number;
+  readonly skippedCollision: number;
+  /** Items left without a resolved target system, so not imported. */
+  readonly skippedUnresolved: number;
+  readonly failed: number;
+  /** System keys that gained at least one game. */
+  readonly systems: readonly string[];
 }
 
 /**
@@ -246,6 +272,8 @@ export function taskKindLabel(kind: TaskKind): string {
       return 'Scanning BIOS';
     case 'library:export':
       return 'Exporting';
+    case 'library:import':
+      return 'Importing games';
     case 'library:hash':
       return 'Hashing ROMs';
     case 'library:scrape':

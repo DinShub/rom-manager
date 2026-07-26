@@ -27,6 +27,8 @@ export interface ZipEntry {
   readonly compressedSize: number;
   readonly uncompressedSize: number;
   readonly method: number;
+  /** True when the general-purpose bit flag marks the entry password-protected (task 14.1). */
+  readonly encrypted: boolean;
   /**
    * Byte offset of this entry's local file header (task 13.4's in-process zip
    * extraction reads the compressed bytes from just after it). The raw central
@@ -73,6 +75,7 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
     let compressedSize = view.getUint32(cursor + 20, true) >>> 0;
     let uncompressedSize = view.getUint32(cursor + 24, true) >>> 0;
     const method = view.getUint16(cursor + 10, true);
+    const flags = view.getUint16(cursor + 8, true);
     const localHeaderOffset = view.getUint32(cursor + 42, true) >>> 0;
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
 
@@ -96,6 +99,7 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
       compressedSize,
       uncompressedSize,
       method,
+      encrypted: (flags & 0x0001) !== 0,
       localHeaderOffset,
     });
     cursor += 46 + nameLength + extraLength + commentLength;

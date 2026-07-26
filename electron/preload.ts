@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 
 import { IPC_CHANNELS, IPC_EVENT_CHANNELS } from '../src/shared/ipc/contract';
@@ -37,6 +37,15 @@ const api: RomManagerApi = {
     return () => {
       ipcRenderer.off(channel, wrapped);
     };
+  },
+
+  pathForFile: (file) => {
+    try {
+      const filePath = webUtils.getPathForFile(file);
+      return filePath === '' ? undefined : filePath;
+    } catch {
+      return undefined;
+    }
   },
 };
 

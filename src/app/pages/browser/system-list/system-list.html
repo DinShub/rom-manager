@@ -33,7 +33,16 @@
 
       <button
         type="button"
-        class="systems__rescan"
+        class="systems__action"
+        title="Add games to this system"
+        aria-label="Add games to this system"
+        (click)="addTo(system, $event)"
+      >
+        <i class="pi pi-plus"></i>
+      </button>
+      <button
+        type="button"
+        class="systems__action"
         title="Rescan this system"
         aria-label="Rescan this system"
         (click)="rescanSystem(system, $event)"

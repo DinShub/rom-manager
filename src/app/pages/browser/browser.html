@@ -58,6 +58,7 @@
             (onClick)="rebuild()"
           />
         }
+        <app-add-games />
         <app-scrape-batch />
         <app-needs-attention />
         <app-export-wizard />
@@ -80,9 +81,9 @@
     <!-- First-run / no-library state (tasks 5.16, 10.2). -->
     <app-first-run />
   } @else {
-    <div class="browser__panes">
+    <div class="browser__panes" (dragover)="onPanesDragOver($event)" (drop)="onPanesDrop($event)">
       <section class="browser__pane" [style.width.px]="leftWidth()" [style.flex]="'0 0 auto'">
-        <app-system-list (exitRight)="focusGrid()" />
+        <app-system-list (exitRight)="focusGrid()" (addToSystem)="openAddForSystem($event)" />
       </section>
 
       <app-pane-resizer
