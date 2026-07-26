@@ -58,6 +58,15 @@ describe('parseXml', () => {
     expect(escapeXmlText('a&nbsp;b')).toBe('a&nbsp;b');
     expect(escapeXmlText('Tom & Jerry')).toBe('Tom &amp; Jerry');
   });
+
+  it('escapes `"` back to `&quot;` in text but leaves `\'` bare, like ES-DE', () => {
+    // The reference library's snes gamelist writes `&quot;Mode 7&quot;`; the
+    // reader decodes it, so the writer must re-encode it or the file drifts on
+    // every save. ES-DE (pugixml) writes `"` as `&quot;` and `'` literally —
+    // dozens of apostrophes in the real gamelists, not one `&apos;`.
+    expect(escapeXmlText('some "Mode 7" effects')).toBe('some &quot;Mode 7&quot; effects');
+    expect(escapeXmlText("Isaac's friends")).toBe("Isaac's friends");
+  });
 });
 
 describe('parseXml recovery', () => {
@@ -105,7 +114,7 @@ describe('serializeXml', () => {
   });
 
   it('re-escapes what it decoded, and only that', () => {
-    const source = `<?xml version="1.0"?>\n<gameList>\n  <desc>Tom &amp; Jerry &lt;3</desc>\n</gameList>\n`;
+    const source = `<?xml version="1.0"?>\n<gameList>\n  <desc>Tom &amp; Jerry &lt;3 &quot;fun&quot;</desc>\n</gameList>\n`;
 
     expect(reserialise(source)).toBe(source);
   });

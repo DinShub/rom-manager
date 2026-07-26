@@ -261,6 +261,33 @@ describe('preserving what other tools wrote (task 4.4)', () => {
     expect(rewrite(once, writes)).toBe(once);
     expect(once).toBe(GBA_GAMELIST);
   });
+
+  it('leaves another game’s mixed `"`/`&quot;` description byte for byte on an edit', () => {
+    // The reference library's snes gamelist writes a description that mixes a
+    // literal `"` and an escaped `&quot;`. Editing a *different* game must not
+    // renormalise it — that would be a whole-file diff, not one game's worth (§6).
+    const descLine = '\t\t<desc>It has a "literal" quote and a &quot;Mode 7&quot; one.</desc>';
+    const source = [
+      '<?xml version="1.0"?>',
+      '<gameList>',
+      '\t<game>',
+      '\t\t<path>./Alpha.snes</path>',
+      '\t\t<name>Alpha</name>',
+      '\t</game>',
+      '\t<game>',
+      '\t\t<path>./Beta.snes</path>',
+      '\t\t<name>Beta</name>',
+      descLine,
+      '\t</game>',
+      '</gameList>',
+      '',
+    ].join('\r\n');
+
+    const text = rewrite(source, [write('Alpha.snes', { name: 'Alpha', rating: 0.6 })]);
+
+    expect(text).toContain(descLine); // Beta's description, untouched to the byte
+    expect(entryFor(text, 'Alpha')?.metadata.rating).toBe(0.6);
+  });
 });
 
 describe('renaming and removing entries (§8.4, tasks 8.2–8.4)', () => {

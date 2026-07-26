@@ -33,6 +33,14 @@ export interface XmlText {
   readonly kind: 'text';
   /** Entity references already resolved. */
   readonly text: string;
+  /**
+   * The exact source between the surrounding tags, before entity decoding —
+   * present only for text the parser read, absent for a value the writer set.
+   * Emitting it verbatim keeps an unedited field byte for byte: the reference
+   * library mixes literal `"` and `&quot;` inside a single description, so no
+   * stateless escape policy can reproduce both — only the original bytes can.
+   */
+  readonly raw?: string;
 }
 
 export interface XmlComment {
@@ -150,8 +158,9 @@ export function parseXml(text: string): XmlDocument {
 
     if (!NAME_START.test(source[next + 1] ?? '')) {
       // A bare `<` in text. Invalid XML, but keeping it is friendlier than
-      // dropping the rest of the file.
-      pushText(children(), '<');
+      // dropping the rest of the file. No `raw`, so a write escapes it to
+      // `&lt;` — repairing the file rather than re-emitting invalid markup.
+      children().push({ kind: 'text', text: '<' });
       malformed = true;
       position = next + 1;
       continue;
@@ -277,7 +286,15 @@ export function decodeXmlText(value: string): string {
 }
 
 export function escapeXmlText(value: string): string {
-  return value.replace(UNESCAPED_AMPERSAND, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  // `"` is escaped in text content to match what the reader decoded (`&quot;`)
+  // and what ES-DE/pugixml itself writes, so a read/write round trip is exact.
+  // `'` is deliberately left literal — ES-DE writes it bare, and the reference
+  // library holds dozens of apostrophes and not one `&apos;`.
+  return value
+    .replace(UNESCAPED_AMPERSAND, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function escapeXmlAttribute(value: string): string {
@@ -430,7 +447,13 @@ function serializeNode(node: XmlNode, context: SerializeContext): string {
     case 'raw':
       return padding + node.text;
     case 'text':
-      return padding + escapeXmlText(context.inline === true ? node.text : node.text.trim());
+      // Text read from a file carries its exact source: emit it verbatim so an
+      // unedited field keeps its bytes. Only a value the writer synthesised
+      // (no `raw`) is escaped from the decoded string.
+      if (context.inline === true) {
+        return padding + (node.raw ?? escapeXmlText(node.text));
+      }
+      return padding + escapeXmlText(node.text.trim());
   }
 }
 
@@ -465,7 +488,8 @@ function serializeElement(element: XmlElement, context: SerializeContext): strin
 
 function pushText(children: XmlNode[], text: string): void {
   if (text !== '') {
-    children.push({ kind: 'text', text: decodeXmlText(text) });
+    // `raw` is the undecoded source, so a write can re-emit it exactly (task 4.4).
+    children.push({ kind: 'text', text: decodeXmlText(text), raw: text });
   }
 }
 
