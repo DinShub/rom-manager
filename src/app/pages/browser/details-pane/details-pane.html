@@ -117,6 +117,11 @@
         />
       </header>
 
+      <!-- Play: the primary action, right under the title (§11, Phase 13). -->
+      <div class="details__play">
+        <app-play-game />
+      </div>
+
       @if (writable()) {
         <div class="details__flags" role="group" aria-label="Flags">
           <p-button

@@ -1,6 +1,14 @@
 import type { IpcError } from './errors';
 import type { BiosInventory } from '../bios/bios-inventory';
 import type { BiosRequirement } from '../bios/bios-table';
+import type {
+  LaunchRequest,
+  LaunchResolution,
+  LaunchResult,
+  RunningGame,
+  RunningGamesNotice,
+} from '../launch/launch-ipc';
+import type { LaunchSettingsPatch } from '../launch/launch-settings';
 import type { LibraryDiff } from '../library/diff';
 import type { GamelistLocation } from '../library/layout';
 import type { IndexedGame, LibraryIndex } from '../library/library-index';
@@ -276,6 +284,18 @@ export interface IpcContract {
   'bios:fix-name': { request: BiosFixNameRequest; response: BiosChangeResult };
   /** Deletes an unknown or bad BIOS file and patches the index (§10.6). */
   'bios:delete': { request: BiosDeleteRequest; response: BiosChangeResult };
+  /** Decides what a Play action does next — prompt / prepare / warn / spawn (§11.5). */
+  'launch:resolve': { request: LaunchRequest; response: LaunchResolution };
+  /** Spawns the game's emulator, or refuses with a reason the UI can act on (§11.5). */
+  'launch:play': { request: LaunchRequest; response: LaunchResult };
+  /** Applies a launch-settings change — default kind, RetroArch folder, per-system (§11.1). */
+  'launch:configure': { request: LaunchSettingsPatch; response: AppSettings };
+  /** Native open dialog for a custom emulator executable (§11.1, task 13.9). */
+  'launch:choose-executable': { request: { system?: string }; response: ChosenPath };
+  /** Terminates a running emulator the app spawned (§11.5, step 4). */
+  'launch:terminate': { request: { launchId: string }; response: { terminated: boolean } };
+  /** The games currently running in a spawned emulator (§11.5). */
+  'launch:list-running': { request: void; response: readonly RunningGame[] };
   /** Native folder picker for a direct-copy export target — SD card, device (§9, task 9.4). */
   'export:choose-directory': { request: void; response: ChosenPath };
   /** Native save dialog for a zip export target, seeded with a suggested name (§9, task 9.5). */
@@ -352,6 +372,12 @@ export const IPC_CHANNELS = [
   'bios:import',
   'bios:fix-name',
   'bios:delete',
+  'launch:resolve',
+  'launch:play',
+  'launch:configure',
+  'launch:choose-executable',
+  'launch:terminate',
+  'launch:list-running',
   'export:choose-directory',
   'export:choose-archive',
   'media:open-external',
@@ -410,6 +436,8 @@ export interface IpcEventContract {
   'library:changed': LibraryChangedNotice;
   'library:patched': LibraryPatchedNotice;
   'library:bios-changed': BiosChangedNotice;
+  /** The set of games running in a spawned emulator changed (§11.5, step 4). */
+  'launch:running-changed': RunningGamesNotice;
 }
 
 export type IpcEventChannel = keyof IpcEventContract;
@@ -422,6 +450,7 @@ export const IPC_EVENT_CHANNELS = [
   'library:changed',
   'library:patched',
   'library:bios-changed',
+  'launch:running-changed',
 ] as const satisfies readonly IpcEventChannel[];
 
 /**

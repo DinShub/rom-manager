@@ -39,6 +39,7 @@ import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-s
 import type { MediaSlot } from '../../../core/media/media-slots';
 import { NotificationService } from '../../../core/ui/notification.service';
 import { EditableField as EditableFieldComponent } from './editable-field/editable-field';
+import { PlayGame } from './play-game/play-game';
 import { RomManage } from './rom-manage/rom-manage';
 import { ScrapeGame } from './scrape-game/scrape-game';
 
@@ -60,6 +61,7 @@ import { ScrapeGame } from './scrape-game/scrape-game';
     ButtonModule,
     EditableFieldComponent,
     FormsModule,
+    PlayGame,
     RomManage,
     ScrapeGame,
     SelectModule,

@@ -1,0 +1,271 @@
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ButtonModule } from 'primeng/button';
+import { DialogModule } from 'primeng/dialog';
+import { InputTextModule } from 'primeng/inputtext';
+import { ProgressBarModule } from 'primeng/progressbar';
+import { TagModule } from 'primeng/tag';
+import { TooltipModule } from 'primeng/tooltip';
+
+import type { LaunchResolution } from '../../../../../shared/launch/launch-ipc';
+import type { EmulatorConfig, EmulatorKind } from '../../../../../shared/launch/launch-settings';
+import { ROM_PLACEHOLDER } from '../../../../../shared/launch/launch-settings';
+import type { IndexedGame } from '../../../../../shared/library/library-index';
+import { LaunchService } from '../../../../core/play/launch.service';
+import { LibraryStore } from '../../../../core/library/library-store';
+import { NotificationService } from '../../../../core/ui/notification.service';
+import type { TaskRun } from '../../../../core/ipc/task.service';
+
+type Phase = 'first-launch' | 'preparing' | 'blocked';
+
+/**
+ * The Play action for a game (§11.5, task 13.9).
+ *
+ * Self-contained like the scrape and rom-manage dialogs: it reads the selected
+ * game itself, shows a Play button (or a Running/Stop pair), and runs the launch
+ * flow — resolve, first-launch prompt when nothing is configured, a cancellable
+ * prepare (download) step when RetroArch or the core is missing, and a BIOS
+ * warning when a required BIOS is absent (§11.4). The managed download appears in
+ * the global task surface for free; here it drives a small progress dialog too.
+ */
+@Component({
+  selector: 'app-play-game',
+  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, ProgressBarModule, TagModule, TooltipModule],
+  templateUrl: './play-game.html',
+  styleUrl: './play-game.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class PlayGame {
+  readonly #store = inject(LibraryStore);
+  readonly #launch = inject(LaunchService);
+  readonly #notify = inject(NotificationService);
+
+  readonly game = this.#store.selectedGame;
+  readonly available = this.#launch.available;
+
+  /** The running-game handle for the selected game, when it is playing now. */
+  readonly running = computed(() => {
+    const game = this.game();
+    return game === undefined ? undefined : this.#launch.runningFor(game.romPath);
+  });
+
+  readonly open = signal(false);
+  readonly phase = signal<Phase>('first-launch');
+  readonly busy = signal(false);
+  readonly resolution = signal<LaunchResolution | undefined>(undefined);
+
+  // First-launch prompt state.
+  readonly chosenKind = signal<EmulatorKind>('retroarch');
+  readonly executablePath = signal('');
+  readonly argsTemplate = signal(ROM_PLACEHOLDER);
+
+  // Prepare (download) task state.
+  readonly prepareRun = signal<TaskRun | undefined>(undefined);
+  readonly preparePercent = computed(() => this.prepareRun()?.percent());
+  readonly prepareMessage = computed(() => this.prepareRun()?.progress()?.message ?? 'Preparing…');
+
+  readonly dialogHeader = computed(() => {
+    switch (this.phase()) {
+      case 'first-launch':
+        return 'How should this game launch?';
+      case 'preparing':
+        return 'Preparing RetroArch';
+      case 'blocked':
+        return 'A required BIOS is missing';
+    }
+  });
+
+  readonly standalonePreferred = computed(() => this.resolution()?.standalonePreferred === true);
+  readonly recommendedCore = computed(() => this.resolution()?.recommendedCore);
+  readonly missingBios = computed(() => this.resolution()?.bios.missing ?? []);
+  readonly biosChecked = computed(() => this.resolution()?.bios.checked === true);
+
+  /** Play — resolve, then prompt / prepare / warn / spawn as the resolution says. */
+  async onPlay(): Promise<void> {
+    const game = this.game();
+    if (game === undefined || !this.available() || this.busy() || this.running() !== undefined) {
+      return;
+    }
+    this.busy.set(true);
+    const resolution = await this.#launch.resolve(game);
+    this.busy.set(false);
+    if (resolution === undefined) {
+      return;
+    }
+    this.resolution.set(resolution);
+
+    if (resolution.needsFirstLaunch) {
+      this.#openFirstLaunch(resolution);
+      return;
+    }
+    await this.#continue(game, resolution);
+  }
+
+  /** Stop a running game. */
+  stop(): void {
+    const running = this.running();
+    if (running !== undefined) {
+      void this.#launch.terminate(running.launchId);
+    }
+  }
+
+  onVisible(visible: boolean): void {
+    if (!visible && this.phase() !== 'preparing') {
+      this.open.set(false);
+    }
+  }
+
+  chooseKind(kind: EmulatorKind): void {
+    this.chosenKind.set(kind);
+  }
+
+  async browseExecutable(): Promise<void> {
+    const game = this.game();
+    const chosen = await this.#launch.chooseExecutable(game?.system);
+    if (chosen !== undefined) {
+      this.executablePath.set(chosen);
+    }
+  }
+
+  /** Whether the first-launch prompt can be confirmed with the current inputs. */
+  readonly canConfirm = computed(() =>
+    this.chosenKind() === 'retroarch' ? !this.standalonePreferred() : this.executablePath().trim() !== '',
+  );
+
+  /** Confirm the first-launch prompt, store the config, then continue the launch. */
+  async confirmFirstLaunch(): Promise<void> {
+    const game = this.game();
+    if (game === undefined || !this.canConfirm() || this.busy()) {
+      return;
+    }
+    const config = this.#buildConfig(game);
+    if (config === undefined) {
+      return;
+    }
+    this.busy.set(true);
+    const ok = await this.#launch.configure({ setEmulator: config });
+    if (!ok) {
+      this.busy.set(false);
+      return;
+    }
+    const resolution = await this.#launch.resolve(game);
+    this.busy.set(false);
+    if (resolution === undefined) {
+      this.open.set(false);
+      return;
+    }
+    this.resolution.set(resolution);
+    this.open.set(false);
+    await this.#continue(game, resolution);
+  }
+
+  cancelPrepare(): void {
+    void this.prepareRun()?.cancel();
+  }
+
+  dismiss(): void {
+    this.open.set(false);
+  }
+
+  #buildConfig(game: IndexedGame): EmulatorConfig | undefined {
+    if (this.chosenKind() === 'custom') {
+      const executablePath = this.executablePath().trim();
+      if (executablePath === '') {
+        return undefined;
+      }
+      const template = this.argsTemplate().trim();
+      return {
+        system: game.system,
+        kind: 'custom',
+        executablePath,
+        argsTemplate: template === '' ? ROM_PLACEHOLDER : template,
+      };
+    }
+    return { system: game.system, kind: 'retroarch' };
+  }
+
+  #openFirstLaunch(resolution: LaunchResolution): void {
+    // Steer a standalone-only system straight to a custom emulator (§11.3).
+    this.chosenKind.set(resolution.standalonePreferred ? 'custom' : 'retroarch');
+    this.executablePath.set('');
+    this.argsTemplate.set(ROM_PLACEHOLDER);
+    this.phase.set('first-launch');
+    this.open.set(true);
+  }
+
+  /** After resolution: warn on a blocked BIOS, prepare if needed, else spawn. */
+  async #continue(game: IndexedGame, resolution: LaunchResolution): Promise<void> {
+    if (resolution.bios.blocked) {
+      this.phase.set('blocked');
+      this.open.set(true);
+      return;
+    }
+    const needsPrepare =
+      resolution.kind === 'retroarch' && (!resolution.retroarchReady || !resolution.coreReady);
+    if (needsPrepare) {
+      await this.#prepareThenPlay(game);
+      return;
+    }
+    await this.#doPlay(game);
+  }
+
+  async #prepareThenPlay(game: IndexedGame): Promise<void> {
+    const run = this.#launch.startPrepare([game.system]);
+    if (run === undefined) {
+      return;
+    }
+    this.prepareRun.set(run);
+    this.phase.set('preparing');
+    this.open.set(true);
+    try {
+      await run.completion;
+    } catch {
+      // A cancel or failure surfaces through the task's own error toast; leave the
+      // dialog for the user to close.
+      this.open.set(false);
+      return;
+    }
+    this.open.set(false);
+    await this.#doPlay(game);
+  }
+
+  async #doPlay(game: IndexedGame): Promise<void> {
+    const result = await this.#launch.play(game);
+    if (result === undefined) {
+      return;
+    }
+    if (result.launched) {
+      this.#notify.success('Launching', game.basename);
+      this.open.set(false);
+      return;
+    }
+    switch (result.reason) {
+      case 'bios-blocked':
+        this.resolution.update((current) =>
+          current === undefined || result.bios === undefined ? current : { ...current, bios: result.bios },
+        );
+        this.phase.set('blocked');
+        this.open.set(true);
+        break;
+      case 'needs-first-launch':
+      case 'not-configured': {
+        const resolution = this.resolution();
+        if (resolution !== undefined) {
+          this.#openFirstLaunch(resolution);
+        }
+        break;
+      }
+      case 'no-core':
+        this.#notify.info(
+          'Standalone emulator needed',
+          'RetroArch has no core for this system — set a custom emulator in Settings.',
+        );
+        break;
+      case 'needs-preparation':
+        this.#notify.info('Preparation needed', 'RetroArch or the core still needs downloading.');
+        break;
+      default:
+        break;
+    }
+  }
+}

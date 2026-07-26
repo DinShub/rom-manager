@@ -27,6 +27,13 @@ export interface ZipEntry {
   readonly compressedSize: number;
   readonly uncompressedSize: number;
   readonly method: number;
+  /**
+   * Byte offset of this entry's local file header (task 13.4's in-process zip
+   * extraction reads the compressed bytes from just after it). The raw central
+   * value; a >4 GiB offset promoted into the ZIP64 extra is not resolved here,
+   * which the extractor's small `.zip` inputs (cores) never need.
+   */
+  readonly localHeaderOffset: number;
 }
 
 const END_OF_CENTRAL_DIR_SIG = 0x06054b50;
@@ -66,6 +73,7 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
     let compressedSize = view.getUint32(cursor + 20, true) >>> 0;
     let uncompressedSize = view.getUint32(cursor + 24, true) >>> 0;
     const method = view.getUint16(cursor + 10, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true) >>> 0;
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
 
     // Sizes over 4 GiB live in a ZIP64 extra, uncompressed first then
@@ -88,6 +96,7 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
       compressedSize,
       uncompressedSize,
       method,
+      localHeaderOffset,
     });
     cursor += 46 + nameLength + extraLength + commentLength;
   }

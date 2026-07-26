@@ -285,6 +285,105 @@
         </div>
       </section>
 
+      <!-- Emulators & launching (§11, Phase 13) ------------------------------ -->
+      <section class="settings__section">
+        <h3 class="settings__heading">Emulators &amp; launching</h3>
+        <p class="settings__hint">
+          How the <strong>Play</strong> action runs a game. Managed RetroArch is downloaded and
+          configured for you; a custom emulator is one already on your computer.
+        </p>
+
+        <div class="settings__options" role="radiogroup" aria-label="Default emulator">
+          <button
+            type="button"
+            class="settings__option"
+            role="radio"
+            [attr.aria-checked]="defaultKind() === 'retroarch'"
+            [class.settings__option--on]="defaultKind() === 'retroarch'"
+            (click)="setDefaultKind('retroarch')"
+          >
+            <span class="settings__option-name">RetroArch (managed)</span>
+            <span class="settings__option-hint">Downloaded from the libretro buildbot on first use.</span>
+          </button>
+          <button
+            type="button"
+            class="settings__option"
+            role="radio"
+            [attr.aria-checked]="defaultKind() === 'custom'"
+            [class.settings__option--on]="defaultKind() === 'custom'"
+            (click)="setDefaultKind('custom')"
+          >
+            <span class="settings__option-name">A custom emulator</span>
+            <span class="settings__option-hint">Chosen per system when you first play it.</span>
+          </button>
+        </div>
+
+        <p class="settings__subheading">RetroArch folder</p>
+        @if (retroarchDir(); as dir) {
+          <p class="settings__path" [title]="dir">{{ dir }}</p>
+        } @else {
+          <p class="settings__path settings__path--muted">Default — inside the app data folder.</p>
+        }
+        <div class="settings__row settings__row--wrap">
+          <p-button
+            label="Change folder…"
+            icon="pi pi-folder-open"
+            size="small"
+            [outlined]="true"
+            (onClick)="chooseRetroArchDir()"
+          />
+          @if (retroarchDir()) {
+            <p-button
+              label="Use default"
+              icon="pi pi-undo"
+              size="small"
+              [text]="true"
+              severity="secondary"
+              (onClick)="useDefaultRetroArchDir()"
+            />
+          }
+          <p-button
+            label="Prepare launching"
+            icon="pi pi-download"
+            size="small"
+            severity="secondary"
+            [loading]="preparing()"
+            [disabled]="preparing() || presentSystems().length === 0"
+            (onClick)="prepareLaunching()"
+          />
+        </div>
+        <small class="settings__hint">
+          <em>Prepare launching</em> downloads RetroArch and the recommended core for every system in
+          your library now, so the first Play is instant.
+        </small>
+
+        @if (emulatorOverrides().length > 0) {
+          <p class="settings__subheading">Per-system emulators</p>
+          <ul class="settings__list">
+            @for (emulator of emulatorOverrides(); track emulator.system) {
+              <li class="settings__list-row">
+                <strong>{{ emulator.system }}</strong>
+                <span class="settings__list-detail">
+                  @if (emulator.kind === 'custom') {
+                    <span [title]="emulator.executablePath">Custom emulator</span>
+                  } @else {
+                    RetroArch{{ emulator.core ? ' · ' + emulator.core : '' }}
+                  }
+                </span>
+                <p-button
+                  label="Reset"
+                  icon="pi pi-times"
+                  size="small"
+                  [text]="true"
+                  severity="secondary"
+                  (onClick)="forgetEmulator(emulator.system)"
+                />
+              </li>
+            }
+          </ul>
+        }
+      </section>
+
       <!-- Thumbnails --------------------------------------------------------- -->
       <section class="settings__section">
         <h3 class="settings__heading">Thumbnail cache</h3>

@@ -8,6 +8,8 @@ import { biosDirectoryFor } from '../src/shared/library/layout';
 import { samePath } from '../src/shared/library/paths';
 import { broadcast, notifyError, registerIpcHandlers } from './ipc';
 import { BiosStore } from './bios/bios-store';
+import { LaunchStore } from './launch/launch-store';
+import { RetroArchInstaller } from './launch/retroarch-install';
 import { GamelistStore } from './library/gamelist-store';
 import { IndexStore } from './library/index-store';
 import { MediaFileStore } from './library/media-file-store';
@@ -44,6 +46,7 @@ const isDevelopment = !app.isPackaged && process.argv.includes('--dev');
 
 let logger: Logger;
 let tasks: TaskManager;
+let launchStore: LaunchStore | undefined;
 let watcher: LibraryWatcher | undefined;
 /** The library currently open, so watching can be re-evaluated on a settings change. */
 let openRoot: string | undefined;
@@ -182,6 +185,26 @@ function bootstrap(): void {
   const romFiles = new RomFileStore(nodeLibraryFs, indexes, settings, logger, onPatched);
   const bios = new BiosStore(nodeLibraryFs, indexes, settings, logger, onPatched);
 
+  // Game launching (§11). `net.fetch` (Electron's own network stack) streams the
+  // RetroArch and core downloads; the store spawns the emulator and tracks it.
+  const retroarchInstaller = new RetroArchInstaller({
+    fetch: (url, init) => net.fetch(url, init),
+    settings,
+    userDataPath,
+    logger,
+  });
+  const launch = new LaunchStore({
+    fs: nodeLibraryFs,
+    indexes,
+    settings,
+    gamelists,
+    installer: retroarchInstaller,
+    userDataPath,
+    logger,
+    onRunningChanged: (running) => broadcast('launch:running-changed', { running }),
+  });
+  launchStore = launch;
+
   // The ScreenScraper HTTP surface (§7). `net.fetch` uses Electron's own network
   // stack — system proxy, certificates — which is what a desktop app wants for an
   // external API; the same transport downloads media (task 7.13).
@@ -208,6 +231,7 @@ function bootstrap(): void {
     appVersion: () => app.getVersion(),
     onPatched,
     bios,
+    launch,
     scrape: { credentials, client: scraperClient, store: scrape },
   });
   registerIpcHandlers({
@@ -220,6 +244,7 @@ function bootstrap(): void {
     mediaFiles,
     romFiles,
     bios,
+    launch,
     scrape,
     thumbnails,
     userDataPath,
@@ -265,6 +290,9 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   tasks?.cancelAll();
+  // A running emulator is a detached child; closing it with the app is the safe
+  // default (§11.7 leaves making this a setting to Q12).
+  launchStore?.terminateAll();
   watcher?.close();
   logger?.info('Shutting down');
 });

@@ -1,3 +1,9 @@
+import {
+  applyLaunchPatch,
+  defaultLaunchSettings,
+  normaliseLaunchSettings,
+} from '../launch/launch-settings';
+import type { LaunchSettings, LaunchSettingsPatch } from '../launch/launch-settings';
 import { DEFAULT_GAMELIST_LOCATION, normaliseGamelistLocation } from '../library/layout';
 import type { GamelistLocation } from '../library/layout';
 import { isAbsolutePath, pathKey, samePath } from '../library/paths';
@@ -48,6 +54,13 @@ export interface AppSettings {
    * library root, since one BIOS set is commonly shared across several libraries.
    */
   readonly biosPath?: string;
+  /**
+   * How games are launched (§11.1, task 13.1): the default emulator kind, the
+   * managed-RetroArch install, and per-system overrides. Edited through the
+   * dedicated `launch:configure` seam rather than the scalar patch, since a
+   * per-system override is a targeted change, not a whole-object replacement.
+   */
+  readonly launch: LaunchSettings;
 }
 
 /** The subset of settings the settings UI edits directly (task 10.1). */
@@ -67,6 +80,7 @@ export function defaultSettings(): AppSettings {
     watchLibrary: true,
     gamelistLocation: DEFAULT_GAMELIST_LOCATION,
     scraperRegionChain: [],
+    launch: defaultLaunchSettings(),
   };
 }
 
@@ -93,6 +107,7 @@ export function normaliseSettings(value: unknown): AppSettings {
     scraperRegionChain: normaliseRegionChain(raw['scraperRegionChain']),
     ...(thumbnailCacheDir === undefined ? {} : { thumbnailCacheDir }),
     ...(biosPath === undefined ? {} : { biosPath }),
+    launch: normaliseLaunchSettings(raw['launch']),
   };
 }
 
@@ -102,6 +117,20 @@ export function setGamelistLocation(
   location: GamelistLocation,
 ): AppSettings {
   return { ...settings, gamelistLocation: normaliseGamelistLocation(location) };
+}
+
+/**
+ * Applies a targeted launch-settings change (§11.1, task 13.1) — the default
+ * emulator kind, the RetroArch folder, or a per-system override. One authority
+ * for what a valid launch config is: `applyLaunchPatch` normalises, so an invalid
+ * custom emulator (no executable) is dropped here rather than trusted because it
+ * arrived over IPC.
+ */
+export function updateLaunchSettings(
+  settings: AppSettings,
+  patch: LaunchSettingsPatch,
+): AppSettings {
+  return { ...settings, launch: applyLaunchPatch(settings.launch, patch) };
 }
 
 /**

@@ -6,6 +6,7 @@ import { InputTextModule } from 'primeng/inputtext';
 import { TagModule } from 'primeng/tag';
 
 import type { AppInfo } from '../../../../shared/ipc/contract';
+import type { EmulatorConfig, EmulatorKind } from '../../../../shared/launch/launch-settings';
 import type { GamelistLocation, GamelistLocationMode } from '../../../../shared/library/layout';
 import { MEDIA_TYPES } from '../../../../shared/library/media';
 import type { MediaType } from '../../../../shared/library/media';
@@ -14,9 +15,12 @@ import { mediaLabel } from '../../../core/media/media-slots';
 import { BiosService } from '../../../core/bios/bios.service';
 import { IpcService } from '../../../core/ipc/ipc.service';
 import { LibraryService } from '../../../core/library/library.service';
+import { LibraryStore } from '../../../core/library/library-store';
+import { LaunchService } from '../../../core/play/launch.service';
 import { ScraperService } from '../../../core/scrape/scraper.service';
 import { NotificationService } from '../../../core/ui/notification.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
+import type { TaskRun } from '../../../core/ipc/task.service';
 
 interface GamelistOption {
   readonly mode: GamelistLocationMode;
@@ -55,6 +59,8 @@ export class SettingsDialog {
   readonly #preferences = inject(ViewPreferencesService);
   readonly #scraper = inject(ScraperService);
   readonly #bios = inject(BiosService);
+  readonly #launch = inject(LaunchService);
+  readonly #store = inject(LibraryStore);
   readonly #ipc = inject(IpcService);
   readonly #notify = inject(NotificationService);
 
@@ -89,6 +95,21 @@ export class SettingsDialog {
 
   // --- BIOS folder (§10.2, task 12.2) ----------------------------------------
   readonly biosPath = computed(() => this.settings().biosPath);
+
+  // --- launching / emulators (§11.1, tasks 13.1, 13.9–13.10) -----------------
+  readonly defaultKind = computed(() => this.settings().launch.defaultKind);
+  readonly retroarchDir = computed(() => this.settings().launch.retroarchDir);
+  /** The per-system overrides, as a stable, sorted list for the settings table. */
+  readonly emulatorOverrides = computed<readonly EmulatorConfig[]>(() =>
+    Object.values(this.settings().launch.emulators).sort((a, b) => a.system.localeCompare(b.system)),
+  );
+  /** Every present system's key — the scope of "Prepare launching" (§11.5). */
+  readonly presentSystems = computed(() => this.#store.systems().map((system) => system.key));
+  readonly prepareRun = signal<TaskRun | undefined>(undefined);
+  readonly preparing = computed(() => {
+    const run = this.prepareRun();
+    return run !== undefined && !run.finished();
+  });
 
   // --- thumbnails (open question Q3) -----------------------------------------
   readonly thumbnailDir = computed(() => this.settings().thumbnailCacheDir);
@@ -233,6 +254,51 @@ export class SettingsDialog {
       this.#bios.rescan();
       this.#notify.success('BIOS folder back to the default', 'The BIOS folder in the library root.');
     }
+  }
+
+  // --- launching / emulator actions (§11.1, tasks 13.1, 13.9–13.10) ----------
+  async setDefaultKind(kind: EmulatorKind): Promise<void> {
+    if (kind === this.defaultKind()) {
+      return;
+    }
+    if (await this.#launch.configure({ defaultKind: kind })) {
+      this.#notify.success(kind === 'retroarch' ? 'Default: managed RetroArch' : 'Default: a custom emulator');
+    }
+  }
+
+  async chooseRetroArchDir(): Promise<void> {
+    const path = await this.library.chooseDirectory('Choose where to keep RetroArch');
+    if (path !== undefined && (await this.#launch.configure({ retroarchDir: path }))) {
+      this.#notify.success('RetroArch folder changed');
+    }
+  }
+
+  async useDefaultRetroArchDir(): Promise<void> {
+    if (await this.#launch.configure({ retroarchDir: '' })) {
+      this.#notify.success('RetroArch will be kept in the default app folder');
+    }
+  }
+
+  async forgetEmulator(system: string): Promise<void> {
+    if (await this.#launch.configure({ forgetEmulator: system })) {
+      this.#notify.success(`Reset the emulator for ${system}`);
+    }
+  }
+
+  /** Pre-download RetroArch and every present system's core (§11.5, task 13.10). */
+  prepareLaunching(): void {
+    if (this.preparing()) {
+      return;
+    }
+    const run = this.#launch.startPrepare(this.presentSystems());
+    if (run === undefined) {
+      return;
+    }
+    this.prepareRun.set(run);
+    run.completion.then(
+      () => this.#notify.success('Launcher ready', 'RetroArch and the recommended cores are downloaded.'),
+      () => undefined,
+    );
   }
 
   // --- thumbnail actions -----------------------------------------------------

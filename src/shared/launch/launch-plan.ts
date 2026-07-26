@@ -1,0 +1,167 @@
+import type { BiosCoverage } from '../bios/bios-coverage';
+import type { BiosRequirement } from '../bios/bios-table';
+import {
+  coreRecommendationFor,
+  resolveCore,
+  systemHasManagedCore,
+  systemNeedsBios,
+} from './core-table';
+import { emulatorConfigFor } from './launch-settings';
+import type { EmulatorConfig, EmulatorKind, LaunchSettings } from './launch-settings';
+
+/**
+ * The pure launch decisions (§11.5, task 13.7).
+ *
+ * Given the launch settings, the recommended-core table and — for the gate — the
+ * §10 BIOS coverage, this decides *what* a Play action does before any process is
+ * spawned or anything downloaded: which emulator runs the game (or that none is
+ * configured yet, so the first-launch prompt is due), whether a `needsBios` core
+ * is safe to launch, and, for the "Prepare launching" batch, which cores the
+ * present systems will need. Node-free and unit-tested; the main process turns
+ * these decisions into spawns and downloads.
+ */
+
+/** How a system will be launched, once resolved (§11.5). */
+export interface EmulatorResolution {
+  readonly system: string;
+  /** The stored per-system override that will run it, when one exists. */
+  readonly config?: EmulatorConfig;
+  /** True when nothing is configured yet — show the first-launch prompt (§11.5). */
+  readonly needsFirstLaunch: boolean;
+  /** RetroArch has no usable core for this system — steer to a custom emulator (§11.3). */
+  readonly standalonePreferred: boolean;
+  /** The table's recommended core, when it knows one (for the prompt's copy). */
+  readonly recommendedCore?: string;
+}
+
+/**
+ * Resolves the emulator for a system (§11.5, step 1). A stored override wins; with
+ * none, the caller shows the first-launch prompt — even though there is a global
+ * default kind, a system is only configured once the user has confirmed it, so a
+ * fresh system always prompts (§11.5).
+ */
+export function resolveEmulator(settings: LaunchSettings, system: string): EmulatorResolution {
+  const recommendation = coreRecommendationFor(system);
+  const standalonePreferred =
+    recommendation?.standalonePreferred === true || !systemHasManagedCore(system);
+  const base: EmulatorResolution = {
+    system,
+    needsFirstLaunch: true,
+    standalonePreferred,
+    ...(recommendation?.core === undefined ? {} : { recommendedCore: recommendation.core }),
+  };
+
+  const config = emulatorConfigFor(settings, system);
+  return config === undefined ? base : { ...base, config, needsFirstLaunch: false };
+}
+
+/**
+ * The default config to store when the user accepts a kind at the first-launch
+ * prompt (§11.5). RetroArch stores a bare config (the launch resolves the core
+ * from the table); a `custom` config cannot be synthesised — the UI collects the
+ * executable and template first — so `undefined` is returned for it, as it is for
+ * a RetroArch choice on a system with no managed core.
+ */
+export function defaultEmulatorConfig(
+  system: string,
+  kind: EmulatorKind,
+): EmulatorConfig | undefined {
+  if (kind === 'retroarch') {
+    return systemHasManagedCore(system) ? { system, kind: 'retroarch' } : undefined;
+  }
+  return undefined;
+}
+
+/** The verdict of the launch-time BIOS gate (§11.4, task 13.7). */
+export interface BiosLaunchGate {
+  /** The system's core needs a BIOS at all (only then is anything gated). */
+  readonly required: boolean;
+  /** True when the required BIOS are present, or nothing is required. */
+  readonly satisfied: boolean;
+  /** True only when coverage was actually consulted — false when the table does
+   * not cover this system's BIOS, so presence could not be verified (§10.3, Q5). */
+  readonly checked: boolean;
+  /** The launch should not proceed: a required BIOS is missing or `bad` (§11.4). */
+  readonly blocked: boolean;
+  /** The required BIOS still needed, for the warning ("needs dc_flash.bin"). */
+  readonly missing: readonly BiosRequirement[];
+}
+
+/**
+ * Whether a launch may proceed given §10 coverage (§11.4). Only managed RetroArch
+ * is gated — for a custom emulator the BIOS are the user's own concern (§11.7).
+ * A system whose BIOS the table does not cover is *not* blocked blind: the gate
+ * reports `checked: false` so the UI can note it could not verify, rather than
+ * fabricate an always-missing requirement (§10.3's narrow-and-correct posture).
+ */
+export function biosLaunchGate(
+  system: string,
+  kind: EmulatorKind,
+  coverage: BiosCoverage | undefined,
+): BiosLaunchGate {
+  const required = kind === 'retroarch' && systemNeedsBios(system);
+  if (!required) {
+    return { required: false, satisfied: true, checked: false, blocked: false, missing: [] };
+  }
+  if (coverage === undefined || coverage.entries.length === 0) {
+    return { required: true, satisfied: true, checked: false, blocked: false, missing: [] };
+  }
+  return {
+    required: true,
+    satisfied: coverage.satisfied,
+    checked: true,
+    blocked: !coverage.satisfied,
+    missing: coverage.missingRequired,
+  };
+}
+
+/** The coverage row for a system, from the derived list (case-insensitive). */
+export function findSystemCoverage(
+  coverages: readonly BiosCoverage[],
+  system: string,
+): BiosCoverage | undefined {
+  const key = system.trim().toLowerCase();
+  return coverages.find((coverage) => coverage.system.toLowerCase() === key);
+}
+
+/** One system's managed-RetroArch download target for the "Prepare launching" batch. */
+export interface PrepareTarget {
+  readonly system: string;
+  /** The core to ensure — the per-system override if valid, else the recommendation. */
+  readonly core: string;
+}
+
+/**
+ * The cores to pre-download for a set of present systems (§11.5, task 13.10).
+ * Skips systems the user has configured as a custom emulator (their own concern)
+ * and systems with no managed core (standalone-preferred), so "Prepare launching"
+ * fetches exactly the cores managed launches will use.
+ */
+export function prepareTargets(
+  settings: LaunchSettings,
+  systems: readonly string[],
+): PrepareTarget[] {
+  const targets: PrepareTarget[] = [];
+  const seen = new Set<string>();
+  for (const system of systems) {
+    const key = system.trim().toLowerCase();
+    if (key === '' || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const override = emulatorConfigFor(settings, system);
+    if (override?.kind === 'custom') {
+      continue; // the user runs this one with their own emulator
+    }
+    const core = resolveCore(system, override?.core);
+    if (core !== undefined) {
+      targets.push({ system, core });
+    }
+  }
+  return targets;
+}
+
+/** The distinct cores across prepare targets — what the installer actually downloads. */
+export function distinctCores(targets: readonly PrepareTarget[]): string[] {
+  return [...new Set(targets.map((target) => target.core))];
+}

@@ -1,0 +1,149 @@
+:host {
+  display: contents;
+}
+
+.play__bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+/* The primary CTA stretches to fill the bar (running: sits beside Stop). */
+:host ::ng-deep .play__cta {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.play__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.play__lead {
+  margin: 0;
+  color: var(--p-text-color);
+}
+
+.play__center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1.5rem 1rem 0.5rem;
+  text-align: center;
+  color: var(--p-text-muted-color);
+
+  i {
+    font-size: 1.5rem;
+  }
+}
+
+.play__error {
+  color: var(--p-red-400, #f87171);
+}
+
+.play__options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.play__option {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  text-align: left;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-border-radius, 8px);
+  background: transparent;
+  color: var(--p-text-color);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+
+  &:hover:not(:disabled) {
+    border-color: var(--p-primary-color);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+.play__option--on {
+  border-color: var(--p-primary-color);
+  background: color-mix(in srgb, var(--p-primary-color) 12%, transparent);
+}
+
+.play__option-title {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.play__option-hint {
+  font-size: 0.78rem;
+  color: var(--p-text-muted-color);
+}
+
+.play__custom {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.play__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.play__label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--p-text-muted-color);
+}
+
+.play__row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.play__grow {
+  flex: 1 1 auto;
+}
+
+.play__hint {
+  color: var(--p-text-muted-color);
+  font-size: 0.75rem;
+}
+
+.play__missing {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+
+  li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.4rem 0.6rem;
+    border: 1px solid var(--p-content-border-color);
+    border-radius: var(--p-border-radius-sm, 6px);
+
+    small {
+      color: var(--p-text-muted-color);
+      font-size: 0.72rem;
+    }
+  }
+}

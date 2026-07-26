@@ -1,0 +1,162 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+
+import { sevenZipExtractArgs, tarExtractArgs } from '../../src/shared/archive/seven-zip-args';
+import type { Logger } from '../logger';
+
+/**
+ * Extracting a `.7z` archive via a subprocess (§8.5.2, §16.8, task 13.3).
+ *
+ * RetroArch's Windows build is a `.7z` (LZMA), which the in-process zlib path
+ * cannot read — so it is unpacked by a real extractor. The app prefers a 7-Zip
+ * console when one is available (a bundled copy Phase 14 ships, or one on PATH),
+ * and falls back to Windows' built-in `tar.exe` (bsdtar/libarchive), which reads
+ * LZMA 7-Zip archives — so extraction works out of the box on Windows 10 1803+
+ * with nothing bundled. Nothing is quoted: args are passed to `spawn` as an array.
+ *
+ * The extractor is resolved fresh each call and the first candidate that runs
+ * wins; a caller override (`ROM_MANAGER_7ZIP`) is honoured first, for a smoke
+ * test or a user who keeps 7-Zip somewhere unusual.
+ */
+
+export interface ExtractArchiveOptions {
+  readonly signal?: AbortSignal;
+  readonly logger?: Logger;
+}
+
+interface ExtractPlan {
+  readonly args: string[];
+  /** Working directory to spawn in; the caller's default when absent. */
+  readonly cwd?: string;
+}
+
+interface Extractor {
+  readonly label: string;
+  readonly exe: string;
+  /** Turns the archive + destination into the child's args and working directory. */
+  readonly plan: (archivePath: string, destDir: string) => ExtractPlan;
+  /** An absolute path that must exist to be tried; a bare command is tried via PATH. */
+  readonly requireFile?: boolean;
+}
+
+/** Extracts `archivePath` into `destDir`, trying each available extractor in turn. */
+export async function extractArchive(
+  archivePath: string,
+  destDir: string,
+  options: ExtractArchiveOptions = {},
+): Promise<void> {
+  await mkdir(destDir, { recursive: true });
+  const candidates = resolveExtractors();
+
+  let lastError: unknown;
+  for (const extractor of candidates) {
+    if (extractor.requireFile === true && !existsSync(extractor.exe)) {
+      continue;
+    }
+    try {
+      await run(extractor, archivePath, destDir, options);
+      options.logger?.info('Extracted archive', { archivePath, destDir, with: extractor.label });
+      return;
+    } catch (cause) {
+      if (isMissingExecutable(cause)) {
+        continue; // this extractor is not on this machine — try the next
+      }
+      lastError = cause;
+      options.logger?.warn('An extractor failed', { with: extractor.label, cause: describe(cause) });
+    }
+  }
+  throw new Error(
+    lastError === undefined
+      ? 'No archive extractor is available (need a 7-Zip console or Windows tar.exe).'
+      : `Could not extract the archive: ${describe(lastError)}`,
+  );
+}
+
+/** A 7-Zip console plans as `x <archive> -o<dest>` — it handles Windows paths as-is. */
+const sevenZipPlan = (archivePath: string, destDir: string): ExtractPlan => ({
+  args: sevenZipExtractArgs(archivePath, destDir),
+});
+
+/**
+ * bsdtar plans to run *from the destination* and read the archive by a colon-free
+ * relative path, extracting into the working directory — the portable way past
+ * Windows bsdtar's drive-letter-as-host parsing (it mishandles a `C:\…` in both
+ * `-f` and `-C`). Cross-drive is the one case this cannot relativise; a 7-Zip
+ * console, when present, has no such limitation.
+ */
+const tarPlan = (archivePath: string, destDir: string): ExtractPlan => ({
+  args: tarExtractArgs(path.relative(destDir, archivePath)),
+  cwd: destDir,
+});
+
+/** The extractors to try, best first. */
+function resolveExtractors(): Extractor[] {
+  const list: Extractor[] = [];
+  const override = process.env['ROM_MANAGER_7ZIP'];
+  if (override !== undefined && override.trim() !== '') {
+    list.push({ label: 'override 7-Zip', exe: override.trim(), plan: sevenZipPlan, requireFile: true });
+  }
+  // A copy bundled with the app (electron-builder extraResources → resources/7-Zip).
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath !== '') {
+    list.push({
+      label: 'bundled 7-Zip',
+      exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'),
+      plan: sevenZipPlan,
+      requireFile: true,
+    });
+  }
+  // A copy checked into the source tree for development.
+  list.push({
+    label: 'dev 7-Zip',
+    exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'),
+    plan: sevenZipPlan,
+    requireFile: true,
+  });
+  // A 7-Zip console on PATH.
+  list.push({ label: '7z (PATH)', exe: '7z', plan: sevenZipPlan });
+  list.push({ label: '7za (PATH)', exe: '7za', plan: sevenZipPlan });
+  // Windows' built-in bsdtar reads 7-Zip archives — the always-there fallback.
+  list.push({ label: 'tar (bsdtar)', exe: 'tar', plan: tarPlan });
+  return list;
+}
+
+/** Spawns one extractor and resolves on a clean exit, capturing stderr for the message. */
+function run(
+  extractor: Extractor,
+  archivePath: string,
+  destDir: string,
+  options: ExtractArchiveOptions,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const { args, cwd } = extractor.plan(archivePath, destDir);
+    const child = spawn(extractor.exe, args, {
+      windowsHide: true,
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    let stderr = '';
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4096) {
+        stderr += chunk.toString('utf8');
+      }
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`${extractor.label} exited with code ${code ?? 'null'}: ${stderr.trim()}`));
+      }
+    });
+  });
+}
+
+function isMissingExecutable(cause: unknown): boolean {
+  return (cause as { code?: string } | null)?.code === 'ENOENT';
+}
+
+function describe(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}

@@ -19,10 +19,16 @@ import { MEDIA_EXTENSIONS, isMediaType } from '../src/shared/library/media';
 import type { MediaType } from '../src/shared/library/media';
 import { checkGameFreshness } from '../src/shared/library/staleness';
 import { isLogLevel } from '../src/shared/logging/log-level';
-import { applySettingsPatch, setGamelistLocation } from '../src/shared/settings/settings';
+import type { LaunchSettingsPatch } from '../src/shared/launch/launch-settings';
+import {
+  applySettingsPatch,
+  setGamelistLocation,
+  updateLaunchSettings,
+} from '../src/shared/settings/settings';
 import type { SettingsPatch } from '../src/shared/settings/settings';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { BiosStore } from './bios/bios-store';
+import type { LaunchStore } from './launch/launch-store';
 import type { GamelistStore } from './library/gamelist-store';
 import type { IndexStore } from './library/index-store';
 import type { MediaFileStore } from './library/media-file-store';
@@ -143,6 +149,7 @@ export interface IpcDependencies {
   readonly mediaFiles: MediaFileStore;
   readonly romFiles: RomFileStore;
   readonly bios: BiosStore;
+  readonly launch: LaunchStore;
   readonly scrape: ScrapeStore;
   readonly thumbnails: ThumbnailCache;
   /** The default thumbnail-cache base folder, when the setting names no other (10.1). */
@@ -163,6 +170,7 @@ export function registerIpcHandlers({
   mediaFiles,
   romFiles,
   bios,
+  launch,
   scrape,
   thumbnails,
   userDataPath,
@@ -547,6 +555,58 @@ export function registerIpcHandlers({
     }
     return bios.delete({ rootPath: request.rootPath, path: request.path });
   });
+
+  handle(logger, 'launch:resolve', (request) => {
+    if (!namesOneGame(request)) {
+      throw invalidRequest('launch:resolve requires a rootPath, system and romPath.');
+    }
+    return launch.resolve(request);
+  });
+
+  handle(logger, 'launch:play', (request) => {
+    if (!namesOneGame(request)) {
+      throw invalidRequest('launch:play requires a rootPath, system and romPath.');
+    }
+    return launch.play(request);
+  });
+
+  handle(logger, 'launch:configure', (request) => {
+    if (request === null || typeof request !== 'object') {
+      throw invalidRequest('launch:configure requires a launch-settings patch.');
+    }
+    // One authority for a valid launch config: `updateLaunchSettings` normalises,
+    // so an invalid custom emulator (no executable) is dropped here rather than
+    // trusted because it came over IPC.
+    return settings.update((current) => updateLaunchSettings(current, request as LaunchSettingsPatch));
+  });
+
+  handle(logger, 'launch:choose-executable', async (_request, event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose an emulator executable',
+      buttonLabel: 'Use this emulator',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Programs', extensions: ['exe', 'bat', 'cmd', 'com'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+
+  handle(logger, 'launch:terminate', (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.launchId !== 'string') {
+      throw invalidRequest('launch:terminate requires a launchId.');
+    }
+    return { terminated: launch.terminate(request.launchId) };
+  });
+
+  handle(logger, 'launch:list-running', () => launch.listRunning());
 
   handle(logger, 'export:choose-directory', async (_request, event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);

@@ -18,6 +18,7 @@ export const TASK_KINDS = [
   'library:export',
   'library:hash',
   'library:scrape',
+  'library:prepare-launch',
 ] as const;
 
 /**
@@ -149,6 +150,29 @@ export interface LibraryScrapeResult {
   readonly stoppedReason?: string;
 }
 
+/**
+ * Payload for `library:prepare-launch` (§11.5, tasks 13.3–13.4, 13.10). Ensures
+ * managed RetroArch and the recommended cores for the given present systems —
+ * one system before a first launch, or all of them for the "Prepare launching"
+ * batch. Downloads/extraction stream progress and are cancellable.
+ */
+export interface LibraryPrepareLaunchPayload {
+  readonly rootPath: string;
+  readonly systems: readonly string[];
+}
+
+/** The end-of-run summary of a prepare-launch: what was fetched vs already present. */
+export interface LibraryPrepareLaunchResult {
+  /** True when RetroArch itself was downloaded this run (false when already present). */
+  readonly retroarchInstalled: boolean;
+  /** Cores downloaded this run. */
+  readonly coresInstalled: number;
+  /** Cores that were already present. */
+  readonly coresPresent: number;
+  /** How many systems were in scope (managed, non-standalone). */
+  readonly systems: number;
+}
+
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export type TaskStatus = 'running' | 'completed' | 'cancelled' | 'failed';
@@ -226,6 +250,8 @@ export function taskKindLabel(kind: TaskKind): string {
       return 'Hashing ROMs';
     case 'library:scrape':
       return 'Scraping';
+    case 'library:prepare-launch':
+      return 'Preparing launcher';
     case 'diagnostics:selftest':
       return 'Self-test';
   }

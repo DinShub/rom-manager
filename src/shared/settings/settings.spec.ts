@@ -1,3 +1,4 @@
+import { defaultLaunchSettings } from '../launch/launch-settings';
 import { DEFAULT_GAMELIST_LOCATION } from '../library/layout';
 import {
   MAX_RECENT_ROOTS,
@@ -31,6 +32,7 @@ describe('normaliseSettings', () => {
       watchLibrary: true,
       gamelistLocation: DEFAULT_GAMELIST_LOCATION,
       scraperRegionChain: [],
+      launch: defaultLaunchSettings(),
     });
   });
 
@@ -41,6 +43,7 @@ describe('normaliseSettings', () => {
       watchLibrary: true,
       gamelistLocation: DEFAULT_GAMELIST_LOCATION,
       scraperRegionChain: [],
+      launch: defaultLaunchSettings(),
     });
   });
 
@@ -183,6 +186,7 @@ describe('rememberRoot', () => {
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
+        launch: defaultLaunchSettings(),
       },
       'D:\\B',
     );
@@ -199,6 +203,7 @@ describe('rememberRoot', () => {
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
+        launch: defaultLaunchSettings(),
       },
       'd:\\emulators stuff\\',
     );
@@ -230,6 +235,7 @@ describe('forgetRoot', () => {
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
+        launch: defaultLaunchSettings(),
       },
       'D:\\B',
     );
@@ -247,6 +253,7 @@ describe('forgetRoot', () => {
         watchLibrary: true,
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
+        launch: defaultLaunchSettings(),
       },
       'd:\\a\\',
     );
