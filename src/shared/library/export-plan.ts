@@ -11,6 +11,7 @@ import {
   serializeGamelist,
 } from './gamelist';
 import type { GamelistRemoval } from './gamelist';
+import type { MuosPreflight } from '../muos/muos-plan';
 import { fileNameOf } from './paths';
 
 /**
@@ -30,6 +31,14 @@ import { fileNameOf } from './paths';
  * decides the shape of the result.
  */
 
+/**
+ * Which on-disk contract an export writes (§18). ES-DE's `Roms`/`Data`/
+ * `gamelists` tree, or muOS's `ROMS` + `MUOS/info` tree — the same scope, target,
+ * overwrite and progress machinery, only the layout and generated side files
+ * differ, so both produce an {@link ExportPlan} and one executor runs it (§18.11).
+ */
+export type ExportFormat = 'es-de' | 'muos';
+
 /** Whole library, a set of systems, or a hand-picked set of games (task 9.1). */
 export type ExportScope =
   | { readonly kind: 'library' }
@@ -41,7 +50,7 @@ export type ExportTarget =
   | { readonly kind: 'folder'; readonly path: string }
   | { readonly kind: 'zip'; readonly path: string };
 
-/** One file to copy, with the ES-DE-relative destination it lands at (task 9.2). */
+/** One file to copy, with the format-relative destination it lands at (task 9.2). */
 export interface ExportFile {
   /** Absolute source path from the index. */
   readonly from: string;
@@ -50,6 +59,46 @@ export interface ExportFile {
   readonly role: 'rom' | 'media' | 'bios';
   readonly system: string;
   readonly mediaType?: MediaType;
+}
+
+/**
+ * A generated side file — a POSIX destination plus how its text is produced
+ * (§18.11). Generalises §9's filtered gamelist so one executor serves both
+ * formats: `gamelist` reads and prunes the source; `static` carries its own
+ * bytes; `json-merge` is read-modify-written against the target so an existing
+ * file's keys survive (§18.4). The executor switches on `kind` in one place
+ * instead of growing a branch per format.
+ */
+export type ExportDocument =
+  | ExportGamelistDocument
+  | ExportStaticDocument
+  | ExportJsonMergeDocument;
+
+/** ES-DE's filtered `gamelist.xml` — read the source, keep only these games (task 9.3). */
+export interface ExportGamelistDocument {
+  readonly kind: 'gamelist';
+  readonly path: string;
+  readonly system: string;
+  /** The basenames whose `<game>` entries survive the filter, case as indexed. */
+  readonly basenames: readonly string[];
+}
+
+/** A document whose full text is decided by the (pure) plan — muOS `.txt`/`.cfg`. */
+export interface ExportStaticDocument {
+  readonly kind: 'static';
+  readonly path: string;
+  readonly content: string;
+}
+
+/**
+ * A flat JSON object merged into whatever the target already holds, so names the
+ * user typed on the device — or a previous export — are never clobbered; a key
+ * present on both sides is taken from the export only under Overwrite (§18.4).
+ */
+export interface ExportJsonMergeDocument {
+  readonly kind: 'json-merge';
+  readonly path: string;
+  readonly entries: Readonly<Record<string, string>>;
 }
 
 /** Extra choices beyond the scope (§10.7, task 12.8). */
@@ -64,28 +113,17 @@ export interface ExportOptions {
   readonly includeUnidentifiedBios?: boolean;
 }
 
-/**
- * How to build one system's filtered `gamelist.xml` in the export (task 9.3).
- * The executor reads the system's source gamelist and hands it, with these
- * basenames, to {@link filterGamelist} — keeping only the exported games'
- * entries and everything else the file holds.
- */
-export interface ExportGamelistPlan {
-  readonly system: string;
-  /** POSIX path under the export root: `gamelists/<system>/gamelist.xml`. */
-  readonly path: string;
-  /** The basenames whose `<game>` entries survive the filter, case as indexed. */
-  readonly basenames: readonly string[];
-}
-
 export interface ExportPlan {
+  /** Which layout this plan writes (§18.11). */
+  readonly format: ExportFormat;
   /** Number of distinct games in scope. */
   readonly games: number;
   /** System keys with at least one exported game, in display order. */
   readonly systems: readonly string[];
   /** Every ROM, media and BIOS file to copy, ROMs first within each system. */
   readonly files: readonly ExportFile[];
-  readonly gamelists: readonly ExportGamelistPlan[];
+  /** The generated side files — gamelists for ES-DE, `.txt`/`.json`/`.cfg` for muOS. */
+  readonly documents: readonly ExportDocument[];
   /** How many of `files` are BIOS images — for the wizard's preview (§10.7). */
   readonly biosFiles: number;
   /**
@@ -94,6 +132,11 @@ export interface ExportPlan {
    * copying and reported in the summary (task 9.7), not promised up front.
    */
   readonly romBytes: number;
+  /**
+   * The muOS preflight (§18.9) — how each system resolves, what is renamed,
+   * merged, unsupported or skipped. Present only when `format` is `muos`.
+   */
+  readonly muos?: MuosPreflight;
 }
 
 export const EXPORT_ROMS_DIRECTORY = 'Roms';
@@ -187,7 +230,8 @@ export function planExport(
     }
   }
 
-  const gamelists: ExportGamelistPlan[] = orderedSystems.map((system) => ({
+  const documents: ExportDocument[] = orderedSystems.map((system) => ({
+    kind: 'gamelist',
     system,
     path: posix(EXPORT_GAMELISTS_DIRECTORY, system, GAMELIST_FILE_NAME),
     basenames: basenamesBySystem.get(system) ?? [],
@@ -201,10 +245,11 @@ export function planExport(
   files.push(...biosFiles);
 
   return {
+    format: 'es-de',
     games: games.length,
     systems: orderedSystems,
     files,
-    gamelists,
+    documents,
     biosFiles: biosFiles.length,
     romBytes,
   };
@@ -220,11 +265,13 @@ export function planExport(
  * one. `bad`/`unknown` files are skipped unless the override asks for them, so a
  * corrupt image is never propagated.
  */
-function planBiosFiles(
+export function planBiosFiles(
   index: LibraryIndex,
   exportedSystems: ReadonlySet<string>,
   allSystems: boolean,
   options: ExportOptions,
+  /** The POSIX directory BIOS lands under — `BIOS` for ES-DE, `MUOS/bios` for muOS (§18.6). */
+  biosDirectory: string = EXPORT_BIOS_DIRECTORY,
 ): ExportFile[] {
   const inventory = index.bios;
   if (inventory === undefined) {
@@ -245,14 +292,14 @@ function planBiosFiles(
       if (!allSystems && !exportedSystems.has(system.toLowerCase())) {
         continue;
       }
-      const destination = posix(EXPORT_BIOS_DIRECTORY, file.requirement.filename);
+      const destination = posix(biosDirectory, file.requirement.filename);
       if (claimed.has(destination.toLowerCase())) {
         continue; // a correctly-named copy already claimed this name
       }
       claimed.add(destination.toLowerCase());
       files.push({ from: file.file.path, path: destination, role: 'bios', system });
     } else if (options.includeUnidentifiedBios && !identified) {
-      const destination = posix(EXPORT_BIOS_DIRECTORY, file.name);
+      const destination = posix(biosDirectory, file.name);
       if (claimed.has(destination.toLowerCase())) {
         continue;
       }
@@ -296,6 +343,6 @@ export function filterGamelist(
 }
 
 /** Joins segments with `/` — a zip entry name, and the split key for a folder copy. */
-function posix(...segments: string[]): string {
+export function posix(...segments: string[]): string {
   return segments.join('/');
 }

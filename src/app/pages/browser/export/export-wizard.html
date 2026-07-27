@@ -5,7 +5,7 @@
     [text]="true"
     icon="pi pi-download"
     label="Export"
-    title="Export ROMs, media and gamelists as an ES-DE-ready package"
+    title="Export ROMs and media as an ES-DE or muOS package"
     [disabled]="totalGames() === 0"
     (onClick)="show()"
   />
@@ -17,8 +17,41 @@
     [modal]="true"
     [dismissableMask]="!running()"
     [closable]="!running()"
-    [style]="{ width: '38rem' }"
+    [style]="{ width: '40rem' }"
   >
+    <!-- Format (§18.12) -->
+    <section class="export__section">
+      <h4 class="export__heading">Format</h4>
+      <div class="export__group export__group--formats" role="radiogroup" aria-label="Export format">
+        <label class="export__option" for="format-esde">
+          <p-radiobutton
+            name="format"
+            value="es-de"
+            inputId="format-esde"
+            [ngModel]="format()"
+            (ngModelChange)="setFormat($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            ES-DE <small>Roms / Data / gamelists tree</small>
+          </span>
+        </label>
+        <label class="export__option" for="format-muos">
+          <p-radiobutton
+            name="format"
+            value="muos"
+            inputId="format-muos"
+            [ngModel]="format()"
+            (ngModelChange)="setFormat($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            muOS <small>handheld — ROMS + catalogue art</small>
+          </span>
+        </label>
+      </div>
+    </section>
+
     <!-- Scope (task 9.1) -->
     <section class="export__section">
       <h4 class="export__heading">What to export</h4>
@@ -85,7 +118,10 @@
             [disabled]="running()"
           />
           <span class="export__option-label">
-            Folder <small>an SD card or an Android ES-DE directory</small>
+            Folder
+            <small>
+              {{ format() === 'muos' ? 'the muOS SD card root, or any folder' : 'an SD card or an Android ES-DE directory' }}
+            </small>
           </span>
         </label>
         <label class="export__option" for="target-zip">
@@ -118,6 +154,96 @@
         }
       </div>
     </section>
+
+    <!-- muOS options (§18.3–§18.5) -->
+    @if (format() === 'muos') {
+      <section class="export__section">
+        <h4 class="export__heading">Artwork &amp; metadata</h4>
+        <div class="export__artwork">
+          @for (choice of artworkChoices; track choice.key) {
+            <label class="export__option export__option--inline" [attr.for]="'art-' + choice.key">
+              <p-checkbox
+                [inputId]="'art-' + choice.key"
+                [binary]="true"
+                [ngModel]="isArtwork(choice.key)"
+                (ngModelChange)="toggleArtwork(choice.key, $event)"
+                [disabled]="running()"
+              />
+              <span class="export__option-label">
+                {{ choice.label }} <small>{{ choice.hint }}</small>
+              </span>
+            </label>
+          }
+        </div>
+
+        <label class="export__option export__option--inline" for="muos-desc">
+          <p-checkbox
+            inputId="muos-desc"
+            [binary]="true"
+            [ngModel]="descriptions()"
+            (ngModelChange)="setDescriptions($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            Descriptions <small>the gamelist text muOS shows per game</small>
+          </span>
+        </label>
+
+        <label class="export__option export__option--inline" for="muos-names">
+          <p-checkbox
+            inputId="muos-names"
+            [binary]="true"
+            [ngModel]="displayNames()"
+            (ngModelChange)="setDisplayNames($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            Display names <small>turn dump filenames into clean titles</small>
+          </span>
+        </label>
+
+        <label class="export__option export__option--inline" for="muos-fav">
+          <p-checkbox
+            inputId="muos-fav"
+            [binary]="true"
+            [ngModel]="favourites()"
+            (ngModelChange)="setFavourites($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            Favourites collection <small>the games you flagged, as a muOS collection</small>
+          </span>
+        </label>
+
+        @if (favourites()) {
+          <div class="export__slot" role="radiogroup" aria-label="SD card slot">
+            <span class="export__slot-label">Card goes in</span>
+            <label class="export__option" for="slot-sd1">
+              <p-radiobutton
+                name="sdSlot"
+                value="sd1"
+                inputId="slot-sd1"
+                [ngModel]="sdSlot()"
+                (ngModelChange)="setSdSlot($event)"
+                [disabled]="running()"
+              />
+              <span class="export__option-label">SD1 <small>/mnt/mmc</small></span>
+            </label>
+            <label class="export__option" for="slot-sd2">
+              <p-radiobutton
+                name="sdSlot"
+                value="sd2"
+                inputId="slot-sd2"
+                [ngModel]="sdSlot()"
+                (ngModelChange)="setSdSlot($event)"
+                [disabled]="running()"
+              />
+              <span class="export__option-label">SD2 <small>/mnt/sdcard</small></span>
+            </label>
+          </div>
+        }
+      </section>
+    }
 
     <!-- Options (task 9.6) -->
     <section class="export__section">
@@ -165,6 +291,93 @@
             <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
           }
         </p>
+
+        <!-- muOS preflight (§18.9, §18.12) -->
+        @if (preflight(); as pre) {
+          <div class="export__preflight">
+            @if (unsupportedSystems().length > 0) {
+              <p class="export__warn">
+                <i class="pi pi-exclamation-triangle"></i>
+                <span>
+                  {{ unsupportedSystems().length }} system{{ unsupportedSystems().length === 1 ? '' : 's' }}
+                  muOS has no core for — exported, but nothing auto-assigns.
+                </span>
+                <p-button
+                  label="Deselect these"
+                  size="small"
+                  [link]="true"
+                  [disabled]="running()"
+                  (onClick)="deselectUnsupported()"
+                />
+              </p>
+            }
+            @if (excludedCount() > 0) {
+              <p class="export__warn export__warn--muted">
+                <i class="pi pi-filter-slash"></i>
+                <span>{{ excludedCount() }} system{{ excludedCount() === 1 ? '' : 's' }} deselected.</span>
+                <p-button label="Undo" size="small" [link]="true" [disabled]="running()" (onClick)="clearExclusions()" />
+              </p>
+            }
+            @if (pre.collisions.length > 0) {
+              <p class="export__warn">
+                <i class="pi pi-clone"></i>
+                {{ pre.collisions.length }} name collision{{ pre.collisions.length === 1 ? '' : 's' }} —
+                one file wins each; the rest are listed below.
+              </p>
+            }
+            @if (pre.gamesWithoutBox > 0) {
+              <p class="export__warn export__warn--muted">
+                <i class="pi pi-image"></i> {{ pre.gamesWithoutBox }} game(s) have no box art.
+              </p>
+            }
+            @if (pre.skippedVideos > 0) {
+              <p class="export__warn export__warn--muted">
+                <i class="pi pi-video"></i> {{ pre.skippedVideos }} video(s) skipped — muOS reads .mp4 only.
+              </p>
+            }
+            @if (pre.illegalNames.length > 0) {
+              <p class="export__warn">
+                <i class="pi pi-ban"></i> {{ pre.illegalNames.length }} game(s) skipped for a name the SD card cannot store.
+              </p>
+            }
+            @if (pre.collection; as collection) {
+              <p class="export__warn export__warn--muted">
+                <i class="pi pi-star"></i>
+                Favourites → {{ collection.mount }}/ROMS ({{ collection.games }} game{{ collection.games === 1 ? '' : 's' }}).
+              </p>
+            }
+            <p class="export__warn export__warn--muted">
+              <i class="pi pi-info-circle"></i>
+              Folder names show only with muOS's <em>Friendly Folder Names</em> setting on.
+            </p>
+
+            <details class="export__systems">
+              <summary>Per-system detail ({{ pre.systems.length }})</summary>
+              <ul>
+                @for (system of pre.systems; track system.esdeKey) {
+                  <li [class.export__system--unsupported]="!system.supported">
+                    <span class="export__system-name">
+                      {{ system.folder }}
+                      @if (system.renamedFrom) {
+                        <small>← {{ system.renamedFrom }}</small>
+                      }
+                      @if (system.mergedFrom) {
+                        <small>merged: {{ system.mergedFrom.join(' + ') }}</small>
+                      }
+                    </span>
+                    <span class="export__system-detail">
+                      @if (system.supported) {
+                        {{ system.catalogue }} · core {{ system.core }} · {{ system.games }} games
+                      } @else {
+                        no muOS system · {{ system.games }} games
+                      }
+                    </span>
+                  </li>
+                }
+              </ul>
+            </details>
+          </div>
+        }
       } @else {
         <p class="export__preview export__preview--empty">
           <i class="pi pi-info-circle"></i> Nothing to export for this choice.

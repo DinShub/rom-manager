@@ -7,16 +7,23 @@ import type {
   LibraryScanOutcome,
   LibraryScanResult,
 } from '../../../shared/ipc/tasks';
-import type { LibraryExportPayload, LibraryImportPayload } from '../../../shared/ipc/tasks';
+import type {
+  LibraryExportPayload,
+  LibraryImportPayload,
+  MuosExportPayloadOptions,
+} from '../../../shared/ipc/tasks';
 import { describeChanges } from '../../../shared/library/diff';
 import type { LibraryChangeSummary } from '../../../shared/library/diff';
 import { planExport } from '../../../shared/library/export-plan';
 import type {
+  ExportFormat,
   ExportOptions,
   ExportPlan,
   ExportScope,
   ExportTarget,
 } from '../../../shared/library/export-plan';
+import { planMuosExport } from '../../../shared/muos/muos-plan';
+import type { MuosExportOptions } from '../../../shared/muos/muos-plan';
 import type {
   CollisionMode,
   ImportOverride,
@@ -37,6 +44,14 @@ import { IpcService } from '../ipc/ipc.service';
 import { TaskService } from '../ipc/task.service';
 import type { TaskRun } from '../ipc/task.service';
 import { LibraryStore } from './library-store';
+
+/** The full set of choices for starting an export — the ES-DE and muOS options together. */
+export interface StartExportOptions extends ExportOptions {
+  /** Which layout to write; defaults to ES-DE (§18.12). */
+  readonly format?: ExportFormat;
+  /** muOS-only options, carried only when `format` is `muos`. */
+  readonly muos?: MuosExportPayloadOptions;
+}
 
 /** What a finished rescan reports, for the indicator in the UI (task 3.7). */
 export interface RescanReport {
@@ -383,14 +398,24 @@ export class LibraryService {
   }
 
   /**
-   * Previews an export against the held index (§9, task 9.1). Pure and computed
-   * from the same code the main process runs, so the wizard can show the exact
-   * game and file counts without a round trip — the plan it shows is the plan
-   * that will run.
+   * Previews an ES-DE export against the held index (§9, task 9.1). Pure and
+   * computed from the same code the main process runs, so the wizard can show the
+   * exact game and file counts without a round trip — the plan it shows is the
+   * plan that will run.
    */
   planExport(scope: ExportScope, options: ExportOptions = {}): ExportPlan | undefined {
     const index = this.store.index();
     return index === undefined ? undefined : planExport(index, scope, options);
+  }
+
+  /**
+   * Previews a muOS export against the held index (§18, task 16.5), the same pure
+   * plan the main process runs — so the wizard shows the exact counts *and* the
+   * preflight (§18.9) with no round trip.
+   */
+  planMuosExport(scope: ExportScope, options: MuosExportOptions = {}): ExportPlan | undefined {
+    const index = this.store.index();
+    return index === undefined ? undefined : planMuosExport(index, scope, options);
   }
 
   /** Native folder picker for a direct-copy export target (§9, task 9.4). */
@@ -428,7 +453,7 @@ export class LibraryService {
     scope: ExportScope,
     target: ExportTarget,
     overwrite: boolean,
-    options: ExportOptions = {},
+    options: StartExportOptions = {},
   ): TaskRun | undefined {
     const rootPath = this.currentRoot();
     if (rootPath === undefined) {
@@ -439,8 +464,10 @@ export class LibraryService {
       scope,
       target,
       overwrite,
+      ...(options.format ? { format: options.format } : {}),
       ...(options.includeBios ? { includeBios: true } : {}),
       ...(options.includeUnidentifiedBios ? { includeUnidentifiedBios: true } : {}),
+      ...(options.format === 'muos' && options.muos ? { muos: options.muos } : {}),
     };
     return this.#tasks.start('library:export', payload);
   }

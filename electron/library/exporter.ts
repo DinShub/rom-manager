@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -7,7 +7,8 @@ import { finished } from 'node:stream/promises';
 import type { IpcError } from '../../src/shared/ipc/errors';
 import { filterGamelist } from '../../src/shared/library/export-plan';
 import type {
-  ExportGamelistPlan,
+  ExportDocument,
+  ExportGamelistDocument,
   ExportPlan,
   ExportTarget,
 } from '../../src/shared/library/export-plan';
@@ -16,24 +17,27 @@ import { readSystemGamelist } from '../../src/shared/library/gamelist-io';
 import { libraryLayout } from '../../src/shared/library/layout';
 import type { GamelistLocation } from '../../src/shared/library/layout';
 import { samePath } from '../../src/shared/library/paths';
+import { mergeNameJson } from '../../src/shared/muos/muos-plan';
 import { copyFileAtomic, writeFileAtomic } from '../fs-atomic';
 import type { Logger } from '../logger';
 import { ZipWriter } from '../zip/zip-writer';
 
 /**
- * The export engine (§9, tasks 9.4–9.7).
+ * The export engine (§9 tasks 9.4–9.7; §18 for muOS).
  *
- * Given a plan (`planExport`, pure) it moves the bytes: copying into a folder
- * for an SD card or an Android ES-DE directory (task 9.4), or streaming a zip
- * so a whole library never buffers in memory (task 9.5). Both honour the same
- * skip-existing-by-default / overwrite rule (task 9.6) and stream progress that
- * the task turns into a live bar and an end-of-run summary (task 9.7); both are
- * cancellable between files and, for the zip, mid-file.
+ * Given a plan (`planExport` / `planMuosExport`, both pure) it moves the bytes:
+ * copying into a folder for an SD card or a device directory (task 9.4), or
+ * streaming a zip so a whole library never buffers in memory (task 9.5). Both
+ * honour the same skip-existing-by-default / overwrite rule (task 9.6) and stream
+ * progress that the task turns into a live bar and an end-of-run summary (task
+ * 9.7); both are cancellable between files and, for the zip, mid-file.
  *
- * The one thing it reads from the source library is each system's `gamelist.xml`,
- * so `filterGamelist` can prune it to the exported games while keeping everything
- * else the file holds (§6). Everything it *writes* goes only under the export
- * target — it never touches the library it is copying from.
+ * It knows nothing about ES-DE versus muOS. Files are copied verbatim; each
+ * generated **document** carries its own kind (§18.11) and this is the one place
+ * that turns a kind into bytes — a filtered gamelist read from the source, a
+ * static `.txt`/`.cfg`, or a JSON object merged into whatever the target already
+ * holds. Everything it *writes* goes only under the export target — it never
+ * touches the library it is copying from.
  */
 
 export interface ExportProgress {
@@ -57,7 +61,8 @@ export interface ExportSummary {
   readonly target: ExportTarget;
   readonly filesWritten: number;
   readonly filesSkipped: number;
-  readonly gamelistsWritten: number;
+  /** Generated side files written — gamelists for ES-DE, `.txt`/`.json`/`.cfg` for muOS. */
+  readonly documentsWritten: number;
   readonly bytesWritten: number;
 }
 
@@ -73,12 +78,13 @@ export async function runExport(
       : await exportToFolder(fs, options, options.target.path);
 
   logger.info('Export finished', {
+    format: options.plan.format,
     target: options.target.kind,
     path: options.target.path,
     games: options.plan.games,
     filesWritten: summary.filesWritten,
     filesSkipped: summary.filesSkipped,
-    gamelistsWritten: summary.gamelistsWritten,
+    documentsWritten: summary.documentsWritten,
     bytesWritten: summary.bytesWritten,
   });
   return summary;
@@ -89,11 +95,11 @@ async function exportToFolder(
   options: ExportRunOptions,
   destinationRoot: string,
 ): Promise<ExportSummary> {
-  const total = options.plan.files.length + options.plan.gamelists.length;
+  const total = options.plan.files.length + options.plan.documents.length;
   let completed = 0;
   let filesWritten = 0;
   let filesSkipped = 0;
-  let gamelistsWritten = 0;
+  let documentsWritten = 0;
   let bytesWritten = 0;
 
   const report = (message: string): void => options.onProgress?.({ completed, total, message });
@@ -126,21 +132,32 @@ async function exportToFolder(
     report(`Copied ${filesWritten} file${filesWritten === 1 ? '' : 's'}`);
   }
 
-  for (const gamelist of options.plan.gamelists) {
+  for (const document of options.plan.documents) {
     options.signal.throwIfAborted();
-    const destination = joinSegments(destinationRoot, gamelist.path);
-    const existing = await stat(destination).catch(() => undefined);
-    if (existing === undefined || options.overwrite) {
-      const text = await filteredGamelistText(fs, options, gamelist);
+    const destination = joinSegments(destinationRoot, document.path);
+
+    // A JSON-merge document is always written: it folds the export's keys into
+    // whatever names the card already holds, so nothing is clobbered (§18.4).
+    if (document.kind === 'json-merge') {
+      const existingText = await readFile(destination, 'utf8').catch(() => undefined);
+      const text = mergeNameJson(existingText, document.entries, options.overwrite);
       await writeFileAtomic(destination, text);
-      gamelistsWritten++;
+      documentsWritten++;
       bytesWritten += Buffer.byteLength(text);
+    } else {
+      const existing = await stat(destination).catch(() => undefined);
+      if (existing === undefined || options.overwrite) {
+        const text = await documentText(fs, options, document);
+        await writeFileAtomic(destination, text);
+        documentsWritten++;
+        bytesWritten += Buffer.byteLength(text);
+      }
     }
     completed++;
-    report(`Wrote ${gamelistsWritten} gamelist${gamelistsWritten === 1 ? '' : 's'}`);
+    report(`Wrote ${documentsWritten} file${documentsWritten === 1 ? '' : 's'}`);
   }
 
-  return { target: options.target, filesWritten, filesSkipped, gamelistsWritten, bytesWritten };
+  return { target: options.target, filesWritten, filesSkipped, documentsWritten, bytesWritten };
 }
 
 async function exportToArchive(
@@ -156,11 +173,11 @@ async function exportToArchive(
     );
   }
 
-  const total = options.plan.files.length + options.plan.gamelists.length;
+  const total = options.plan.files.length + options.plan.documents.length;
   let completed = 0;
   let filesWritten = 0;
   let filesSkipped = 0;
-  let gamelistsWritten = 0;
+  let documentsWritten = 0;
   let bytesWritten = 0;
 
   const report = (message: string): void => options.onProgress?.({ completed, total, message });
@@ -190,17 +207,22 @@ async function exportToArchive(
       report(`Archived ${filesWritten} file${filesWritten === 1 ? '' : 's'}`);
     }
 
-    for (const gamelist of options.plan.gamelists) {
+    for (const document of options.plan.documents) {
       options.signal.throwIfAborted();
-      const text = await filteredGamelistText(fs, options, gamelist);
+      // A fresh archive has no target file to merge against, so a JSON-merge
+      // document simply serialises its own entries.
+      const text =
+        document.kind === 'json-merge'
+          ? mergeNameJson(undefined, document.entries, options.overwrite)
+          : await documentText(fs, options, document);
       const bytes = Buffer.from(text, 'utf8');
-      await writer.addFile(gamelist.path, Readable.from(bytes), bytes.length, Date.now(), {
+      await writer.addFile(document.path, Readable.from(bytes), bytes.length, ZIP_EPOCH, {
         signal: options.signal,
       });
-      gamelistsWritten++;
+      documentsWritten++;
       bytesWritten += bytes.length;
       completed++;
-      report(`Archived ${gamelistsWritten} gamelist${gamelistsWritten === 1 ? '' : 's'}`);
+      report(`Archived ${documentsWritten} file${documentsWritten === 1 ? '' : 's'}`);
     }
 
     await writer.finish();
@@ -213,7 +235,23 @@ async function exportToArchive(
   }
 
   await rename(temporaryPath, archivePath);
-  return { target: options.target, filesWritten, filesSkipped, gamelistsWritten, bytesWritten };
+  return { target: options.target, filesWritten, filesSkipped, documentsWritten, bytesWritten };
+}
+
+/**
+ * Turns one document into the bytes it writes. A `gamelist` is read from the
+ * source library and pruned; a `static` document already carries its text. The
+ * `json-merge` kind is handled by each target directly, because only it knows
+ * (and reads) the destination file it merges into.
+ */
+async function documentText(
+  fs: LibraryFs,
+  options: ExportRunOptions,
+  document: Exclude<ExportDocument, { kind: 'json-merge' }>,
+): Promise<string> {
+  return document.kind === 'gamelist'
+    ? filteredGamelistText(fs, options, document)
+    : document.content;
 }
 
 /**
@@ -224,7 +262,7 @@ async function exportToArchive(
 async function filteredGamelistText(
   fs: LibraryFs,
   options: ExportRunOptions,
-  gamelist: ExportGamelistPlan,
+  gamelist: ExportGamelistDocument,
 ): Promise<string> {
   const layout = libraryLayout(fs, options.rootPath);
   const existing = await readSystemGamelist(fs, layout, gamelist.system, {
@@ -238,6 +276,14 @@ async function filteredGamelistText(
 function joinSegments(root: string, relativePath: string): string {
   return path.join(root, ...relativePath.split('/'));
 }
+
+/**
+ * A fixed timestamp for generated zip entries (2020-01-01). The bytes of a
+ * document are deterministic, so its archive metadata should be too — and the
+ * plan is a pure function with no clock (`Date.now()` would make two identical
+ * exports differ).
+ */
+const ZIP_EPOCH = Date.UTC(2020, 0, 1);
 
 function fail(code: IpcError['code'], message: string): IpcError {
   return { code, message };

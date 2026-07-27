@@ -1,6 +1,7 @@
 import type { IpcError } from './errors';
 import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
-import type { ExportScope, ExportTarget } from '../library/export-plan';
+import type { ExportFormat, ExportScope, ExportTarget } from '../library/export-plan';
+import type { MuosArtwork, MuosSdSlot } from '../muos/muos-plan';
 import type { CollisionMode, ImportOverride } from '../library/import-plan';
 import type { GameRef, LibraryIndex } from '../library/library-index';
 import type { MediaType } from '../library/media';
@@ -87,6 +88,8 @@ export interface LibraryBiosScanResult {
  */
 export interface LibraryExportPayload {
   readonly rootPath: string;
+  /** Which layout to write — ES-DE's tree (§9) or muOS's (§18). Defaults to ES-DE. */
+  readonly format?: ExportFormat;
   readonly scope: ExportScope;
   readonly target: ExportTarget;
   readonly overwrite: boolean;
@@ -94,15 +97,28 @@ export interface LibraryExportPayload {
   readonly includeBios?: boolean;
   /** Also carry bad/unknown BIOS files — the explicit override (§10.7). */
   readonly includeUnidentifiedBios?: boolean;
+  /** muOS-only options (§18.3–§18.5), ignored for an ES-DE export. */
+  readonly muos?: MuosExportPayloadOptions;
+}
+
+/** The muOS-format choices carried across IPC (§18.12). */
+export interface MuosExportPayloadOptions {
+  readonly artwork?: readonly MuosArtwork[];
+  readonly descriptions?: boolean;
+  readonly displayNames?: boolean;
+  readonly favourites?: boolean;
+  readonly sdSlot?: MuosSdSlot;
 }
 
 /** The end-of-run summary (task 9.7): what was written, skipped, and how big. */
 export interface LibraryExportResult {
   readonly target: ExportTarget;
+  readonly format: ExportFormat;
   readonly games: number;
   readonly filesWritten: number;
   readonly filesSkipped: number;
-  readonly gamelistsWritten: number;
+  /** Generated side files written — gamelists for ES-DE, `.txt`/`.json`/`.cfg` for muOS. */
+  readonly documentsWritten: number;
   readonly bytesWritten: number;
 }
 

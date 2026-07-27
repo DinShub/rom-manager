@@ -1,0 +1,353 @@
+import type { ExportFile, ExportStaticDocument } from '../library/export-plan';
+import { mergeScan } from '../library/library-index';
+import type { IndexedGame, LibraryIndex } from '../library/library-index';
+import type { GameMetadata, SystemEntry } from '../library/model';
+import { scanLibrary } from '../library/scanner';
+import { FIXTURE_ROOT, createFixtureLibrary } from '../library/testing/fixture-library';
+import {
+  DEFAULT_MUOS_ARTWORK,
+  fnv1a32Hex,
+  mergeNameJson,
+  planMuosExport,
+  resolveExportSystem,
+} from './muos-plan';
+
+const FIXED_CLOCK = (): Date => new Date('2026-07-23T12:00:00.000Z');
+
+async function buildIndex(): Promise<LibraryIndex> {
+  const scan = await scanLibrary(createFixtureLibrary(), { rootPath: FIXTURE_ROOT, now: FIXED_CLOCK });
+  return mergeScan(undefined, scan, { revision: 'r1' });
+}
+
+function fileAt(files: readonly ExportFile[], path: string): ExportFile | undefined {
+  return files.find((file) => file.path === path);
+}
+
+function staticDoc(
+  documents: readonly { kind: string; path: string }[],
+  path: string,
+): ExportStaticDocument | undefined {
+  const doc = documents.find((entry) => entry.path === path);
+  return doc?.kind === 'static' ? (doc as ExportStaticDocument) : undefined;
+}
+
+// ── System resolution: the three steps + the override map (§18.2) ────────────
+
+describe('resolveExportSystem (§18.2, task 16.3)', () => {
+  it('step 1 — a known key keeps its folder and resolves core + catalogue', () => {
+    const gba = resolveExportSystem('gba');
+    expect(gba.folder).toBe('gba');
+    expect(gba.system?.catalogue).toBe('Nintendo Game Boy Advance');
+    expect(gba.renamedFrom).toBeUndefined();
+  });
+
+  it('step 2 — the override map renames a key muOS spells differently', () => {
+    expect(resolveExportSystem('zxspectrum')).toMatchObject({ folder: 'zxs', renamedFrom: 'zxspectrum' });
+    expect(resolveExportSystem('mame')).toMatchObject({ folder: 'arcade', renamedFrom: 'mame' });
+    expect(resolveExportSystem('fbneo')).toMatchObject({ folder: 'arcade', renamedFrom: 'fbneo' });
+    expect(resolveExportSystem('amiga600')).toMatchObject({ folder: 'amiga', renamedFrom: 'amiga600' });
+    // A renamed folder still resolves a real muOS system (so a core is assigned).
+    expect(resolveExportSystem('mame').system?.system).toBe('Arcade');
+  });
+
+  it('step 3 — an unknown key is kept as a plain folder with no system', () => {
+    const unknown = resolveExportSystem('weirdsystem');
+    expect(unknown.folder).toBe('weirdsystem');
+    expect(unknown.system).toBeUndefined();
+  });
+});
+
+// ── The muOS layout (§18.1, §18.3, task 16.5) ────────────────────────────────
+
+describe('planMuosExport — layout and exact-case rename (§18.1)', () => {
+  it('lays ROMs under ROMS/<folder> and reports the muOS format', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    expect(plan.format).toBe('muos');
+    expect(fileAt(plan.files, 'ROMS/gba/Golden Sun (USA, Europe).gba')).toMatchObject({
+      role: 'rom',
+      system: 'gba',
+    });
+  });
+
+  it('keys artwork off the catalogue name and renames media to the ROM basename', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+
+    // box comes from covers, under the catalogue folder, named for the ROM.
+    const box = fileAt(plan.files, 'MUOS/info/catalogue/Nintendo Game Boy Advance/box/Golden Sun (USA, Europe).png');
+    expect(box?.from).toContain('/covers/Golden Sun (USA, Europe).png');
+
+    // preview falls through to titlescreens, whose on-disk file is lower-cased —
+    // muOS matches case-sensitively, so the destination takes the ROM's exact case.
+    const preview = fileAt(plan.files, 'MUOS/info/catalogue/Nintendo Game Boy Advance/preview/Golden Sun (USA, Europe).png');
+    expect(preview?.from).toContain('/titlescreens/golden sun (usa, europe).png');
+    expect(preview?.path.endsWith('Golden Sun (USA, Europe).png')).toBe(true);
+  });
+
+  it('writes only the default artwork sets (box + preview), not splash/grid/video', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    expect(DEFAULT_MUOS_ARTWORK).toEqual(['box', 'preview']);
+    expect(plan.files.some((f) => f.path.includes('/video/'))).toBe(false);
+    expect(plan.files.some((f) => f.path.includes('/splash/'))).toBe(false);
+  });
+
+  it('includes .mp4 video only when the video set is chosen (§18.3)', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] }, { artwork: ['video'] });
+    expect(
+      fileAt(plan.files, 'MUOS/info/catalogue/Nintendo Game Boy Advance/video/Golden Sun (USA, Europe).mp4'),
+    ).toBeDefined();
+  });
+
+  it('exports an unknown system as a plain folder, no catalogue, and flags it (§18.2 step 3)', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['weirdsystem'] });
+    expect(plan.files.some((f) => f.path.startsWith('ROMS/weirdsystem/') && f.role === 'rom')).toBe(true);
+    // No catalogue folder is created for it.
+    expect(plan.files.some((f) => f.path.startsWith('MUOS/info/catalogue/'))).toBe(false);
+    const report = plan.muos?.systems.find((s) => s.esdeKey === 'weirdsystem');
+    expect(report?.supported).toBe(false);
+    expect(report?.catalogue).toBeUndefined();
+  });
+});
+
+// ── Generated documents (§18.4, task 16.7) ───────────────────────────────────
+
+describe('planMuosExport — generated text and name documents (§18.4)', () => {
+  it('writes the description verbatim to text/<basename>.txt', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    const desc = staticDoc(plan.documents, 'MUOS/info/catalogue/Nintendo Game Boy Advance/text/Golden Sun (USA, Europe).txt');
+    // The gamelist's &amp; parses to a literal & in the written description.
+    expect(desc?.content).toBe('Isaac & his friends set out to save Weyard.');
+  });
+
+  it('writes name/<folder>.json keyed by lowercased basename, only when name differs', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    const nameDoc = plan.documents.find((d) => d.path === 'MUOS/info/name/gba.json');
+    expect(nameDoc?.kind).toBe('json-merge');
+    if (nameDoc?.kind === 'json-merge') {
+      expect(nameDoc.entries['golden sun (usa, europe)']).toBe('Golden Sun');
+      // A game whose <name> equals its basename is not written.
+      expect(Object.keys(nameDoc.entries).some((k) => k.startsWith('homebrew'))).toBe(false);
+    }
+  });
+
+  it('writes folder.json and a folder label from the system full name', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    const folderJson = plan.documents.find((d) => d.path === 'MUOS/info/name/folder.json');
+    expect(folderJson?.kind).toBe('json-merge');
+    if (folderJson?.kind === 'json-merge') {
+      expect(folderJson.entries['gba']).toBeTruthy();
+    }
+    expect(staticDoc(plan.documents, 'MUOS/info/catalogue/Folder/text/gba.txt')).toBeDefined();
+  });
+});
+
+// ── Favourites collection (§18.5, task 16.8) ─────────────────────────────────
+
+describe('planMuosExport — favourites collection (§18.5)', () => {
+  it('is off by default', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    expect(plan.documents.some((d) => d.path.includes('/collection/'))).toBe(false);
+    expect(plan.muos?.collection).toBeUndefined();
+  });
+
+  it('writes one .cfg per favourite, named by FNV-1a of the on-device path, SD1 by default', async () => {
+    const plan = planMuosExport(
+      await buildIndex(),
+      { kind: 'systems', systems: ['gba'] },
+      { favourites: true },
+    );
+    const onDevice = '/mnt/mmc/ROMS/gba/Golden Sun (USA, Europe).gba';
+    const hash = fnv1a32Hex(onDevice);
+    const cfg = staticDoc(
+      plan.documents,
+      `MUOS/info/collection/Favourites/Golden Sun (USA, Europe)-${hash}.cfg`,
+    );
+    expect(cfg).toBeDefined();
+    expect(cfg?.content).toBe(`${onDevice}\ngba\nGolden Sun`);
+    expect(plan.muos?.collection).toMatchObject({ name: 'Favourites', mount: '/mnt/mmc', games: 1 });
+  });
+
+  it('uses the SD2 mount when chosen', async () => {
+    const plan = planMuosExport(
+      await buildIndex(),
+      { kind: 'systems', systems: ['gba'] },
+      { favourites: true, sdSlot: 'sd2' },
+    );
+    expect(plan.muos?.collection?.mount).toBe('/mnt/sdcard');
+    const cfg = plan.documents.find((d) => d.path.includes('/collection/Favourites/'));
+    expect(cfg?.kind === 'static' ? cfg.content.startsWith('/mnt/sdcard/ROMS/gba/') : false).toBe(true);
+  });
+});
+
+// ── Merge and collision handling (§18.2, task 16.6) ──────────────────────────
+
+describe('planMuosExport — merge and collisions (§18.2)', () => {
+  it('merges two ES-DE systems that share a muOS folder and reports a basename collision', () => {
+    const index = makeIndex([
+      makeSystem('mame', [makeGame('mame', 'Street Fighter', 'zip')]),
+      makeSystem('fbneo', [makeGame('fbneo', 'Street Fighter', 'zip')]),
+    ]);
+    const plan = planMuosExport(index, { kind: 'library' });
+
+    // Both land in ROMS/arcade; only one file claims the destination.
+    const arcadeRoms = plan.files.filter((f) => f.role === 'rom' && f.path.startsWith('ROMS/arcade/'));
+    expect(arcadeRoms).toHaveLength(1);
+
+    // The clash is reported, not silently overwritten.
+    const collision = plan.muos?.collisions.find((c) => c.path === 'ROMS/arcade/Street Fighter.zip');
+    expect(collision?.sources).toHaveLength(2);
+
+    // The two systems appear as one merged folder in the preflight.
+    const arcade = plan.muos?.systems.find((s) => s.folder === 'arcade');
+    expect(arcade?.mergedFrom).toEqual(expect.arrayContaining(['mame', 'fbneo']));
+  });
+
+  it('shares one catalogue across megadrive + genesis without a folder collision', () => {
+    const index = makeIndex([
+      makeSystem('megadrive', [withCover(makeGame('megadrive', 'Sonic', 'md'))]),
+      makeSystem('genesis', [withCover(makeGame('genesis', 'Golden Axe', 'md'))]),
+    ]);
+    const plan = planMuosExport(index, { kind: 'library' }, { artwork: ['box'] });
+
+    // Separate ROM folders (kept as keyed), one shared artwork catalogue.
+    expect(plan.files.some((f) => f.path === 'ROMS/megadrive/Sonic.md')).toBe(true);
+    expect(plan.files.some((f) => f.path === 'ROMS/genesis/Golden Axe.md')).toBe(true);
+    const catalogues = new Set(
+      plan.files.filter((f) => f.role === 'media').map((f) => f.path.split('/')[3]),
+    );
+    expect([...catalogues]).toEqual(['Sega Mega Drive - Genesis']);
+  });
+});
+
+// ── FAT32-illegal names (§18.7) ──────────────────────────────────────────────
+
+describe('planMuosExport — FAT32-illegal names (§18.7)', () => {
+  it('skips a game whose basename holds an illegal character and reports it', () => {
+    const index = makeIndex([
+      makeSystem('gba', [makeGame('gba', 'Good Game', 'gba'), makeGame('gba', 'Bad: Name', 'gba')]),
+    ]);
+    const plan = planMuosExport(index, { kind: 'library' });
+    expect(plan.files.some((f) => f.path === 'ROMS/gba/Good Game.gba')).toBe(true);
+    expect(plan.files.some((f) => f.path.includes('Bad: Name'))).toBe(false);
+    expect(plan.muos?.illegalNames).toContain('Bad: Name.gba');
+    expect(plan.games).toBe(1);
+  });
+});
+
+// ── BIOS to MUOS/bios and the muOS cross-check (§18.6, task 16.9) ────────────
+
+describe('planMuosExport — BIOS (§18.6)', () => {
+  const inventory = {
+    biosPath: `${FIXTURE_ROOT}/BIOS`,
+    scannedAt: '2026-07-23T12:00:00.000Z',
+    files: [
+      { path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`, size: 524288, mtimeMs: 1, md5: '490f666e1afb15b7362b406ed1cea246' },
+    ],
+  };
+
+  it('carries identified BIOS to MUOS/bios/, not BIOS/, when asked', async () => {
+    const index = { ...(await buildIndex()), bios: inventory };
+    const plan = planMuosExport(index, { kind: 'library' }, { includeBios: true });
+    expect(plan.files.some((f) => f.role === 'bios' && f.path === 'MUOS/bios/scph5501.bin')).toBe(true);
+    expect(plan.files.some((f) => f.path.startsWith('BIOS/'))).toBe(false);
+    expect(plan.biosFiles).toBeGreaterThan(0);
+  });
+
+  it('cross-checks muOS-expected BIOS against the inventory in the preflight', async () => {
+    const index = { ...(await buildIndex()), bios: inventory };
+    const plan = planMuosExport(index, { kind: 'systems', systems: ['psx'] });
+    const psx = plan.muos?.systems.find((s) => s.esdeKey === 'psx');
+    // muOS's psx definition lists BIOS; the one whose MD5 the inventory has is flagged present.
+    expect(psx?.bios?.some((b) => b.present)).toBe(true);
+  });
+});
+
+// ── The pure JSON merge (§18.4) ──────────────────────────────────────────────
+
+describe('mergeNameJson (§18.4)', () => {
+  it('keeps existing keys, adds new ones, and sorts', () => {
+    const existing = '{"b": "On Device", "a": "Old"}';
+    const merged = mergeNameJson(existing, { a: 'New', c: 'Fresh' }, false);
+    expect(JSON.parse(merged)).toEqual({ a: 'Old', b: 'On Device', c: 'Fresh' });
+  });
+
+  it('lets the export win an existing key only under overwrite', () => {
+    const existing = '{"a": "Old"}';
+    expect(JSON.parse(mergeNameJson(existing, { a: 'New' }, true))).toEqual({ a: 'New' });
+  });
+
+  it('falls back to the export entries when the target is corrupt', () => {
+    expect(JSON.parse(mergeNameJson('{ not json', { a: 'X' }, false))).toEqual({ a: 'X' });
+    expect(JSON.parse(mergeNameJson(undefined, { a: 'X' }, false))).toEqual({ a: 'X' });
+  });
+});
+
+// ── FNV-1a 32-bit, matching muOS's fnv_hash_str (§18.5) ──────────────────────
+
+describe('fnv1a32Hex (§18.5)', () => {
+  it('matches the canonical FNV-1a 32-bit vectors, uppercase 8-hex', () => {
+    expect(fnv1a32Hex('')).toBe('811C9DC5');
+    expect(fnv1a32Hex('a')).toBe('E40C292C');
+    expect(fnv1a32Hex('foobar')).toBe('BF9CF968');
+  });
+});
+
+// ── Minimal synthetic index for the merge/collision/illegal-name cases ───────
+
+function makeGame(system: string, basename: string, extension: string): IndexedGame {
+  const metadata: GameMetadata = {};
+  return {
+    system,
+    basename,
+    romPath: `${FIXTURE_ROOT}/Roms/${system}/${basename}.${extension}`,
+    romSize: 1024,
+    romMtimeMs: 1,
+    extension: `.${extension}`,
+    metadata,
+    media: {},
+    mediaMtimeMs: {},
+    scrapeState: 'unscraped',
+  };
+}
+
+/** Gives a synthetic game a cover so the artwork planner has something to place. */
+function withCover(game: IndexedGame): IndexedGame {
+  return {
+    ...game,
+    media: { covers: `${FIXTURE_ROOT}/Data/${game.system}/covers/${game.basename}.png` },
+  };
+}
+
+function makeSystem(key: string, games: IndexedGame[]): { entry: SystemEntry; games: IndexedGame[] } {
+  const entry: SystemEntry = {
+    key,
+    displayName: key.toUpperCase(),
+    romPath: `${FIXTURE_ROOT}/Roms/${key}`,
+    mediaPath: `${FIXTURE_ROOT}/Data/${key}`,
+    gamelistPath: `${FIXTURE_ROOT}/gamelists/${key}/gamelist.xml`,
+    extensions: [],
+    scrapePlatform: '',
+    gameCount: games.length,
+    source: 'table',
+  };
+  return { entry, games };
+}
+
+function makeIndex(systems: { entry: SystemEntry; games: IndexedGame[] }[]): LibraryIndex {
+  const games: Record<string, IndexedGame[]> = {};
+  for (const system of systems) {
+    games[system.entry.key] = system.games;
+  }
+  return {
+    schemaVersion: 2,
+    rootPath: FIXTURE_ROOT,
+    revision: 'r1',
+    scannedAt: '2026-07-23T12:00:00.000Z',
+    systems: systems.map((system) => system.entry),
+    games,
+    gameCount: systems.reduce((total, system) => total + system.games.length, 0),
+    emptySystems: [],
+    mediaOnlySystems: [],
+    orphans: { media: [], gamelistEntries: [] },
+    warnings: [],
+  };
+}

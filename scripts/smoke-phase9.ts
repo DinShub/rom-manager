@@ -248,7 +248,7 @@ async function main(): Promise<void> {
     'summary counts files written, none skipped',
     first.filesWritten > 0 && first.filesSkipped === 0,
   );
-  check('summary counts the gamelists written', first.gamelistsWritten === 2);
+  check('summary counts the gamelists written', first.documentsWritten === 2);
   check(
     'no orphan cover was exported',
     !(await exists(path.join(folder, 'Data/gba/covers/Deleted Game (USA).png'))),
@@ -297,7 +297,7 @@ async function main(): Promise<void> {
   const entries = readCentralDirectory(buffer);
   check(
     'archive holds every file plus the gamelists',
-    entries.length === zipResult.filesWritten + zipResult.gamelistsWritten,
+    entries.length === zipResult.filesWritten + zipResult.documentsWritten,
   );
 
   const romEntry = entries.find((entry) => entry.name === 'Roms/gba/Golden Sun (USA, Europe).gba');

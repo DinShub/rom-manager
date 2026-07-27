@@ -139,3 +139,107 @@
   font-size: 0.85rem;
   color: var(--p-red-400, #f87171);
 }
+
+// The format switch reads as two side-by-side choices, not a stacked list.
+.export__group--formats {
+  flex-direction: row;
+  gap: 1.5rem;
+}
+
+// muOS artwork checkboxes pack into a two-column grid to stay compact.
+.export__artwork {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem 1rem;
+  margin-bottom: 0.7rem;
+}
+
+.export__slot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  margin: 0.5rem 0 0 1.6rem;
+}
+
+.export__slot-label {
+  font-size: 0.82rem;
+  color: var(--p-text-muted-color);
+}
+
+.export__preflight {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.export__warn {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--p-text-color);
+
+  .pi {
+    color: var(--p-amber-400, #fbbf24);
+  }
+
+  &--muted {
+    color: var(--p-text-muted-color);
+
+    .pi {
+      color: var(--p-text-muted-color);
+    }
+  }
+}
+
+.export__systems {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+
+  summary {
+    cursor: pointer;
+    color: var(--p-text-muted-color);
+    user-select: none;
+  }
+
+  ul {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    max-height: 12rem;
+    overflow-y: auto;
+  }
+
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.15rem 0;
+  }
+}
+
+.export__system-name {
+  color: var(--p-text-color);
+  font-variant-numeric: tabular-nums;
+
+  small {
+    color: var(--p-text-muted-color);
+    margin-left: 0.4rem;
+    font-size: 0.72rem;
+  }
+}
+
+.export__system-detail {
+  color: var(--p-text-muted-color);
+  text-align: right;
+}
+
+.export__system--unsupported .export__system-name {
+  color: var(--p-amber-400, #fbbf24);
+}

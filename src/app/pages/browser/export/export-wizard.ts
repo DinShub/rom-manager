@@ -8,7 +8,12 @@ import { RadioButtonModule } from 'primeng/radiobutton';
 import { TagModule } from 'primeng/tag';
 
 import type { LibraryExportResult } from '../../../../shared/ipc/tasks';
-import type { ExportScope } from '../../../../shared/library/export-plan';
+import type { ExportFormat, ExportScope } from '../../../../shared/library/export-plan';
+import type {
+  MuosArtwork,
+  MuosExportOptions,
+  MuosSdSlot,
+} from '../../../../shared/muos/muos-plan';
 import { fileNameOf } from '../../../../shared/library/paths';
 import { formatFileSize } from '../../../core/library/game-details';
 import type { TaskRun } from '../../../core/ipc/task.service';
@@ -58,12 +63,37 @@ export class ExportWizard {
   readonly loaded = this.#store.loaded;
 
   readonly open = signal(false);
+  /** ES-DE's tree (§9) or muOS's (§18) — the choice that swaps the option block. */
+  readonly format = signal<ExportFormat>('es-de');
   readonly scopeKind = signal<ScopeKind>('library');
   readonly targetKind = signal<TargetKind>('folder');
   readonly destination = signal<string | undefined>(undefined);
   readonly overwrite = signal(false);
   readonly includeBios = signal(false);
   readonly choosing = signal(false);
+
+  // muOS-format options (§18.3–§18.5), inert while the format is ES-DE.
+  readonly artworkSets = signal<ReadonlySet<MuosArtwork>>(new Set<MuosArtwork>(['box', 'preview']));
+  readonly descriptions = signal(true);
+  readonly displayNames = signal(true);
+  readonly favourites = signal(false);
+  readonly sdSlot = signal<MuosSdSlot>('sd1');
+
+  /**
+   * ES-DE system keys the user has chosen to drop — the one-click "deselect the
+   * systems muOS has no core for" edits the scope by adding to this, so the
+   * decision stays in the scope, never a filter the app applies behind them
+   * (§18.2, step 3). Always empty for an ES-DE export.
+   */
+  readonly excluded = signal<ReadonlySet<string>>(new Set<string>());
+
+  readonly artworkChoices: readonly { readonly key: MuosArtwork; readonly label: string; readonly hint: string }[] = [
+    { key: 'box', label: 'Box art', hint: 'covers, then 3D boxes' },
+    { key: 'preview', label: 'Preview', hint: 'mix images or screenshots' },
+    { key: 'splash', label: 'Splash', hint: 'shown while a game loads' },
+    { key: 'grid', label: 'Grid', hint: 'grid-mode themes only' },
+    { key: 'video', label: 'Video', hint: '.mp4 previews only' },
+  ];
 
   /** BIOS can be carried only when the folder holds some (§10.7). */
   readonly hasBios = computed(() => (this.#store.bios()?.files.length ?? 0) > 0);
@@ -109,13 +139,58 @@ export class ExportWizard {
     }
   });
 
-  /** The live preview of what would be exported (task 9.1). */
+  /** The scope after the muOS "deselect unsupported" refinement (§18.2, step 3). */
+  readonly effectiveScope = computed<ExportScope | undefined>(() => {
+    const base = this.scope();
+    const excluded = this.excluded();
+    if (base === undefined || excluded.size === 0) {
+      return base;
+    }
+    if (base.kind === 'library') {
+      const systems = this.#store
+        .systems()
+        .map((system) => system.key)
+        .filter((key) => !excluded.has(key));
+      return systems.length === 0 ? undefined : { kind: 'systems', systems };
+    }
+    if (base.kind === 'systems') {
+      const systems = base.systems.filter((key) => !excluded.has(key));
+      return systems.length === 0 ? undefined : { kind: 'systems', systems };
+    }
+    const games = base.games.filter((game) => !excluded.has(game.system));
+    return games.length === 0 ? undefined : { kind: 'games', games };
+  });
+
+  /** The muOS options as the planner takes them. */
+  readonly muosOptions = computed<MuosExportOptions>(() => ({
+    artwork: [...this.artworkSets()],
+    descriptions: this.descriptions(),
+    displayNames: this.displayNames(),
+    favourites: this.favourites(),
+    sdSlot: this.sdSlot(),
+    includeBios: this.includeBios(),
+  }));
+
+  /** The live preview of what would be exported — the same pure plan (task 9.1, §18.9). */
   readonly plan = computed(() => {
-    const scope = this.scope();
-    return scope === undefined
-      ? undefined
+    const scope = this.effectiveScope();
+    if (scope === undefined) {
+      return undefined;
+    }
+    return this.format() === 'muos'
+      ? this.#library.planMuosExport(scope, this.muosOptions())
       : this.#library.planExport(scope, { includeBios: this.includeBios() });
   });
+
+  /** The muOS preflight (§18.9), present only for a muOS plan. */
+  readonly preflight = computed(() => this.plan()?.muos);
+
+  /** Systems muOS has no core for — drives the "deselect these" convenience (§18.2). */
+  readonly unsupportedSystems = computed(() =>
+    (this.preflight()?.systems ?? []).filter((system) => !system.supported),
+  );
+
+  readonly excludedCount = computed(() => this.excluded().size);
 
   // --- Run state, derived from the task ---------------------------------------
 
@@ -161,11 +236,18 @@ export class ExportWizard {
     // Default the scope to whatever the user's current context implies: a
     // deliberate multi-selection means "these games", otherwise the whole library.
     this.scopeKind.set(this.selectionCount() > 1 ? 'games' : 'library');
+    this.format.set('es-de');
     this.targetKind.set('folder');
     this.destination.set(undefined);
     this.overwrite.set(false);
     // Default the BIOS toggle on when there is a BIOS folder to draw from (§10.7).
     this.includeBios.set(this.hasBios());
+    this.artworkSets.set(new Set<MuosArtwork>(['box', 'preview']));
+    this.descriptions.set(true);
+    this.displayNames.set(true);
+    this.favourites.set(false);
+    this.sdSlot.set('sd1');
+    this.excluded.set(new Set<string>());
     this.run.set(undefined);
     this.open.set(true);
   }
@@ -184,8 +266,69 @@ export class ExportWizard {
     }
   }
 
+  setFormat(format: ExportFormat): void {
+    this.format.set(format);
+    // Exclusions are muOS-specific (unsupported systems); a format change drops them.
+    this.excluded.set(new Set<string>());
+    this.#reset();
+  }
+
   setScopeKind(kind: ScopeKind): void {
     this.scopeKind.set(kind);
+    // The excluded set names systems in the old scope; it no longer applies.
+    this.excluded.set(new Set<string>());
+    this.#reset();
+  }
+
+  isArtwork(set: MuosArtwork): boolean {
+    return this.artworkSets().has(set);
+  }
+
+  toggleArtwork(set: MuosArtwork, on: boolean): void {
+    this.artworkSets.update((previous) => {
+      const next = new Set(previous);
+      if (on) {
+        next.add(set);
+      } else {
+        next.delete(set);
+      }
+      return next;
+    });
+    this.#reset();
+  }
+
+  setDescriptions(value: boolean): void {
+    this.descriptions.set(value);
+    this.#reset();
+  }
+
+  setDisplayNames(value: boolean): void {
+    this.displayNames.set(value);
+    this.#reset();
+  }
+
+  setFavourites(value: boolean): void {
+    this.favourites.set(value);
+    this.#reset();
+  }
+
+  setSdSlot(slot: MuosSdSlot): void {
+    this.sdSlot.set(slot);
+    this.#reset();
+  }
+
+  /** Drops the systems muOS has no core for from the scope (§18.2, step 3). */
+  deselectUnsupported(): void {
+    const keys = this.unsupportedSystems().map((system) => system.esdeKey);
+    if (keys.length === 0) {
+      return;
+    }
+    this.excluded.update((previous) => new Set([...previous, ...keys]));
+    this.#reset();
+  }
+
+  clearExclusions(): void {
+    this.excluded.set(new Set<string>());
     this.#reset();
   }
 
@@ -225,7 +368,7 @@ export class ExportWizard {
   }
 
   start(): void {
-    const scope = this.scope();
+    const scope = this.effectiveScope();
     const path = this.destination();
     if (scope === undefined || path === undefined || !this.canExport()) {
       return;
@@ -234,7 +377,19 @@ export class ExportWizard {
       scope,
       { kind: this.targetKind(), path },
       this.overwrite(),
-      { includeBios: this.includeBios() },
+      this.format() === 'muos'
+        ? {
+            format: 'muos',
+            includeBios: this.includeBios(),
+            muos: {
+              artwork: [...this.artworkSets()],
+              descriptions: this.descriptions(),
+              displayNames: this.displayNames(),
+              favourites: this.favourites(),
+              sdSlot: this.sdSlot(),
+            },
+          }
+        : { includeBios: this.includeBios() },
     );
     if (run !== undefined) {
       this.run.set(run);

@@ -1,7 +1,13 @@
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryExportPayload, LibraryExportResult } from '../../src/shared/ipc/tasks';
 import { planExport } from '../../src/shared/library/export-plan';
-import type { ExportScope, ExportTarget } from '../../src/shared/library/export-plan';
+import type {
+  ExportPlan,
+  ExportScope,
+  ExportTarget,
+} from '../../src/shared/library/export-plan';
+import { planMuosExport } from '../../src/shared/muos/muos-plan';
+import type { MuosArtwork, MuosSdSlot } from '../../src/shared/muos/muos-plan';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import type { TaskContext, TaskRunner } from '../../src/shared/tasks/task-manager';
 import { runExport } from './exporter';
@@ -47,10 +53,21 @@ export function createExportRunner(
       throw fail('not-found', `${rootPath} has no library index; rescan before exporting.`);
     }
 
-    const plan = planExport(index, scope, {
-      includeBios: payload?.includeBios === true,
-      includeUnidentifiedBios: payload?.includeUnidentifiedBios === true,
-    });
+    const plan: ExportPlan =
+      payload?.format === 'muos'
+        ? planMuosExport(index, scope, {
+            artwork: normaliseArtwork(payload?.muos?.artwork),
+            descriptions: payload?.muos?.descriptions,
+            displayNames: payload?.muos?.displayNames,
+            favourites: payload?.muos?.favourites,
+            sdSlot: normaliseSlot(payload?.muos?.sdSlot),
+            includeBios: payload?.includeBios === true,
+            includeUnidentifiedBios: payload?.includeUnidentifiedBios === true,
+          })
+        : planExport(index, scope, {
+            includeBios: payload?.includeBios === true,
+            includeUnidentifiedBios: payload?.includeUnidentifiedBios === true,
+          });
     if (plan.games === 0) {
       throw invalid('Nothing to export — the chosen scope contains no games.');
     }
@@ -68,13 +85,31 @@ export function createExportRunner(
 
     return {
       target: summary.target,
+      format: plan.format,
       games: plan.games,
       filesWritten: summary.filesWritten,
       filesSkipped: summary.filesSkipped,
-      gamelistsWritten: summary.gamelistsWritten,
+      documentsWritten: summary.documentsWritten,
       bytesWritten: summary.bytesWritten,
     };
   };
+}
+
+const ARTWORK_VALUES: readonly MuosArtwork[] = ['box', 'preview', 'splash', 'grid', 'video'];
+
+/** Filters a crossed-IPC artwork list to the known sets, or `undefined` for the default. */
+function normaliseArtwork(value: unknown): readonly MuosArtwork[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const sets = value.filter((item): item is MuosArtwork =>
+    ARTWORK_VALUES.includes(item as MuosArtwork),
+  );
+  return sets;
+}
+
+function normaliseSlot(value: unknown): MuosSdSlot | undefined {
+  return value === 'sd1' || value === 'sd2' ? value : undefined;
 }
 
 /** Coerces the crossed-IPC scope into one the planner accepts, or `undefined`. */

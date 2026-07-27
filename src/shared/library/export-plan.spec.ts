@@ -82,18 +82,24 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
     );
   });
 
-  it('produces one gamelist plan per exported system, listing its basenames (task 9.3)', async () => {
+  it('produces one gamelist document per exported system, listing its basenames (task 9.3)', async () => {
     const index = await buildIndex();
     const plan = planExport(index, { kind: 'library' });
 
+    expect(plan.format).toBe('es-de');
     expect(plan.systems.length).toBe(
       index.systems.filter((s) => (index.games[s.key] ?? []).length > 0).length,
     );
-    const gba = plan.gamelists.find((entry) => entry.system === 'gba');
+    const gba = plan.documents.find(
+      (entry) => entry.kind === 'gamelist' && entry.system === 'gba',
+    );
+    expect(gba?.kind).toBe('gamelist');
     expect(gba?.path).toBe('gamelists/gba/gamelist.xml');
-    expect(gba?.basenames).toContain('Golden Sun (USA, Europe)');
-    expect(gba?.basenames).toContain('Advance Wars (USA)');
-    expect(gba?.basenames.length).toBe((index.games['gba'] ?? []).length);
+    if (gba?.kind === 'gamelist') {
+      expect(gba.basenames).toContain('Golden Sun (USA, Europe)');
+      expect(gba.basenames).toContain('Advance Wars (USA)');
+      expect(gba.basenames.length).toBe((index.games['gba'] ?? []).length);
+    }
   });
 
   it('a hand-picked game exports only its own files and gamelist entry', async () => {
@@ -107,8 +113,11 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
     expect(plan.games).toBe(1);
     expect(plan.systems).toEqual(['gba']);
     expect(plan.files.filter((file) => file.role === 'rom')).toHaveLength(1);
-    expect(plan.gamelists).toHaveLength(1);
-    expect(plan.gamelists[0]?.basenames).toEqual(['Golden Sun (USA, Europe)']);
+    const gamelists = plan.documents.filter((doc) => doc.kind === 'gamelist');
+    expect(gamelists).toHaveLength(1);
+    expect(gamelists[0]?.kind === 'gamelist' ? gamelists[0].basenames : []).toEqual([
+      'Golden Sun (USA, Europe)',
+    ]);
   });
 });
 
