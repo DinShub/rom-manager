@@ -17,9 +17,11 @@ const badgeVariants = cva(
         // Extra semantic colours the status vocabulary needs (grid/bios/export) —
         // added on top of the stock Lyra variants (spec §5.10, Q2). Same subtle
         // tinted-fill treatment as `destructive`.
-        success: 'border-green-500/25 bg-green-500/15 text-green-500 dark:bg-green-500/20',
-        warn: 'border-amber-500/25 bg-amber-500/15 text-amber-500 dark:bg-amber-500/20',
-        info: 'border-blue-500/25 bg-blue-500/15 text-blue-500 dark:bg-blue-500/20',
+        success: 'border-green-500/25 bg-green-500/15 text-green-400 dark:bg-green-500/20',
+        warn: 'border-amber-500/25 bg-amber-500/15 text-amber-400 dark:bg-amber-500/20',
+        // Cyan (not blue) to match the synthwave arcade palette shared with
+        // the button `info` variant and the neon selection highlights.
+        info: 'border-cyan-500/25 bg-cyan-500/15 text-cyan-400 dark:bg-cyan-500/20',
       },
     },
     defaultVariants: {

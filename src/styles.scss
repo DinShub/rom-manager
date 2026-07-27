@@ -80,6 +80,80 @@
   --sidebar-ring: oklch(0.552 0.016 285.938);
 }
 
+/* ------------------------------------------------------------------ *
+ *  Retro arcade accent language — the "neon on black" vocabulary that
+ *  the Spartan zinc/purple base doesn't ship. This app manages retro-game
+ *  ROMs, so the accents are synthwave + arcade-cabinet: the brand magenta
+ *  (--primary) paired with electric cyan, phosphor green and marquee amber
+ *  (the solid fills come from Tailwind's green/cyan/amber-400 palette).
+ *
+ *  The `--glow-*` values are the matching CRT bloom for each accent —
+ *  brighter and translucent, so a box-shadow reads as phosphor bloom, not
+ *  a drop shadow. They're consumed both by the hand-authored `.arcade-glow-*`
+ *  hover helpers below and by the "lit" selection states (game-card,
+ *  system-list). Tailwind v4 drops `var()` inside arbitrary utilities, so
+ *  anything glow-related lives in authored CSS, never in a `shadow-[…]`.
+ *  Theme-agnostic: the app is dark-only (§3.3).
+ * ------------------------------------------------------------------ */
+:root {
+  --glow-primary: oklch(0.65 0.27 304 / 0.75);
+  --glow-success: oklch(0.82 0.2 152 / 0.7);
+  --glow-warn: oklch(0.84 0.17 78 / 0.7);
+  --glow-info: oklch(0.84 0.15 205 / 0.7);
+  --glow-danger: oklch(0.7 0.2 22 / 0.7);
+}
+
+@layer components {
+  /* Lit-arcade-button bloom. The solid variants (magenta hero + the neon
+     success/warn/info) carry a faint resting halo so they read as lit
+     hardware the moment the app opens, then flare on hover. The tinted
+     destructive stays dark at rest and only blooms on hover. box-shadow
+     (not filter) so it composes with `hover:brightness-110`. */
+  .arcade-glow-primary {
+    box-shadow: 0 0 0.7rem -0.4rem var(--glow-primary);
+  }
+  .arcade-glow-success {
+    box-shadow: 0 0 0.7rem -0.4rem var(--glow-success);
+  }
+  .arcade-glow-warn {
+    box-shadow: 0 0 0.7rem -0.4rem var(--glow-warn);
+  }
+  .arcade-glow-info {
+    box-shadow: 0 0 0.7rem -0.4rem var(--glow-info);
+  }
+  .arcade-glow-primary:hover {
+    box-shadow: 0 0 1.5rem -0.2rem var(--glow-primary);
+  }
+  .arcade-glow-success:hover {
+    box-shadow: 0 0 1.5rem -0.2rem var(--glow-success);
+  }
+  .arcade-glow-warn:hover {
+    box-shadow: 0 0 1.5rem -0.2rem var(--glow-warn);
+  }
+  .arcade-glow-info:hover {
+    box-shadow: 0 0 1.5rem -0.2rem var(--glow-info);
+  }
+  .arcade-glow-danger:hover {
+    box-shadow: 0 0 1.1rem -0.4rem var(--glow-danger);
+  }
+
+  /* Hover-only bloom for the tinted "neon chip" toolbar/flag buttons — they
+     stay dark at rest (a whole toolbar of resting halos would be too much)
+     and only light up on hover. */
+  .accent-glow-cyan:hover {
+    box-shadow: 0 0 1rem -0.35rem var(--glow-info);
+  }
+  .accent-glow-green:hover {
+    box-shadow: 0 0 1rem -0.35rem var(--glow-success);
+  }
+  .accent-glow-amber:hover {
+    box-shadow: 0 0 1rem -0.35rem var(--glow-warn);
+  }
+  .accent-glow-magenta:hover {
+    box-shadow: 0 0 1rem -0.35rem var(--glow-primary);
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

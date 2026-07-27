@@ -31,25 +31,25 @@
 
       <div class="browser__actions">
         <app-global-tasks />
+        <app-add-games />
+        <app-scrape-batch />
+        <app-normalize-names />
+        <app-bios-panel />
+        <app-needs-attention />
+        <app-orphan-cleanup />
         @if (scanning()) {
-          <button hlmBtn size="sm" variant="outline" (click)="cancel()">
+          <button hlmBtn size="sm" variant="ghost" (click)="cancel()">
             <ng-icon name="lucideX" />Cancel
           </button>
         } @else {
-          <button hlmBtn size="sm" variant="outline" (click)="runRescan()">
+          <button hlmBtn size="sm" variant="ghost" (click)="runRescan()">
             <ng-icon name="lucideRefreshCw" />Rescan
           </button>
           <button hlmBtn size="sm" variant="ghost" (click)="rebuild()">
             <ng-icon name="lucideDatabase" />Rebuild
           </button>
         }
-        <app-add-games />
-        <app-scrape-batch />
-        <app-normalize-names />
-        <app-needs-attention />
         <app-export-wizard />
-        <app-orphan-cleanup />
-        <app-bios-panel />
         <app-settings-dialog />
       </div>
     }

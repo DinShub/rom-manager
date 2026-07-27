@@ -66,7 +66,7 @@
       <!-- Artwork management (§8.3, tasks 6.5–6.6). -->
       <div class="details__media-actions">
         @if (activeSlot(); as slot) {
-          <button hlmBtn size="sm" variant="ghost" (click)="replaceActive()">
+          <button hlmBtn size="sm" variant="accent-cyan" (click)="replaceActive()">
             <ng-icon name="lucideUpload" />Replace {{ slot.label.toLowerCase() }}
           </button>
           <button hlmBtn size="sm" variant="destructive" (click)="deleteActive()">
@@ -173,7 +173,7 @@
           <button
             hlmBtn
             size="sm"
-            [variant]="favorite() ? 'secondary' : 'outline'"
+            [variant]="favorite() ? 'accent-amber' : 'outline'"
             [attr.aria-pressed]="favorite()"
             (click)="toggleFlag('favorite')"
           >
@@ -192,7 +192,7 @@
           <button
             hlmBtn
             size="sm"
-            [variant]="kidgame() ? 'secondary' : 'outline'"
+            [variant]="kidgame() ? 'accent-green' : 'outline'"
             [attr.aria-pressed]="kidgame()"
             (click)="toggleFlag('kidgame')"
           >

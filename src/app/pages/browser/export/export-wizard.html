@@ -7,7 +7,7 @@
     [disabled]="totalGames() === 0"
     (click)="show()"
   >
-    <ng-icon name="lucideDownload" />Export
+    <ng-icon name="lucideUpload" />Export
   </button>
 
   <hlm-dialog
@@ -501,8 +501,8 @@
         } @else {
           <button hlmBtn variant="ghost" (click)="hide()">Close</button>
           @if (summary() === undefined) {
-            <button hlmBtn [disabled]="!canExport()" (click)="start()">
-              <ng-icon name="lucideDownload" />{{ exportLabel() }}
+            <button hlmBtn variant="success" [disabled]="!canExport()" (click)="start()">
+              <ng-icon name="lucideUpload" />{{ exportLabel() }}
             </button>
           }
         }

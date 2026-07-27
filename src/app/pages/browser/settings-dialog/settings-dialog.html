@@ -1,6 +1,13 @@
 @if (available()) {
-  <button hlmBtn size="sm" variant="ghost" aria-label="Open settings" (click)="show()">
-    <ng-icon name="lucideSettings" />Settings
+  <button
+    hlmBtn
+    size="icon-sm"
+    variant="ghost"
+    aria-label="Open settings"
+    title="Settings"
+    (click)="show()"
+  >
+    <ng-icon name="lucideSettings" />
   </button>
 
   <hlm-dialog

@@ -53,9 +53,14 @@
   }
 }
 
+/* A neon spine on the left edge + a soft bloom marks the active system, like
+   the lit entry in an arcade menu. */
 .systems__row--selected {
   background: color-mix(in oklch, var(--primary) 22%, transparent);
   color: var(--foreground, var(--primary));
+  box-shadow:
+    inset 3px 0 0 0 var(--primary),
+    0 0 0.95rem -0.2rem var(--glow-primary);
 }
 
 .systems__row-main {

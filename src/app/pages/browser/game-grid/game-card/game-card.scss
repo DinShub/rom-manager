@@ -11,16 +11,20 @@
   user-select: none;
   transition:
     background-color 120ms ease,
-    border-color 120ms ease;
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 :host(:hover) {
   background: var(--accent, rgb(255 255 255 / 6%));
 }
 
+/* Selected reads as a "lit" cabinet tile: brand-magenta border with a soft
+   CRT bloom around it, so the current pick pops out of a dense grid. */
 :host(.game-card-host--selected) {
   background: color-mix(in oklch, var(--primary) 22%, transparent);
   border-color: var(--primary);
+  box-shadow: 0 0 1.25rem -0.1rem var(--glow-primary);
 }
 
 :host(.game-card-host--focused) {
