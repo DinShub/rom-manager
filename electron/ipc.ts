@@ -31,6 +31,7 @@ import type { SettingsPatch } from '../src/shared/settings/settings';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { BiosStore } from './bios/bios-store';
 import type { LaunchStore } from './launch/launch-store';
+import { scanExportTarget } from './library/export-task';
 import type { GamelistStore } from './library/gamelist-store';
 import { isCollisionMode, normaliseImportOverrides } from './library/import-store';
 import type { ImportStore } from './library/import-store';
@@ -746,6 +747,33 @@ export function registerIpcHandlers({
         ? await dialog.showSaveDialog(options)
         : await dialog.showSaveDialog(owner, options);
     return result.canceled || !result.filePath ? {} : { path: result.filePath };
+  });
+
+  handle(logger, 'export:scan-target', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      typeof request.path !== 'string' ||
+      (request.format !== 'es-de' && request.format !== 'muos') ||
+      request.scope === null ||
+      typeof request.scope !== 'object'
+    ) {
+      throw invalidRequest('export:scan-target requires a rootPath, path, format and scope.');
+    }
+    // The shared resolver plans against the persisted index and scans the card,
+    // returning the compact profile + diff — the write re-scans and never trusts
+    // this preview (§19.2). `scanExportTarget` validates the scope itself.
+    return scanExportTarget(indexes, {
+      rootPath: request.rootPath,
+      path: request.path,
+      format: request.format,
+      scope: request.scope,
+      overwrite: request.overwrite === true,
+      includeBios: request.includeBios === true,
+      includeUnidentifiedBios: request.includeUnidentifiedBios === true,
+      ...(request.muos ? { muos: request.muos } : {}),
+    });
   });
 
   handle(logger, 'media:open-external', async (request) => {

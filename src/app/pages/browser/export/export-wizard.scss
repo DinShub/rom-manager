@@ -243,3 +243,43 @@
 .export__system--unsupported .export__system-name {
   color: var(--p-amber-400, #fbbf24);
 }
+
+/* Sync-to-card confirmation — the resolved category paths (§19.5). */
+.export__categories {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+}
+
+.export__category {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.export__category-label {
+  flex: 0 0 5rem;
+  color: var(--p-text-muted-color);
+}
+
+.export__category-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+}
+
+.export__warn code {
+  font-family: var(--font-mono, monospace);
+  background: var(--p-content-background);
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  margin-right: 0.35rem;
+}

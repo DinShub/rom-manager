@@ -1,12 +1,7 @@
 import type { LibraryIndex, IndexedGame } from '../library/library-index';
 import type { SystemEntry } from '../library/model';
 import type { MediaType } from '../library/media';
-import type {
-  ExportDocument,
-  ExportFile,
-  ExportPlan,
-  ExportScope,
-} from '../library/export-plan';
+import type { ExportDocument, ExportFile, ExportPlan, ExportScope } from '../library/export-plan';
 import { planBiosFiles, posix, resolveExportGames } from '../library/export-plan';
 import { extensionOf, fileNameOf } from '../library/paths';
 import type { MuosBios, MuosSystem } from './muos-systems';
@@ -268,7 +263,10 @@ export function planMuosExport(
     const key = destination.toLowerCase();
     const existing = claimed.get(key);
     if (existing !== undefined) {
-      const entry = collisions.get(key) ?? { path: destination, sources: new Set<string>([existing]) };
+      const entry = collisions.get(key) ?? {
+        path: destination,
+        sources: new Set<string>([existing]),
+      };
       entry.sources.add(source);
       collisions.set(key, entry);
       return false;
@@ -293,7 +291,13 @@ export function planMuosExport(
 
       const romDestination = posix(MUOS_ROMS_DIRECTORY, resolved.folder, romFileName);
       if (claim(romDestination, game.romPath)) {
-        files.push({ from: game.romPath, path: romDestination, role: 'rom', system: game.system });
+        files.push({
+          from: game.romPath,
+          path: romDestination,
+          role: 'rom',
+          system: game.system,
+          bytes: game.romSize,
+        });
         romBytes += game.romSize;
       }
 
@@ -382,7 +386,9 @@ export function planMuosExport(
 
   // name/<folder>.json — merged into whatever the card holds, so on-device edits
   // survive; the pure merge lives in `mergeNameJson`, the executor only reads.
-  for (const [folder, entries] of [...nameByFolder.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [folder, entries] of [...nameByFolder.entries()].sort((a, b) =>
+    a[0].localeCompare(b[0]),
+  )) {
     if (Object.keys(entries).length > 0) {
       documents.push({
         kind: 'json-merge',
@@ -477,9 +483,7 @@ function sourceTypeFor(game: IndexedGame, source: string): MediaType | undefined
 /** The readable folder label: the system's full name, else the muOS name, else the folder. */
 function folderLabelFor(group: FolderGroup): string {
   return (
-    group.systemEntry?.displayName?.trim() ||
-    group.resolved.system?.system ||
-    group.resolved.folder
+    group.systemEntry?.displayName?.trim() || group.resolved.system?.system || group.resolved.folder
   );
 }
 

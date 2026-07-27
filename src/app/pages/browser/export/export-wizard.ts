@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonModule } from 'primeng/button';
 import { CheckboxModule } from 'primeng/checkbox';
@@ -7,13 +14,11 @@ import { ProgressBarModule } from 'primeng/progressbar';
 import { RadioButtonModule } from 'primeng/radiobutton';
 import { TagModule } from 'primeng/tag';
 
-import type { LibraryExportResult } from '../../../../shared/ipc/tasks';
+import type { LibraryExportResult, MuosExportPayloadOptions } from '../../../../shared/ipc/tasks';
+import type { ScanExportTargetResult } from '../../../../shared/ipc/contract';
 import type { ExportFormat, ExportScope } from '../../../../shared/library/export-plan';
-import type {
-  MuosArtwork,
-  MuosExportOptions,
-  MuosSdSlot,
-} from '../../../../shared/muos/muos-plan';
+import { applyTargetProfile } from '../../../../shared/library/target-scan';
+import type { MuosArtwork, MuosExportOptions, MuosSdSlot } from '../../../../shared/muos/muos-plan';
 import { fileNameOf } from '../../../../shared/library/paths';
 import { formatFileSize } from '../../../core/library/game-details';
 import type { TaskRun } from '../../../core/ipc/task.service';
@@ -23,7 +28,8 @@ import { MediaService } from '../../../core/media/media.service';
 import { NotificationService } from '../../../core/ui/notification.service';
 
 type ScopeKind = ExportScope['kind'];
-type TargetKind = 'folder' | 'zip';
+/** `sync` scans an existing card and writes only the difference (§19). */
+type TargetKind = 'sync' | 'folder' | 'zip';
 
 /**
  * The export wizard (§9, tasks 9.1, 9.4–9.7).
@@ -72,6 +78,13 @@ export class ExportWizard {
   readonly includeBios = signal(false);
   readonly choosing = signal(false);
 
+  // Sync-to-card state (§19). The scan is bounded and fast (an invoke), so it
+  // runs whenever the card, scope, format or options change; `syncScan` holds the
+  // resolved card, and the diff is re-derived locally for either overwrite.
+  readonly scanningTarget = signal(false);
+  readonly syncScan = signal<ScanExportTargetResult | undefined>(undefined);
+  #lastScanKey: string | undefined;
+
   // muOS-format options (§18.3–§18.5), inert while the format is ES-DE.
   readonly artworkSets = signal<ReadonlySet<MuosArtwork>>(new Set<MuosArtwork>(['box', 'preview']));
   readonly descriptions = signal(true);
@@ -87,7 +100,11 @@ export class ExportWizard {
    */
   readonly excluded = signal<ReadonlySet<string>>(new Set<string>());
 
-  readonly artworkChoices: readonly { readonly key: MuosArtwork; readonly label: string; readonly hint: string }[] = [
+  readonly artworkChoices: readonly {
+    readonly key: MuosArtwork;
+    readonly label: string;
+    readonly hint: string;
+  }[] = [
     { key: 'box', label: 'Box art', hint: 'covers, then 3D boxes' },
     { key: 'preview', label: 'Preview', hint: 'mix images or screenshots' },
     { key: 'splash', label: 'Splash', hint: 'shown while a game loads' },
@@ -171,6 +188,15 @@ export class ExportWizard {
     includeBios: this.includeBios(),
   }));
 
+  /** The muOS choices as the sync scan carries them across IPC (§18.12). */
+  readonly #muosPayload = computed<MuosExportPayloadOptions>(() => ({
+    artwork: [...this.artworkSets()],
+    descriptions: this.descriptions(),
+    displayNames: this.displayNames(),
+    favourites: this.favourites(),
+    sdSlot: this.sdSlot(),
+  }));
+
   /** The live preview of what would be exported — the same pure plan (task 9.1, §18.9). */
   readonly plan = computed(() => {
     const scope = this.effectiveScope();
@@ -184,6 +210,71 @@ export class ExportWizard {
 
   /** The muOS preflight (§18.9), present only for a muOS plan. */
   readonly preflight = computed(() => this.plan()?.muos);
+
+  /**
+   * The sync confirmation's diff (§19.5), re-derived locally from the scanned
+   * profile and the current plan — so toggling Overwrite updates the counts with
+   * no re-scan. Undefined until a scan of the chosen card has produced a profile.
+   */
+  readonly syncDiff = computed(() => {
+    const scan = this.syncScan();
+    const plan = this.plan();
+    if (scan === undefined || plan === undefined) {
+      return undefined;
+    }
+    return applyTargetProfile(plan, scan.profile, { overwrite: this.overwrite() }).diff;
+  });
+
+  constructor() {
+    // Scan (or re-scan) the card whenever the target is Sync and the inputs that
+    // shape the plan change — the card, the scope, the format or the muOS options.
+    // Overwrite is deliberately *not* here: it changes the diff, not the scan, and
+    // `syncDiff` re-derives it locally (§19.2). The scan clears the stale profile
+    // synchronously, so a scope change never shows another scope's diff.
+    effect(() => {
+      const target = this.targetKind();
+      const destination = this.destination();
+      const scope = this.effectiveScope();
+      const format = this.format();
+      const muos = format === 'muos' ? this.#muosPayload() : undefined;
+      const includeBios = this.includeBios();
+
+      if (target !== 'sync' || destination === undefined || scope === undefined) {
+        this.#lastScanKey = undefined;
+        this.syncScan.set(undefined);
+        return;
+      }
+      const key = JSON.stringify({ destination, format, scope, muos, includeBios });
+      if (key === this.#lastScanKey) {
+        return;
+      }
+      this.#lastScanKey = key;
+      void this.#scanCard(destination, format, scope, includeBios, muos);
+    });
+  }
+
+  async #scanCard(
+    path: string,
+    format: ExportFormat,
+    scope: ExportScope,
+    includeBios: boolean,
+    muos: MuosExportPayloadOptions | undefined,
+  ): Promise<void> {
+    this.syncScan.set(undefined);
+    this.scanningTarget.set(true);
+    try {
+      const result = await this.#library.scanExportTarget(path, format, scope, {
+        includeBios,
+        ...(muos ? { muos } : {}),
+      });
+      // Ignore a result the user has already navigated away from.
+      if (this.targetKind() === 'sync' && this.destination() === path) {
+        this.syncScan.set(result);
+      }
+    } finally {
+      this.scanningTarget.set(false);
+    }
+  }
 
   /** Systems muOS has no core for — drives the "deselect these" convenience (§18.2). */
   readonly unsupportedSystems = computed(() =>
@@ -206,13 +297,32 @@ export class ExportWizard {
   );
   readonly failed = computed(() => this.status() === 'failed');
 
-  readonly canExport = computed(
-    () =>
-      this.destination() !== undefined &&
-      (this.plan()?.games ?? 0) > 0 &&
-      !this.running() &&
-      this.summary() === undefined,
-  );
+  readonly canExport = computed(() => {
+    if (this.destination() === undefined || this.running() || this.summary() !== undefined) {
+      return false;
+    }
+    if ((this.plan()?.games ?? 0) === 0) {
+      return false;
+    }
+    // A sync needs a scanned card and something to add — "Add 0 files" is disabled (§19.5).
+    if (this.targetKind() === 'sync') {
+      const diff = this.syncDiff();
+      return diff !== undefined && diff.filesToCopy > 0;
+    }
+    return true;
+  });
+
+  /** The action button's label — "Add N files" names the difference for a sync (§19.5). */
+  readonly exportLabel = computed(() => {
+    if (this.targetKind() !== 'sync') {
+      return 'Export';
+    }
+    const diff = this.syncDiff();
+    if (diff === undefined) {
+      return 'Add files';
+    }
+    return `Add ${diff.filesToCopy} file${diff.filesToCopy === 1 ? '' : 's'}`;
+  });
 
   /** A friendly default file name for the zip save dialog. */
   readonly suggestedArchiveName = computed(() => {
@@ -248,6 +358,8 @@ export class ExportWizard {
     this.favourites.set(false);
     this.sdSlot.set('sd1');
     this.excluded.set(new Set<string>());
+    this.syncScan.set(undefined);
+    this.#lastScanKey = undefined;
     this.run.set(undefined);
     this.open.set(true);
   }
@@ -333,12 +445,18 @@ export class ExportWizard {
   }
 
   setTargetKind(kind: TargetKind): void {
-    if (kind !== this.targetKind()) {
-      this.targetKind.set(kind);
-      // A folder and a zip path are not interchangeable; make the user pick anew.
-      this.destination.set(undefined);
-      this.#reset();
+    if (kind === this.targetKind()) {
+      return;
     }
+    const wasFolder = this.targetKind() !== 'zip';
+    const isFolder = kind !== 'zip';
+    this.targetKind.set(kind);
+    // A chosen folder works for both Sync and Folder; only a change to or from a
+    // zip needs a fresh pick.
+    if (!(wasFolder && isFolder)) {
+      this.destination.set(undefined);
+    }
+    this.#reset();
   }
 
   setOverwrite(value: boolean): void {

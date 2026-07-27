@@ -1,0 +1,242 @@
+import type { ExportDocument, ExportFile, ExportFormat, ExportPlan } from './export-plan';
+import { mergeGamelists } from './export-plan';
+import { applyTargetProfile, resolveTargetProfile } from './target-scan';
+import type { TargetDir, TargetListing } from './target-scan';
+
+/**
+ * The proof for §19: the case / system joins that decide where a file already
+ * lives on the card, the present/absent split that makes sync incremental, and
+ * the gamelist merge that keeps what the card already holds.
+ */
+
+function planOf(
+  files: readonly ExportFile[],
+  documents: readonly ExportDocument[] = [],
+  format: ExportFormat = 'es-de',
+): ExportPlan {
+  return {
+    format,
+    games: files.filter((file) => file.role === 'rom').length,
+    systems: [...new Set(files.map((file) => file.system))],
+    files: [...files],
+    documents: [...documents],
+    biosFiles: files.filter((file) => file.role === 'bios').length,
+    romBytes: files
+      .filter((file) => file.role === 'rom')
+      .reduce((sum, file) => sum + (file.bytes ?? 0), 0),
+  };
+}
+
+function rom(path: string, system: string, bytes = 100): ExportFile {
+  return { from: `/src/${path}`, path, role: 'rom', system, bytes };
+}
+
+function media(path: string, system: string): ExportFile {
+  return { from: `/src/${path}`, path, role: 'media', system, mediaType: 'covers' };
+}
+
+/** Builds a listing from `{ 'rel/path': { dirs, files } }`, root under the empty key. */
+function listingOf(entries: Record<string, { dirs?: string[]; files?: string[] }>): TargetListing {
+  const dirs: Record<string, TargetDir> = {};
+  for (const [path, entry] of Object.entries(entries)) {
+    dirs[path] = { path, dirs: entry.dirs ?? [], files: entry.files ?? [] };
+  }
+  return { dirs };
+}
+
+describe('resolveTargetProfile — ES-DE joins (task 18.4)', () => {
+  it('folds Roms↔roms and gba↔GBA to the card’s own case', () => {
+    const plan = planOf([rom('Roms/gba/Golden Sun (USA).gba', 'gba')]);
+    const listing = listingOf({
+      '': { dirs: ['roms'] },
+      roms: { dirs: ['GBA'] },
+      'roms/GBA': { files: [] },
+    });
+    const profile = resolveTargetProfile('es-de', plan, listing);
+    const { plan: synced } = applyTargetProfile(plan, profile, { overwrite: false });
+
+    // The ROM is absent (folder empty) → kept, but written under the card's case.
+    expect(synced.files).toHaveLength(1);
+    expect(synced.files[0]?.path).toBe('roms/GBA/Golden Sun (USA).gba');
+    expect(profile.reconciliations).toContainEqual({ from: 'gba', to: 'GBA' });
+  });
+
+  it('drops a ROM already on the card, keeps an absent one', () => {
+    const plan = planOf([rom('Roms/gba/Present.gba', 'gba'), rom('Roms/gba/Absent.gba', 'gba')]);
+    const listing = listingOf({
+      '': { dirs: ['Roms'] },
+      Roms: { dirs: ['gba'] },
+      'Roms/gba': { files: ['present.gba'] }, // case-insensitive filename match
+    });
+    const profile = resolveTargetProfile('es-de', plan, listing);
+    const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
+
+    expect(synced.files.map((file) => file.path)).toEqual(['Roms/gba/Absent.gba']);
+    expect(diff).toMatchObject({ gamesInScope: 2, gamesNew: 1, gamesPresent: 1, filesToCopy: 1 });
+  });
+
+  it('is per-file: a present ROM is skipped while its absent cover copies', () => {
+    const plan = planOf([
+      rom('Roms/gba/Zelda.gba', 'gba'),
+      media('Data/gba/covers/Zelda.png', 'gba'),
+    ]);
+    const listing = listingOf({
+      '': { dirs: ['Roms', 'Data'] },
+      Roms: { dirs: ['gba'] },
+      'Roms/gba': { files: ['Zelda.gba'] },
+      Data: { dirs: ['gba'] },
+      'Data/gba': { dirs: ['covers'] },
+      'Data/gba/covers': { files: [] }, // no cover yet
+    });
+    const profile = resolveTargetProfile('es-de', plan, listing);
+    const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
+
+    expect(synced.files.map((file) => file.path)).toEqual(['Data/gba/covers/Zelda.png']);
+    expect(diff.gamesNew).toBe(0); // the ROM is present, so the game is not "new"
+    expect(diff.filesToCopy).toBe(1);
+  });
+
+  it('Overwrite keeps every file, present or not', () => {
+    const plan = planOf([rom('Roms/gba/Present.gba', 'gba')]);
+    const listing = listingOf({
+      '': { dirs: ['Roms'] },
+      Roms: { dirs: ['gba'] },
+      'Roms/gba': { files: ['Present.gba'] },
+    });
+    const profile = resolveTargetProfile('es-de', plan, listing);
+    const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: true });
+
+    expect(synced.files).toHaveLength(1);
+    expect(diff).toMatchObject({ filesPresent: 1, filesToCopy: 1 });
+  });
+
+  it('an empty card is an identity remap — the plan is untouched (§19.7)', () => {
+    const plan = planOf(
+      [rom('Roms/gba/Zelda.gba', 'gba')],
+      [
+        {
+          kind: 'gamelist',
+          path: 'gamelists/gba/gamelist.xml',
+          system: 'gba',
+          basenames: ['Zelda'],
+        },
+      ],
+    );
+    const profile = resolveTargetProfile('es-de', plan, listingOf({ '': {} }));
+    const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
+
+    expect(synced.files.map((file) => file.path)).toEqual(['Roms/gba/Zelda.gba']);
+    expect(diff.gamesNew).toBe(1);
+    expect(profile.reconciliations).toEqual([]);
+    expect(profile.categories.find((category) => category.label === 'ROMs')?.created).toBe(true);
+    // The gamelist document is marked to merge, but into a card that has none it
+    // is a plain write (the executor takes the filtered list verbatim, §19.7).
+    expect(synced.documents[0]).toMatchObject({ kind: 'gamelist', mergeTarget: true });
+  });
+});
+
+describe('resolveTargetProfile — muOS system equivalence (task 18.4)', () => {
+  it('resolves gba into the card’s existing nintendogba folder, not a second one', () => {
+    const plan = planOf([rom('ROMS/gba/Sonic.gba', 'gba')], [], 'muos');
+    const listing = listingOf({
+      '': { dirs: ['ROMS'] },
+      ROMS: { dirs: ['nintendogba'] },
+      'ROMS/nintendogba': { files: [] },
+    });
+    const profile = resolveTargetProfile('muos', plan, listing);
+    const { plan: synced } = applyTargetProfile(plan, profile, { overwrite: false });
+
+    expect(synced.files[0]?.path).toBe('ROMS/nintendogba/Sonic.gba');
+    expect(profile.reconciliations).toContainEqual({ from: 'gba', to: 'nintendogba' });
+  });
+
+  it('matches GBA to gba by muOS’s own normalisation too', () => {
+    const plan = planOf([rom('ROMS/gba/Sonic.gba', 'gba')], [], 'muos');
+    const listing = listingOf({
+      '': { dirs: ['ROMS'] },
+      ROMS: { dirs: ['GBA'] },
+      'ROMS/GBA': { files: ['Sonic.gba'] },
+    });
+    const { diff } = applyTargetProfile(plan, resolveTargetProfile('muos', plan, listing), {
+      overwrite: false,
+    });
+    expect(diff.gamesNew).toBe(0); // found in ROMS/GBA
+  });
+
+  it('matches a catalogue folder case-insensitively, keeping the card’s spelling', () => {
+    const plan = planOf(
+      [
+        {
+          from: '/src/box.png',
+          path: 'MUOS/info/catalogue/Nintendo Game Boy Advance/box/Sonic.png',
+          role: 'media',
+          system: 'gba',
+          mediaType: 'covers',
+        },
+      ],
+      [],
+      'muos',
+    );
+    const listing = listingOf({
+      '': { dirs: ['MUOS'] },
+      MUOS: { dirs: ['info'] },
+      'MUOS/info': { dirs: ['catalogue'] },
+      'MUOS/info/catalogue': { dirs: ['nintendo game boy advance'] },
+      'MUOS/info/catalogue/nintendo game boy advance': { dirs: ['box'] },
+      'MUOS/info/catalogue/nintendo game boy advance/box': { files: [] },
+    });
+    const profile = resolveTargetProfile('muos', plan, listing);
+    const { plan: synced } = applyTargetProfile(plan, profile, { overwrite: false });
+    expect(synced.files[0]?.path).toBe(
+      'MUOS/info/catalogue/nintendo game boy advance/box/Sonic.png',
+    );
+  });
+});
+
+describe('mergeGamelists (task 18.5, §19.4)', () => {
+  const cardXml = [
+    '<?xml version="1.0"?>',
+    '<gameList>',
+    '\t<game>',
+    '\t\t<path>./OnCard.gba</path>',
+    '\t\t<name>On Card</name>',
+    '\t\t<scrap-source>device</scrap-source>',
+    '\t</game>',
+    '</gameList>',
+    '',
+  ].join('\r\n');
+
+  const runXml = [
+    '<?xml version="1.0"?>',
+    '<gameList>',
+    '\t<game>',
+    '\t\t<path>./OnCard.gba</path>',
+    '\t\t<name>Renamed On Card</name>',
+    '\t</game>',
+    '\t<game>',
+    '\t\t<path>./New Game.gba</path>',
+    '\t\t<name>New Game</name>',
+    '\t</game>',
+    '</gameList>',
+    '',
+  ].join('\r\n');
+
+  it('keeps the card’s entries and unions in the run’s new ones', () => {
+    const merged = mergeGamelists(cardXml, runXml, false);
+    expect(merged).toContain('<name>On Card</name>'); // card wins its own game
+    expect(merged).toContain('<scrap-source>device</scrap-source>'); // and keeps foreign fields
+    expect(merged).not.toContain('Renamed On Card'); // the run does not overwrite it
+    expect(merged).toContain('<name>New Game</name>'); // the genuinely new game is added
+  });
+
+  it('lets the run win a conflict under overwrite, keeping the card’s foreign fields', () => {
+    const merged = mergeGamelists(cardXml, runXml, true);
+    expect(merged).toContain('<name>Renamed On Card</name>');
+    expect(merged).toContain('<scrap-source>device</scrap-source>');
+    expect(merged).toContain('<name>New Game</name>');
+  });
+
+  it('takes the filtered source list verbatim when the card has no gamelist (§19.7)', () => {
+    expect(mergeGamelists(undefined, runXml, false)).toBe(runXml);
+  });
+});

@@ -11,9 +11,11 @@ import type {
 } from '../launch/launch-ipc';
 import type { LaunchSettingsPatch } from '../launch/launch-settings';
 import type { LibraryDiff } from '../library/diff';
+import type { ExportFormat, ExportScope } from '../library/export-plan';
 import type { CollisionMode, ImportOverride, ImportPlan } from '../library/import-plan';
 import type { GamelistLocation } from '../library/layout';
 import type { IndexedGame, LibraryIndex } from '../library/library-index';
+import type { TargetDiff, TargetProfile } from '../library/target-scan';
 import type { MediaType } from '../library/media';
 import type { GameMetadata, LibraryRoot } from '../library/model';
 import type { GameFreshness } from '../library/staleness';
@@ -31,7 +33,7 @@ import type {
   ScrapeSearchResult,
 } from '../scrape/scrape-flow';
 import type { AppSettings, SettingsPatch } from '../settings/settings';
-import type { TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
+import type { MuosExportPayloadOptions, TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
 /**
  * The complete main↔renderer surface. Both processes import this file, so a
@@ -148,6 +150,30 @@ export interface GameMetadataBatchResult {
   readonly written: number;
   /** The index entries as they now stand; already patched into the stored index. */
   readonly games: readonly IndexedGame[];
+}
+
+/**
+ * Scans a card an export is about to sync into, and resolves this scope's plan
+ * against it (§19.2, §19.5). Everything the plan needs to be built crosses, so
+ * the main side plans against the persisted index and scans in one call.
+ */
+export interface ScanExportTargetRequest {
+  readonly rootPath: string;
+  /** The chosen card folder to scan. */
+  readonly path: string;
+  readonly format: ExportFormat;
+  readonly scope: ExportScope;
+  readonly overwrite: boolean;
+  readonly includeBios?: boolean;
+  readonly includeUnidentifiedBios?: boolean;
+  readonly muos?: MuosExportPayloadOptions;
+}
+
+export interface ScanExportTargetResult {
+  /** The card resolved against the plan — overwrite-independent (§19.2). */
+  readonly profile: TargetProfile;
+  /** The confirmation's counts and resolved paths, at the requested overwrite (§19.5). */
+  readonly diff: TargetDiff;
 }
 
 /** Copies a local file into `Data/<system>/<type>/<basename>.<ext>` (§8.3, task 6.5). */
@@ -364,6 +390,8 @@ export interface IpcContract {
   'export:choose-directory': { request: void; response: ChosenPath };
   /** Native save dialog for a zip export target, seeded with a suggested name (§9, task 9.5). */
   'export:choose-archive': { request: { suggestedName?: string }; response: ChosenPath };
+  /** Scans a card and resolves this scope's plan against it — the sync preview (§19.2). */
+  'export:scan-target': { request: ScanExportTargetRequest; response: ScanExportTargetResult };
   /**
    * Hands a media file to the OS default application — the manual-open action
    * (§4.3, task 5.13). Restricted to files inside the open library, like every
@@ -448,6 +476,7 @@ export const IPC_CHANNELS = [
   'launch:list-running',
   'export:choose-directory',
   'export:choose-archive',
+  'export:scan-target',
   'media:open-external',
   'shell:reveal',
   'scrape:credentials-status',

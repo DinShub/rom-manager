@@ -45,10 +45,17 @@ export type ExportScope =
   | { readonly kind: 'systems'; readonly systems: readonly string[] }
   | { readonly kind: 'games'; readonly games: readonly GameRef[] };
 
-/** Where an export is written (task 9.4–9.5). */
+/** Where an export is written (task 9.4–9.5; §19 adds `sync`). */
 export type ExportTarget =
   | { readonly kind: 'folder'; readonly path: string }
-  | { readonly kind: 'zip'; readonly path: string };
+  | { readonly kind: 'zip'; readonly path: string }
+  /**
+   * A card already holding part of the library: the task scans it, resolves its
+   * layout and writes only the difference into its own folders (§19). The bytes
+   * land in a folder exactly as `folder` does; the `sync` kind is what tells the
+   * task to scan and rewrite the plan first.
+   */
+  | { readonly kind: 'sync'; readonly path: string };
 
 /** One file to copy, with the format-relative destination it lands at (task 9.2). */
 export interface ExportFile {
@@ -59,6 +66,12 @@ export interface ExportFile {
   readonly role: 'rom' | 'media' | 'bios';
   readonly system: string;
   readonly mediaType?: MediaType;
+  /**
+   * The file's size in bytes, set for ROMs (the index knows it) so a sync can
+   * estimate the bytes it will actually copy (§19.5). Media/BIOS sizes are not
+   * indexed, so this is absent for them, exactly as the plan's `romBytes` is.
+   */
+  readonly bytes?: number;
 }
 
 /**
@@ -70,9 +83,7 @@ export interface ExportFile {
  * instead of growing a branch per format.
  */
 export type ExportDocument =
-  | ExportGamelistDocument
-  | ExportStaticDocument
-  | ExportJsonMergeDocument;
+  ExportGamelistDocument | ExportStaticDocument | ExportJsonMergeDocument;
 
 /** ES-DE's filtered `gamelist.xml` — read the source, keep only these games (task 9.3). */
 export interface ExportGamelistDocument {
@@ -81,6 +92,13 @@ export interface ExportGamelistDocument {
   readonly system: string;
   /** The basenames whose `<game>` entries survive the filter, case as indexed. */
   readonly basenames: readonly string[];
+  /**
+   * Set only in a sync export (§19.4): the executor **merges** this run's entries
+   * into the card's own `gamelist.xml` — keeping the games already on the card —
+   * rather than replacing it. Absent for a plain folder/zip export, which writes
+   * the filtered list straight out as before.
+   */
+  readonly mergeTarget?: boolean;
 }
 
 /** A document whose full text is decided by the (pure) plan — muOS `.txt`/`.cfg`. */
@@ -213,6 +231,7 @@ export function planExport(
       path: posix(EXPORT_ROMS_DIRECTORY, game.system, fileNameOf(game.romPath)),
       role: 'rom',
       system: game.system,
+      bytes: game.romSize,
     });
     romBytes += game.romSize;
 
@@ -240,7 +259,12 @@ export function planExport(
   // BIOS ride along as ordinary files with a `BIOS/<name>` destination, so the
   // executor copies them like any other; the plan only decides which (§10.7).
   const biosFiles = options.includeBios
-    ? planBiosFiles(index, new Set(orderedSystems.map((key) => key.toLowerCase())), scope.kind === 'library', options)
+    ? planBiosFiles(
+        index,
+        new Set(orderedSystems.map((key) => key.toLowerCase())),
+        scope.kind === 'library',
+        options,
+      )
     : [];
   files.push(...biosFiles);
 
@@ -340,6 +364,42 @@ export function filterGamelist(
 
   const document = applyGamelistChanges(base, { removals });
   return serializeGamelist(document, detectGamelistStyle(sourceText));
+}
+
+/**
+ * Merges this run's filtered gamelist into the one already on the card (§19.4).
+ *
+ * The card is the authority on what it holds — a prior export, and any names the
+ * user typed on the device — so its `<game>` entries and its whole layout are
+ * kept, and this run's entries are unioned in: a game the card lacks is added,
+ * and a game it already has is left alone unless *Overwrite* rewrites it in place
+ * (which keeps that entry's foreign elements too, §6). A card with no gamelist
+ * for the system yet takes the filtered source list verbatim, so a system new to
+ * the card is byte-for-byte a first export (§19.7) with its foreign fields intact.
+ *
+ * `runText` is what {@link filterGamelist} produced for this run; `cardText` is
+ * the card's current file, or `undefined` when it has none.
+ */
+export function mergeGamelists(
+  cardText: string | undefined,
+  runText: string,
+  overwrite: boolean,
+): string {
+  if (cardText === undefined || cardText.trim() === '') {
+    return runText;
+  }
+  const card = parseGamelist(cardText);
+  const held = new Set(card.entries.map((entry) => entry.basename.toLowerCase()));
+  const run = parseGamelist(runText);
+
+  const writes = run.entries
+    .filter((entry) => overwrite || !held.has(entry.basename.toLowerCase()))
+    .map((entry) => ({ fileName: fileNameOf(entry.path), metadata: entry.metadata }));
+
+  return serializeGamelist(
+    applyGamelistChanges(card.document, { writes }),
+    detectGamelistStyle(cardText),
+  );
 }
 
 /** Joins segments with `/` — a zip entry name, and the split key for a folder copy. */

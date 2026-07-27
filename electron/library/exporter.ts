@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 
 import type { IpcError } from '../../src/shared/ipc/errors';
-import { filterGamelist } from '../../src/shared/library/export-plan';
+import { filterGamelist, mergeGamelists } from '../../src/shared/library/export-plan';
 import type {
   ExportDocument,
   ExportGamelistDocument,
@@ -141,6 +141,15 @@ async function exportToFolder(
     if (document.kind === 'json-merge') {
       const existingText = await readFile(destination, 'utf8').catch(() => undefined);
       const text = mergeNameJson(existingText, document.entries, options.overwrite);
+      await writeFileAtomic(destination, text);
+      documentsWritten++;
+      bytesWritten += Buffer.byteLength(text);
+    } else if (document.kind === 'gamelist' && document.mergeTarget === true) {
+      // Sync: union this run's entries into the card's own gamelist rather than
+      // replacing it, so games already on the card survive (§19.4).
+      const cardText = await readFile(destination, 'utf8').catch(() => undefined);
+      const runText = await filteredGamelistText(fs, options, document);
+      const text = mergeGamelists(cardText, runText, options.overwrite);
       await writeFileAtomic(destination, text);
       documentsWritten++;
       bytesWritten += Buffer.byteLength(text);

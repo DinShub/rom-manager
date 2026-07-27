@@ -1,7 +1,11 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
 import { IpcCallError, isIpcError } from '../../../shared/ipc/errors';
-import type { OrphanCleanupRequest, OrphanCleanupResult } from '../../../shared/ipc/contract';
+import type {
+  OrphanCleanupRequest,
+  OrphanCleanupResult,
+  ScanExportTargetResult,
+} from '../../../shared/ipc/contract';
 import type {
   LibraryScanMode,
   LibraryScanOutcome,
@@ -451,6 +455,39 @@ export class LibraryService {
   planMuosExport(scope: ExportScope, options: MuosExportOptions = {}): ExportPlan | undefined {
     const index = this.store.index();
     return index === undefined ? undefined : planMuosExport(index, scope, options);
+  }
+
+  /**
+   * Scans a card an export would sync into, resolving this scope's plan against
+   * it for the confirmation (§19.2, §19.5). Bounded and fast — an invoke, not a
+   * task — so the wizard can preview the resolved paths and the new/present diff
+   * before committing. The returned profile is overwrite-independent, so the
+   * wizard re-derives the diff for either overwrite without re-scanning.
+   */
+  async scanExportTarget(
+    path: string,
+    format: ExportFormat,
+    scope: ExportScope,
+    options: { overwrite?: boolean; includeBios?: boolean; muos?: MuosExportPayloadOptions } = {},
+  ): Promise<ScanExportTargetResult | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    try {
+      return await this.#ipc.invoke('export:scan-target', {
+        rootPath,
+        path,
+        format,
+        scope,
+        overwrite: options.overwrite === true,
+        ...(options.includeBios ? { includeBios: true } : {}),
+        ...(options.muos ? { muos: options.muos } : {}),
+      });
+    } catch (cause) {
+      this.#report('Could not scan the card', cause);
+      return undefined;
+    }
   }
 
   /** Native folder picker for a direct-copy export target (§9, task 9.4). */

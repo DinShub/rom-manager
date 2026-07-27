@@ -22,7 +22,11 @@
     <!-- Format (§18.12) -->
     <section class="export__section">
       <h4 class="export__heading">Format</h4>
-      <div class="export__group export__group--formats" role="radiogroup" aria-label="Export format">
+      <div
+        class="export__group export__group--formats"
+        role="radiogroup"
+        aria-label="Export format"
+      >
         <label class="export__option" for="format-esde">
           <p-radiobutton
             name="format"
@@ -108,6 +112,20 @@
     <section class="export__section">
       <h4 class="export__heading">Where it goes</h4>
       <div class="export__group" role="radiogroup" aria-label="Export target">
+        <label class="export__option" for="target-sync">
+          <p-radiobutton
+            name="target"
+            value="sync"
+            inputId="target-sync"
+            [ngModel]="targetKind()"
+            (ngModelChange)="setTargetKind($event)"
+            [disabled]="running()"
+          />
+          <span class="export__option-label">
+            Sync to card
+            <small>add only what's missing to a card you exported to before</small>
+          </span>
+        </label>
         <label class="export__option" for="target-folder">
           <p-radiobutton
             name="target"
@@ -120,7 +138,11 @@
           <span class="export__option-label">
             Folder
             <small>
-              {{ format() === 'muos' ? 'the muOS SD card root, or any folder' : 'an SD card or an Android ES-DE directory' }}
+              {{
+                format() === 'muos'
+                  ? 'the muOS SD card root, or any folder'
+                  : 'an SD card or an Android ES-DE directory'
+              }}
             </small>
           </span>
         </label>
@@ -139,7 +161,13 @@
 
       <div class="export__destination">
         <p-button
-          [label]="targetKind() === 'zip' ? 'Choose zip…' : 'Choose folder…'"
+          [label]="
+            targetKind() === 'zip'
+              ? 'Choose zip…'
+              : targetKind() === 'sync'
+                ? 'Choose card folder…'
+                : 'Choose folder…'
+          "
           icon="pi pi-folder-open"
           size="small"
           [outlined]="true"
@@ -272,34 +300,101 @@
           />
           <label for="export-bios" class="export__option-label">
             Include BIOS
-            <small>The identified BIOS the exported systems need, so the package is playable.</small>
+            <small
+              >The identified BIOS the exported systems need, so the package is playable.</small
+            >
           </label>
         </div>
       }
     </section>
 
-    <!-- Preview (task 9.1) -->
+    <!-- Preview (task 9.1) / sync confirmation (§19.5) -->
     @if (summary() === undefined && !running()) {
       @if (plan(); as plan) {
-        <p class="export__preview">
-          <p-tag severity="info" [value]="plan.games + (plan.games === 1 ? ' game' : ' games')" />
-          <span>{{ plan.files.length }} files across {{ plan.systems.length }} systems</span>
-          @if (plan.biosFiles > 0) {
-            <p-tag severity="secondary" [value]="plan.biosFiles + ' BIOS'" />
-          }
-          @if (plan.romBytes > 0) {
-            <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
-          }
-        </p>
+        @if (targetKind() === 'sync') {
+          <!-- Sync to card — resolved paths + the new/present diff (§19.5) -->
+          @if (destination() === undefined) {
+            <p class="export__preview export__preview--empty">
+              <i class="pi pi-info-circle"></i> Choose the card folder to sync into.
+            </p>
+          } @else if (scanningTarget()) {
+            <p class="export__preview"><i class="pi pi-spin pi-spinner"></i> Scanning card…</p>
+          } @else if (syncDiff(); as diff) {
+            <p class="export__preview">
+              <p-tag severity="info" [value]="diff.gamesInScope + ' in scope'" />
+              <span
+                >{{ diff.gamesPresent }} on the card ·
+                <strong>{{ diff.gamesNew }} new</strong></span
+              >
+              @if (diff.bytesToCopy > 0) {
+                <span class="export__preview-bytes"
+                  >~{{ formatFileSize(diff.bytesToCopy) }} to copy</span
+                >
+              }
+            </p>
 
-        <!-- muOS preflight (§18.9, §18.12) -->
+            <ul class="export__categories">
+              @for (category of diff.categories; track category.label) {
+                <li class="export__category">
+                  <span class="export__category-label">{{ category.label }}</span>
+                  <span class="export__category-path" [title]="category.path">
+                    {{ destinationName() }}
+                    @if (category.path) {
+                      <span>/{{ category.path }}</span>
+                    }
+                  </span>
+                  @if (category.created) {
+                    <p-tag severity="secondary" value="new" />
+                  }
+                </li>
+              }
+            </ul>
+
+            @if (diff.reconciliations.length > 0) {
+              <p class="export__warn export__warn--muted">
+                <i class="pi pi-sitemap"></i>
+                <span>
+                  Into the card's own folders:
+                  @for (rec of diff.reconciliations; track rec.from) {
+                    <code>{{ rec.from }} → {{ rec.to }}</code>
+                  }
+                </span>
+              </p>
+            }
+            <p class="export__warn export__warn--muted">
+              <i class="pi pi-info-circle"></i>
+              {{ diff.filesToCopy }} file{{ diff.filesToCopy === 1 ? '' : 's' }} to add ·
+              {{ diff.documents }} list{{ diff.documents === 1 ? '' : 's' }} merged · sync never
+              deletes.
+            </p>
+          } @else {
+            <p class="export__preview export__preview--empty">
+              <i class="pi pi-info-circle"></i> Could not read that folder.
+            </p>
+          }
+        } @else {
+          <p class="export__preview">
+            <p-tag severity="info" [value]="plan.games + (plan.games === 1 ? ' game' : ' games')" />
+            <span>{{ plan.files.length }} files across {{ plan.systems.length }} systems</span>
+            @if (plan.biosFiles > 0) {
+              <p-tag severity="secondary" [value]="plan.biosFiles + ' BIOS'" />
+            }
+            @if (plan.romBytes > 0) {
+              <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
+            }
+          </p>
+        }
+
+        <!-- muOS preflight (§18.9, §18.12) — applies to sync too (§19.5) -->
         @if (preflight(); as pre) {
           <div class="export__preflight">
             @if (unsupportedSystems().length > 0) {
               <p class="export__warn">
                 <i class="pi pi-exclamation-triangle"></i>
                 <span>
-                  {{ unsupportedSystems().length }} system{{ unsupportedSystems().length === 1 ? '' : 's' }}
+                  {{ unsupportedSystems().length }} system{{
+                    unsupportedSystems().length === 1 ? '' : 's'
+                  }}
                   muOS has no core for — exported, but nothing auto-assigns.
                 </span>
                 <p-button
@@ -314,15 +409,28 @@
             @if (excludedCount() > 0) {
               <p class="export__warn export__warn--muted">
                 <i class="pi pi-filter-slash"></i>
-                <span>{{ excludedCount() }} system{{ excludedCount() === 1 ? '' : 's' }} deselected.</span>
-                <p-button label="Undo" size="small" [link]="true" [disabled]="running()" (onClick)="clearExclusions()" />
+                <span
+                  >{{ excludedCount() }} system{{
+                    excludedCount() === 1 ? '' : 's'
+                  }}
+                  deselected.</span
+                >
+                <p-button
+                  label="Undo"
+                  size="small"
+                  [link]="true"
+                  [disabled]="running()"
+                  (onClick)="clearExclusions()"
+                />
               </p>
             }
             @if (pre.collisions.length > 0) {
               <p class="export__warn">
                 <i class="pi pi-clone"></i>
-                {{ pre.collisions.length }} name collision{{ pre.collisions.length === 1 ? '' : 's' }} —
-                one file wins each; the rest are listed below.
+                {{ pre.collisions.length }} name collision{{
+                  pre.collisions.length === 1 ? '' : 's'
+                }}
+                — one file wins each; the rest are listed below.
               </p>
             }
             @if (pre.gamesWithoutBox > 0) {
@@ -332,18 +440,22 @@
             }
             @if (pre.skippedVideos > 0) {
               <p class="export__warn export__warn--muted">
-                <i class="pi pi-video"></i> {{ pre.skippedVideos }} video(s) skipped — muOS reads .mp4 only.
+                <i class="pi pi-video"></i> {{ pre.skippedVideos }} video(s) skipped — muOS reads
+                .mp4 only.
               </p>
             }
             @if (pre.illegalNames.length > 0) {
               <p class="export__warn">
-                <i class="pi pi-ban"></i> {{ pre.illegalNames.length }} game(s) skipped for a name the SD card cannot store.
+                <i class="pi pi-ban"></i> {{ pre.illegalNames.length }} game(s) skipped for a name
+                the SD card cannot store.
               </p>
             }
             @if (pre.collection; as collection) {
               <p class="export__warn export__warn--muted">
                 <i class="pi pi-star"></i>
-                Favourites → {{ collection.mount }}/ROMS ({{ collection.games }} game{{ collection.games === 1 ? '' : 's' }}).
+                Favourites → {{ collection.mount }}/ROMS ({{ collection.games }} game{{
+                  collection.games === 1 ? '' : 's'
+                }}).
               </p>
             }
             <p class="export__warn export__warn--muted">
@@ -431,7 +543,7 @@
         <p-button label="Close" [text]="true" severity="secondary" (onClick)="hide()" />
         @if (summary() === undefined) {
           <p-button
-            label="Export"
+            [label]="exportLabel()"
             icon="pi pi-download"
             [disabled]="!canExport()"
             (onClick)="start()"
