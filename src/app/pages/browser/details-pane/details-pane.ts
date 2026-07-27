@@ -5,6 +5,7 @@ import {
   effect,
   inject,
   signal,
+  viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ConfirmationService } from 'primeng/api';
@@ -16,6 +17,7 @@ import { gameKey } from '../../../../shared/library/library-index';
 import { MEDIA_TYPES, isMediaType } from '../../../../shared/library/media';
 import type { MediaType } from '../../../../shared/library/media';
 import type { GameMetadata } from '../../../../shared/library/model';
+import { normalizeGameName } from '../../../../shared/library/normalize-name';
 import { extensionOf, fileNameOf } from '../../../../shared/library/paths';
 import {
   displayNameOf,
@@ -81,6 +83,9 @@ export class DetailsPane {
   readonly game = this.#store.selectedGame;
   /** Editing and artwork writes both go over IPC, so both need the desktop app. */
   readonly writable = this.#media.available;
+
+  /** The inline name editor, so Normalize can seed its draft (§8.6, task 17.4). */
+  readonly nameField = viewChild<EditableFieldComponent>('nameField');
 
   readonly title = computed(() => {
     const game = this.game();
@@ -232,6 +237,27 @@ export class DetailsPane {
     if (game !== undefined) {
       void this.#save(applyEdit(game.metadata, field, value));
     }
+  }
+
+  /**
+   * Proposes the bare title behind a raw dump name (§8.6, task 17.4) and seeds
+   * the name editor with it, so the user eyeballs the change before committing —
+   * the normal commit path then gives it one write, one Undo, and `name`
+   * protected from a later overwrite-scrape (§8.1). A no-op said plainly when the
+   * name is already tidy.
+   */
+  normalizeName(): void {
+    const game = this.game();
+    if (game === undefined) {
+      return;
+    }
+    const current = displayNameOf(game);
+    const proposed = normalizeGameName(current);
+    if (proposed === current) {
+      this.#notify.info('Name is already tidy', current);
+      return;
+    }
+    this.nameField()?.startWith(proposed);
   }
 
   setRating(starIndex: number): void {

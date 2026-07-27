@@ -159,7 +159,14 @@
 }
 
 .details__title {
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+/** The Normalize-name action, kept compact beside the title (§8.6, task 17.4). */
+.details__normalize {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
 }
 
 .details__play {

@@ -1,0 +1,116 @@
+:host {
+  display: contents;
+}
+
+.normalize__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.normalize__section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.normalize__heading {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--p-text-muted-color);
+}
+
+.normalize__check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+
+  em {
+    font-style: normal;
+    color: var(--p-text-color);
+  }
+}
+
+/* A scrollable list, so a whole-library preview stays inside the dialog. */
+.normalize__preview {
+  display: flex;
+  flex-direction: column;
+  max-height: 22rem;
+  overflow-y: auto;
+  border: 1px solid var(--p-content-border-color);
+  border-radius: var(--p-content-border-radius, 6px);
+}
+
+.normalize__row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+
+  & + & {
+    border-top: 1px solid var(--p-content-border-color);
+  }
+
+  &--off {
+    opacity: 0.45;
+  }
+}
+
+.normalize__current {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--p-text-muted-color);
+}
+
+.normalize__arrow {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  color: var(--p-text-muted-color);
+}
+
+.normalize__proposed {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--p-text-color);
+  font-weight: 500;
+}
+
+.normalize__hint {
+  margin: 0;
+  color: var(--p-text-muted-color);
+  font-size: 0.75rem;
+}
+
+.normalize__empty {
+  margin: 0;
+  padding: 1rem 0;
+  color: var(--p-text-muted-color);
+}
+
+.normalize__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.normalize__tally {
+  font-size: 0.9rem;
+  color: var(--p-text-muted-color);
+
+  strong {
+    color: var(--p-text-color);
+    font-size: 1.1rem;
+  }
+}

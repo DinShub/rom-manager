@@ -76,10 +76,19 @@ export class EditableField {
   }
 
   start(): void {
+    this.startWith(this.value());
+  }
+
+  /**
+   * Opens the editor seeded with a given draft instead of the current value —
+   * how Normalize (§8.6, task 17.4) proposes a cleaned title for the user to
+   * eyeball and commit, rather than writing it blind.
+   */
+  startWith(seed: string): void {
     if (this.disabled() || this.editing()) {
       return;
     }
-    this.draft.set(this.value());
+    this.draft.set(seed);
     this.error.set(undefined);
     this.editing.set(true);
     queueMicrotask(() => {

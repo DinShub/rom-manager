@@ -218,6 +218,41 @@ export class LibraryService {
   }
 
   /**
+   * Writes several games' metadata in one call, patching the index once (§8.6,
+   * task 17.7) — the batch seam Normalize uses so a whole-library pass does not
+   * rewrite the index per game. Returns how many were written (games the index
+   * still knows), or `undefined` on failure. Like every edit, the store patches
+   * the index and the `library:patched` event settles the store, so no rescan.
+   */
+  async saveMetadataBatch(
+    edits: readonly { game: IndexedGame | GameRef; metadata: GameMetadata }[],
+    options: { manual?: boolean } = {},
+  ): Promise<number | undefined> {
+    const rootPath = this.currentRoot();
+    if (rootPath === undefined) {
+      return undefined;
+    }
+    if (edits.length === 0) {
+      return 0;
+    }
+    try {
+      const result = await this.#ipc.invoke('library:write-metadata-batch', {
+        rootPath,
+        edits: edits.map(({ game, metadata }) => ({
+          system: game.system,
+          romPath: game.romPath,
+          metadata,
+          ...(options.manual === true ? { manual: true } : {}),
+        })),
+      });
+      return result.written;
+    } catch (cause) {
+      this.#report('Could not save those names', cause);
+      return undefined;
+    }
+  }
+
+  /**
    * Opens the native picker for a local artwork/video/manual file (§8.3, task
    * 6.5). Returns the chosen path, or `undefined` when the user cancelled — the
    * copy is a deliberate, confirmable second step, never a side effect of

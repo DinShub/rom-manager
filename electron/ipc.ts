@@ -396,6 +396,41 @@ export function registerIpcHandlers({
     });
   });
 
+  handle(logger, 'library:write-metadata-batch', async (request) => {
+    if (
+      request === null ||
+      typeof request !== 'object' ||
+      typeof request.rootPath !== 'string' ||
+      !Array.isArray(request.edits)
+    ) {
+      throw invalidRequest('library:write-metadata-batch requires a rootPath and an edits array.');
+    }
+    for (const edit of request.edits) {
+      if (
+        edit === null ||
+        typeof edit !== 'object' ||
+        typeof edit.system !== 'string' ||
+        typeof edit.romPath !== 'string' ||
+        edit.metadata === null ||
+        typeof edit.metadata !== 'object'
+      ) {
+        throw invalidRequest('each edit needs a system, romPath and metadata.');
+      }
+    }
+
+    // Grouped and index-patched once by the store (task 17.7) — the batch seam
+    // Normalize (§8.6) uses so a whole-library pass is not one index write a game.
+    return gamelists.writeMetadataBatch({
+      rootPath: request.rootPath,
+      edits: request.edits.map((edit) => ({
+        system: edit.system,
+        romPath: edit.romPath,
+        metadata: edit.metadata,
+        manual: edit.manual === true,
+      })),
+    });
+  });
+
   handle(logger, 'library:choose-media-file', async (request, event) => {
     if (request === null || typeof request !== 'object' || !isMediaType(request.type)) {
       throw invalidRequest('library:choose-media-file requires a known media type.');
@@ -646,7 +681,9 @@ export function registerIpcHandlers({
     // One authority for a valid launch config: `updateLaunchSettings` normalises,
     // so an invalid custom emulator (no executable) is dropped here rather than
     // trusted because it came over IPC.
-    return settings.update((current) => updateLaunchSettings(current, request as LaunchSettingsPatch));
+    return settings.update((current) =>
+      updateLaunchSettings(current, request as LaunchSettingsPatch),
+    );
   });
 
   handle(logger, 'launch:choose-executable', async (_request, event) => {
@@ -772,7 +809,9 @@ export function registerIpcHandlers({
     if (!namesOneGame(request)) {
       throw invalidRequest('scrape:apply requires a rootPath, system and romPath.');
     }
-    const mediaTypes = Array.isArray(request.mediaTypes) ? request.mediaTypes.filter(isMediaType) : [];
+    const mediaTypes = Array.isArray(request.mediaTypes)
+      ? request.mediaTypes.filter(isMediaType)
+      : [];
     const replaceMediaTypes = Array.isArray(request.replaceMediaTypes)
       ? request.replaceMediaTypes.filter(isMediaType)
       : undefined;
@@ -781,7 +820,9 @@ export function registerIpcHandlers({
       system: request.system,
       romPath: request.romPath,
       mediaTypes,
-      ...(request.mode === 'overwrite' || request.mode === 'fill-gaps' ? { mode: request.mode } : {}),
+      ...(request.mode === 'overwrite' || request.mode === 'fill-gaps'
+        ? { mode: request.mode }
+        : {}),
       ...(replaceMediaTypes === undefined ? {} : { replaceMediaTypes }),
       ...(typeof request.gameId === 'number' ? { gameId: request.gameId } : {}),
     });

@@ -16,6 +16,7 @@ import { FirstRun } from './first-run/first-run';
 import { GameGrid } from './game-grid/game-grid';
 import { GlobalTasks } from './global-tasks/global-tasks';
 import { NeedsAttention } from './needs-attention/needs-attention';
+import { NormalizeNames } from './normalize-names/normalize-names';
 import { OrphanCleanup } from './orphan-cleanup/orphan-cleanup';
 import { PaneResizer } from './pane-resizer/pane-resizer';
 import { ScrapeBatch } from './scrape-batch/scrape-batch';
@@ -44,6 +45,7 @@ import { SystemList } from './system-list/system-list';
     GameGrid,
     GlobalTasks,
     NeedsAttention,
+    NormalizeNames,
     OrphanCleanup,
     PaneResizer,
     ProgressBarModule,

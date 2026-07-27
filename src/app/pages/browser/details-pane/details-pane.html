@@ -104,6 +104,7 @@
 
       <header class="details__head">
         <app-editable-field
+          #nameField
           class="details__title"
           variant="title"
           field="name"
@@ -115,6 +116,18 @@
           [disabled]="!writable()"
           (commit)="commitField('name', $event)"
         />
+        @if (writable()) {
+          <p-button
+            class="details__normalize"
+            size="small"
+            [text]="true"
+            [rounded]="true"
+            icon="pi pi-eraser"
+            ariaLabel="Normalize name"
+            [attr.title]="'Normalize name — strip region, revision and dump tags'"
+            (onClick)="normalizeName()"
+          />
+        }
       </header>
 
       <!-- Play: the primary action, right under the title (§11, Phase 13). -->

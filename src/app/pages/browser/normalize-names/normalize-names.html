@@ -1,0 +1,111 @@
+@if (available()) {
+  <p-button
+    label="Normalize"
+    icon="pi pi-eraser"
+    size="small"
+    severity="secondary"
+    [outlined]="true"
+    (onClick)="show()"
+  />
+
+  <p-dialog
+    header="Normalize names"
+    [visible]="open()"
+    (visibleChange)="onVisible($event)"
+    [modal]="true"
+    [dismissableMask]="!applying()"
+    [closable]="!applying()"
+    [style]="{ width: '44rem' }"
+  >
+    @if (summary(); as done) {
+      <div class="normalize__summary">
+        <span class="normalize__tally"
+          ><strong>{{ done.renamed }}</strong> renamed</span
+        >
+        <span class="normalize__tally"
+          ><strong>{{ done.unchanged }}</strong> already tidy</span
+        >
+      </div>
+    } @else {
+      <div class="normalize__body">
+        <div class="normalize__section">
+          <span class="normalize__heading">What to normalize</span>
+          <p-selectbutton
+            [options]="scopeOptions()"
+            [ngModel]="scope()"
+            (ngModelChange)="setScope($event)"
+            optionLabel="label"
+            optionValue="value"
+            [allowEmpty]="false"
+          />
+        </div>
+
+        <label class="normalize__check">
+          <p-checkbox
+            [binary]="true"
+            [ngModel]="preserveMarkers()"
+            (ngModelChange)="setPreserveMarkers($event)"
+          />
+          <span>Keep disc / side markers — <em>(Disc 1)</em>, <em>(Side A)</em></span>
+        </label>
+
+        @if (changedRows().length > 0) {
+          <div class="normalize__section">
+            <span class="normalize__heading">
+              {{ includedCount() }} of {{ changedRows().length }} to rename
+            </span>
+            <div class="normalize__preview" role="table" aria-label="Proposed name changes">
+              @for (row of changedRows(); track row.game.romPath) {
+                <label class="normalize__row" [class.normalize__row--off]="!isIncluded(row.game)">
+                  <p-checkbox
+                    [binary]="true"
+                    [ngModel]="isIncluded(row.game)"
+                    (ngModelChange)="toggle(row.game)"
+                  />
+                  <span class="normalize__current" [title]="row.current">{{ row.current }}</span>
+                  <i class="pi pi-arrow-right normalize__arrow"></i>
+                  <span class="normalize__proposed" [title]="row.proposed">{{ row.proposed }}</span>
+                  @if (row.duplicate) {
+                    <p-tag
+                      severity="warn"
+                      value="duplicate"
+                      [title]="'Another game in this system normalizes to the same title'"
+                    />
+                  }
+                </label>
+              }
+            </div>
+          </div>
+          @if (unchangedCount() > 0) {
+            <p class="normalize__hint">{{ unchangedCount() }} already tidy — left unchanged.</p>
+          }
+        } @else {
+          <p class="normalize__empty">
+            Every name in scope is already tidy — nothing to normalize.
+          </p>
+        }
+      </div>
+    }
+
+    <ng-template #footer>
+      @if (summary()) {
+        <p-button label="Close" (onClick)="onVisible(false)" />
+      } @else {
+        <p-button
+          label="Cancel"
+          [text]="true"
+          severity="secondary"
+          [disabled]="applying()"
+          (onClick)="onVisible(false)"
+        />
+        <p-button
+          [label]="'Normalize ' + includedCount()"
+          icon="pi pi-eraser"
+          [loading]="applying()"
+          [disabled]="includedCount() === 0"
+          (onClick)="apply()"
+        />
+      }
+    </ng-template>
+  </p-dialog>
+}

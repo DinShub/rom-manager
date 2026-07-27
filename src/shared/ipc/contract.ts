@@ -124,6 +124,32 @@ export interface GameMetadataResult {
   readonly game: IndexedGame;
 }
 
+/** One game's slice of a batch metadata write (§8.6, task 17.7). */
+export interface GameMetadataEdit {
+  readonly system: string;
+  readonly romPath: string;
+  readonly metadata: GameMetadata;
+  readonly manual?: boolean;
+}
+
+/**
+ * Several metadata edits applied together (task 17.7). Grouped by system so each
+ * gamelist is written once and the index is patched once — the batch seam
+ * Normalize (§8.6) needs so a whole-library pass does not rewrite the index per
+ * game. Best-effort: an edit for a ROM the index no longer knows is skipped.
+ */
+export interface GameMetadataBatchWrite {
+  readonly rootPath: string;
+  readonly edits: readonly GameMetadataEdit[];
+}
+
+export interface GameMetadataBatchResult {
+  /** How many edits were written — games the index still knows. */
+  readonly written: number;
+  /** The index entries as they now stand; already patched into the stored index. */
+  readonly games: readonly IndexedGame[];
+}
+
 /** Copies a local file into `Data/<system>/<type>/<basename>.<ext>` (§8.3, task 6.5). */
 export interface MediaReplaceRequest {
   readonly rootPath: string;
@@ -285,6 +311,11 @@ export interface IpcContract {
   };
   /** Writes one game's metadata to `gamelist.xml` and patches the index (§6). */
   'library:write-metadata': { request: GameMetadataWrite; response: GameMetadataResult };
+  /** Writes several games' metadata, one gamelist and one index patch (§8.6, 17.7). */
+  'library:write-metadata-batch': {
+    request: GameMetadataBatchWrite;
+    response: GameMetadataBatchResult;
+  };
   /**
    * Native open dialog for a local artwork/video/manual file, filtered to the
    * extensions the media type accepts (§8.3, task 6.5). Chooses only — the copy
@@ -394,6 +425,7 @@ export const IPC_CHANNELS = [
   'library:read-index',
   'library:check-game',
   'library:write-metadata',
+  'library:write-metadata-batch',
   'library:choose-media-file',
   'library:replace-media',
   'library:delete-media',

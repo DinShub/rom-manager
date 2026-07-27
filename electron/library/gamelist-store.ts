@@ -6,7 +6,7 @@ import { libraryLayout } from '../../src/shared/library/layout';
 import type { LibraryDiff } from '../../src/shared/library/diff';
 import { findGame } from '../../src/shared/library/library-index';
 import type { IndexedGame } from '../../src/shared/library/library-index';
-import type { GameMetadata } from '../../src/shared/library/model';
+import type { GameMetadata, SystemEntry } from '../../src/shared/library/model';
 import { fileNameOf } from '../../src/shared/library/paths';
 import { deriveScrapeState } from '../../src/shared/library/scrape-state';
 import type { Logger } from '../logger';
@@ -128,6 +128,97 @@ export class GamelistStore {
       game: written,
     };
   }
+
+  /**
+   * Applies several metadata edits together (§8.6, task 17.7). Grouped by system
+   * so each gamelist is read and written once, and the index is patched a single
+   * time — the batch seam Normalize needs so a whole-library pass does not rewrite
+   * the whole index once per game. Best-effort: an edit for a ROM the index no
+   * longer knows is skipped rather than failing the run. Queued like every write.
+   */
+  async writeMetadataBatch(request: WriteMetadataBatchRequest): Promise<WriteMetadataBatchOutcome> {
+    const run = this.#queue.then(() => this.#writeBatch(request));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #writeBatch(request: WriteMetadataBatchRequest): Promise<WriteMetadataBatchOutcome> {
+    const { rootPath } = request;
+    const index = await this.#indexes.load(rootPath);
+    if (index === undefined) {
+      const error: IpcError = {
+        code: 'not-found',
+        message: `${rootPath} has no library index; rescan before editing it.`,
+      };
+      throw error;
+    }
+
+    const location = (await this.#settings.read()).gamelistLocation;
+    const layout = libraryLayout(this.#fs, rootPath);
+
+    // Resolve each edit to a game and its final metadata, grouped by system —
+    // one gamelist file per system, so one read and one write covers a whole
+    // console's worth of renames.
+    const bySystem = new Map<string, { game: IndexedGame; metadata: GameMetadata }[]>();
+    for (const edit of request.edits) {
+      const game = findGame(index, edit.system, edit.romPath);
+      if (game === undefined) {
+        continue;
+      }
+      const metadata = withManualFields(game.metadata, edit.metadata, edit.manual === true);
+      const group = bySystem.get(edit.system) ?? [];
+      group.push({ game, metadata });
+      bySystem.set(edit.system, group);
+    }
+
+    const upsertGames: IndexedGame[] = [];
+    const upsertSystems: SystemEntry[] = [];
+    for (const [system, group] of bySystem) {
+      const existing = await readSystemGamelist(this.#fs, layout, system, { location });
+      const result = await writeSystemGamelist(
+        this.#fs,
+        layout,
+        system,
+        group.map(({ game, metadata }) => ({ fileName: fileNameOf(game.romPath), metadata })),
+        { location, existing },
+      );
+      for (const { game, metadata } of group) {
+        upsertGames.push({
+          ...game,
+          metadata,
+          scrapeState: deriveScrapeState(metadata, game.media, game.scrapeState),
+        });
+      }
+      // The gamelist's mtime belongs to the system (§6) — move it so the next
+      // rescan does not see the whole console as out of date.
+      const indexed = index.systems.find((entry) => entry.key === system);
+      if (indexed !== undefined && result.mtimeMs !== undefined) {
+        upsertSystems.push({
+          ...indexed,
+          gamelist: { path: result.path, mtimeMs: result.mtimeMs },
+        });
+      }
+      this.#logger.info('Wrote gamelist entries', {
+        system,
+        count: group.length,
+        path: result.path,
+        bytes: result.bytes,
+      });
+    }
+
+    // One patch for the whole batch, inside the queue so it cannot interleave.
+    if (upsertGames.length > 0) {
+      const diff = await this.#indexes.patch(rootPath, {
+        upsertGames,
+        ...(upsertSystems.length === 0 ? {} : { upsertSystems }),
+      });
+      if (diff !== undefined) {
+        this.#onPatched(rootPath, diff);
+      }
+    }
+
+    return { written: upsertGames.length, games: upsertGames };
+  }
 }
 
 export interface WriteMetadataRequest {
@@ -144,6 +235,22 @@ export interface WriteMetadataOutcome {
   readonly backupPath?: string;
   readonly importedFrom?: string;
   readonly game: IndexedGame;
+}
+
+export interface WriteMetadataBatchRequest {
+  readonly rootPath: string;
+  readonly edits: readonly {
+    readonly system: string;
+    readonly romPath: string;
+    readonly metadata: GameMetadata;
+    readonly manual?: boolean;
+  }[];
+}
+
+export interface WriteMetadataBatchOutcome {
+  /** How many edits were written — games the index still knows. */
+  readonly written: number;
+  readonly games: readonly IndexedGame[];
 }
 
 /**
