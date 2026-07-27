@@ -45,6 +45,31 @@
   }
 }
 
+/* Compact labelled dropdown rows — cleaner than a wall of radio buttons. */
+.export__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1rem;
+}
+
+.export__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.export__field-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--p-text-muted-color);
+}
+
+.export__select {
+  width: 100%;
+}
+
 .export__destination {
   display: flex;
   align-items: center;
@@ -282,4 +307,61 @@
   border-radius: 4px;
   padding: 0 0.3rem;
   margin-right: 0.35rem;
+}
+
+/* "Show what will be added" — the sync diff detail (§19.5). */
+.export__additions {
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+
+  > summary {
+    cursor: pointer;
+    color: var(--p-primary-color);
+    user-select: none;
+  }
+}
+
+.export__additions-body {
+  margin-top: 0.5rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-right: 0.4rem;
+}
+
+.export__additions-system {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.export__additions-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  color: var(--p-text-muted-color);
+
+  strong {
+    color: var(--p-text-color);
+  }
+}
+
+.export__additions-system ul {
+  list-style: none;
+  margin: 0.1rem 0 0;
+  padding-left: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  border-left: 1px solid var(--p-content-border-color);
+}
+
+.export__additions-system li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--p-text-color);
 }

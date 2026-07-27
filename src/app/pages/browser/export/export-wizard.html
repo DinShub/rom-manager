@@ -19,145 +19,51 @@
     [closable]="!running()"
     [style]="{ width: '40rem' }"
   >
-    <!-- Format (§18.12) -->
-    <section class="export__section">
-      <h4 class="export__heading">Format</h4>
-      <div
-        class="export__group export__group--formats"
-        role="radiogroup"
-        aria-label="Export format"
-      >
-        <label class="export__option" for="format-esde">
-          <p-radiobutton
-            name="format"
-            value="es-de"
-            inputId="format-esde"
-            [ngModel]="format()"
-            (ngModelChange)="setFormat($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            ES-DE <small>Roms / Data / gamelists tree</small>
-          </span>
-        </label>
-        <label class="export__option" for="format-muos">
-          <p-radiobutton
-            name="format"
-            value="muos"
-            inputId="format-muos"
-            [ngModel]="format()"
-            (ngModelChange)="setFormat($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            muOS <small>handheld — ROMS + catalogue art</small>
-          </span>
-        </label>
-      </div>
+    <!-- Format + what to export (§18.12, task 9.1) -->
+    <section class="export__section export__fields">
+      <label class="export__field">
+        <span class="export__field-label">Format</span>
+        <p-select
+          [options]="formatOptions"
+          [ngModel]="format()"
+          (ngModelChange)="setFormat($event)"
+          optionLabel="label"
+          optionValue="value"
+          [disabled]="running()"
+          appendTo="body"
+          styleClass="export__select"
+        />
+      </label>
+      <label class="export__field">
+        <span class="export__field-label">What to export</span>
+        <p-select
+          [options]="scopeOptions()"
+          [ngModel]="scopeKind()"
+          (ngModelChange)="setScopeKind($event)"
+          optionLabel="label"
+          optionValue="value"
+          [disabled]="running()"
+          appendTo="body"
+          styleClass="export__select"
+        />
+      </label>
     </section>
 
-    <!-- Scope (task 9.1) -->
+    <!-- Target (tasks 9.4–9.5; §19 adds sync) -->
     <section class="export__section">
-      <h4 class="export__heading">What to export</h4>
-      <div class="export__group" role="radiogroup" aria-label="What to export">
-        <label class="export__option" for="scope-library">
-          <p-radiobutton
-            name="scope"
-            value="library"
-            inputId="scope-library"
-            [ngModel]="scopeKind()"
-            (ngModelChange)="setScopeKind($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            Whole library <small>{{ totalGames() }} games</small>
-          </span>
-        </label>
-
-        @if (selectedSystem(); as system) {
-          <label class="export__option" for="scope-systems">
-            <p-radiobutton
-              name="scope"
-              value="systems"
-              inputId="scope-systems"
-              [ngModel]="scopeKind()"
-              (ngModelChange)="setScopeKind($event)"
-              [disabled]="running()"
-            />
-            <span class="export__option-label">
-              This system — {{ system.displayName }} <small>{{ systemGameCount() }} games</small>
-            </span>
-          </label>
-        }
-
-        @if (selectionCount() > 0) {
-          <label class="export__option" for="scope-games">
-            <p-radiobutton
-              name="scope"
-              value="games"
-              inputId="scope-games"
-              [ngModel]="scopeKind()"
-              (ngModelChange)="setScopeKind($event)"
-              [disabled]="running()"
-            />
-            <span class="export__option-label">
-              Selected games <small>{{ selectionCount() }} chosen</small>
-            </span>
-          </label>
-        }
-      </div>
-    </section>
-
-    <!-- Target (tasks 9.4–9.5) -->
-    <section class="export__section">
-      <h4 class="export__heading">Where it goes</h4>
-      <div class="export__group" role="radiogroup" aria-label="Export target">
-        <label class="export__option" for="target-sync">
-          <p-radiobutton
-            name="target"
-            value="sync"
-            inputId="target-sync"
-            [ngModel]="targetKind()"
-            (ngModelChange)="setTargetKind($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            Sync to card
-            <small>add only what's missing to a card you exported to before</small>
-          </span>
-        </label>
-        <label class="export__option" for="target-folder">
-          <p-radiobutton
-            name="target"
-            value="folder"
-            inputId="target-folder"
-            [ngModel]="targetKind()"
-            (ngModelChange)="setTargetKind($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            Folder
-            <small>
-              {{
-                format() === 'muos'
-                  ? 'the muOS SD card root, or any folder'
-                  : 'an SD card or an Android ES-DE directory'
-              }}
-            </small>
-          </span>
-        </label>
-        <label class="export__option" for="target-zip">
-          <p-radiobutton
-            name="target"
-            value="zip"
-            inputId="target-zip"
-            [ngModel]="targetKind()"
-            (ngModelChange)="setTargetKind($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">Zip archive</span>
-        </label>
-      </div>
+      <label class="export__field">
+        <span class="export__field-label">Where it goes</span>
+        <p-select
+          [options]="targetOptions"
+          [ngModel]="targetKind()"
+          (ngModelChange)="setTargetKind($event)"
+          optionLabel="label"
+          optionValue="value"
+          [disabled]="running()"
+          appendTo="body"
+          styleClass="export__select"
+        />
+      </label>
 
       <div class="export__destination">
         <p-button
@@ -244,31 +150,19 @@
         </label>
 
         @if (favourites()) {
-          <div class="export__slot" role="radiogroup" aria-label="SD card slot">
-            <span class="export__slot-label">Card goes in</span>
-            <label class="export__option" for="slot-sd1">
-              <p-radiobutton
-                name="sdSlot"
-                value="sd1"
-                inputId="slot-sd1"
-                [ngModel]="sdSlot()"
-                (ngModelChange)="setSdSlot($event)"
-                [disabled]="running()"
-              />
-              <span class="export__option-label">SD1 <small>/mnt/mmc</small></span>
-            </label>
-            <label class="export__option" for="slot-sd2">
-              <p-radiobutton
-                name="sdSlot"
-                value="sd2"
-                inputId="slot-sd2"
-                [ngModel]="sdSlot()"
-                (ngModelChange)="setSdSlot($event)"
-                [disabled]="running()"
-              />
-              <span class="export__option-label">SD2 <small>/mnt/sdcard</small></span>
-            </label>
-          </div>
+          <label class="export__field">
+            <span class="export__field-label">Card goes in</span>
+            <p-select
+              [options]="sdSlotOptions"
+              [ngModel]="sdSlot()"
+              (ngModelChange)="setSdSlot($event)"
+              optionLabel="label"
+              optionValue="value"
+              [disabled]="running()"
+              appendTo="body"
+              styleClass="export__select"
+            />
+          </label>
         }
       </section>
     }
@@ -367,6 +261,46 @@
               {{ diff.documents }} list{{ diff.documents === 1 ? '' : 's' }} merged · sync never
               deletes.
             </p>
+
+            @if (diff.filesToCopy > 0 && syncAdditions(); as additions) {
+              <details class="export__additions">
+                <summary>Show what will be added</summary>
+                <div class="export__additions-body">
+                  @for (group of additions.systems; track group.system) {
+                    <div class="export__additions-system">
+                      <span class="export__additions-head">
+                        <strong>{{ group.system }}</strong>
+                        @if (group.games.length > 0) {
+                          <span
+                            >{{ group.games.length }} new game{{
+                              group.games.length === 1 ? '' : 's'
+                            }}</span
+                          >
+                        }
+                        @if (group.media > 0) {
+                          <span class="export__additions-media">+{{ group.media }} media</span>
+                        }
+                      </span>
+                      @if (group.games.length > 0) {
+                        <ul>
+                          @for (game of group.games; track game) {
+                            <li>{{ game }}</li>
+                          }
+                        </ul>
+                      }
+                    </div>
+                  }
+                  @if (additions.bios > 0) {
+                    <div class="export__additions-system">
+                      <span class="export__additions-head">
+                        <strong>BIOS</strong>
+                        <span>{{ additions.bios }} file{{ additions.bios === 1 ? '' : 's' }}</span>
+                      </span>
+                    </div>
+                  }
+                </div>
+              </details>
+            }
           } @else {
             <p class="export__preview export__preview--empty">
               <i class="pi pi-info-circle"></i> Could not read that folder.

@@ -11,7 +11,7 @@ import { ButtonModule } from 'primeng/button';
 import { CheckboxModule } from 'primeng/checkbox';
 import { DialogModule } from 'primeng/dialog';
 import { ProgressBarModule } from 'primeng/progressbar';
-import { RadioButtonModule } from 'primeng/radiobutton';
+import { SelectModule } from 'primeng/select';
 import { TagModule } from 'primeng/tag';
 
 import type { LibraryExportResult, MuosExportPayloadOptions } from '../../../../shared/ipc/tasks';
@@ -53,7 +53,7 @@ type TargetKind = 'sync' | 'folder' | 'zip';
     DialogModule,
     FormsModule,
     ProgressBarModule,
-    RadioButtonModule,
+    SelectModule,
     TagModule,
   ],
   templateUrl: './export-wizard.html',
@@ -111,6 +111,39 @@ export class ExportWizard {
     { key: 'grid', label: 'Grid', hint: 'grid-mode themes only' },
     { key: 'video', label: 'Video', hint: '.mp4 previews only' },
   ];
+
+  /** Dropdown options — cleaner than a wall of radio buttons for one-of-N choices. */
+  readonly formatOptions: { label: string; value: ExportFormat }[] = [
+    { label: 'ES-DE — Roms / Data / gamelists tree', value: 'es-de' },
+    { label: 'muOS — handheld (ROMS + catalogue art)', value: 'muos' },
+  ];
+  readonly targetOptions: { label: string; value: TargetKind }[] = [
+    { label: "Sync to card — add only what's missing", value: 'sync' },
+    { label: 'Folder — write the whole tree', value: 'folder' },
+    { label: 'Zip archive', value: 'zip' },
+  ];
+  readonly sdSlotOptions: { label: string; value: MuosSdSlot }[] = [
+    { label: 'SD1 — /mnt/mmc', value: 'sd1' },
+    { label: 'SD2 — /mnt/sdcard', value: 'sd2' },
+  ];
+
+  /** The scope choices for the dropdown, labelled with their live game counts. */
+  readonly scopeOptions = computed<{ label: string; value: ScopeKind }[]>(() => {
+    const options: { label: string; value: ScopeKind }[] = [
+      { label: `Whole library — ${this.totalGames()} games`, value: 'library' },
+    ];
+    const system = this.selectedSystem();
+    if (system !== undefined) {
+      options.push({
+        label: `${system.displayName} — ${this.systemGameCount()} games`,
+        value: 'systems',
+      });
+    }
+    if (this.selectionCount() > 0) {
+      options.push({ label: `Selected games — ${this.selectionCount()} chosen`, value: 'games' });
+    }
+    return options;
+  });
 
   /** BIOS can be carried only when the folder holds some (§10.7). */
   readonly hasBios = computed(() => (this.#store.bios()?.files.length ?? 0) > 0);
@@ -212,17 +245,51 @@ export class ExportWizard {
   readonly preflight = computed(() => this.plan()?.muos);
 
   /**
-   * The sync confirmation's diff (§19.5), re-derived locally from the scanned
-   * profile and the current plan — so toggling Overwrite updates the counts with
-   * no re-scan. Undefined until a scan of the chosen card has produced a profile.
+   * The sync confirmation, re-derived locally from the scanned profile and the
+   * current plan — so toggling Overwrite updates it with no re-scan (§19.2).
+   * Carries both the diff counts and the rewritten plan, whose files ARE the
+   * ones that will be copied. Undefined until a scan has produced a profile.
    */
-  readonly syncDiff = computed(() => {
+  readonly syncResult = computed(() => {
     const scan = this.syncScan();
     const plan = this.plan();
     if (scan === undefined || plan === undefined) {
       return undefined;
     }
-    return applyTargetProfile(plan, scan.profile, { overwrite: this.overwrite() }).diff;
+    return applyTargetProfile(plan, scan.profile, { overwrite: this.overwrite() });
+  });
+
+  readonly syncDiff = computed(() => this.syncResult()?.diff);
+
+  /**
+   * Exactly what a sync would add, grouped by system (§19.5) — the list behind
+   * the "Show what will be added" toggle, so the user can see the work, not just
+   * a count. A game is listed by its ROM file name; media and BIOS are tallied.
+   */
+  readonly syncAdditions = computed(() => {
+    const result = this.syncResult();
+    if (result === undefined) {
+      return undefined;
+    }
+    const bySystem = new Map<string, { system: string; games: string[]; media: number }>();
+    let bios = 0;
+    for (const file of result.plan.files) {
+      if (file.role === 'bios') {
+        bios += 1;
+        continue;
+      }
+      let entry = bySystem.get(file.system);
+      if (entry === undefined) {
+        entry = { system: file.system, games: [], media: 0 };
+        bySystem.set(file.system, entry);
+      }
+      if (file.role === 'rom') {
+        entry.games.push(fileNameOf(file.path));
+      } else {
+        entry.media += 1;
+      }
+    }
+    return { systems: [...bySystem.values()], bios };
   });
 
   constructor() {
