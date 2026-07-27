@@ -240,3 +240,80 @@ describe('mergeGamelists (task 18.5, §19.4)', () => {
     expect(mergeGamelists(undefined, runXml, false)).toBe(runXml);
   });
 });
+
+describe('resolveTargetProfile — ES-DE real on-disk layout (§19.3)', () => {
+  // A real ES-DE 3.x card: media under ES-DE/downloaded_media, gamelists under
+  // ES-DE/gamelists, BIOS under Games/BIOS (with a near-empty BIOS/ beside it).
+  const esdeCard = () =>
+    listingOf({
+      '': { dirs: ['ROMs', 'ES-DE', 'Games', 'BIOS'] },
+      ROMs: { dirs: ['gba'] },
+      'ROMs/gba': { files: ['Golden Sun (USA, Europe).gba'] },
+      'ES-DE': { dirs: ['downloaded_media', 'gamelists', 'themes'] },
+      'ES-DE/downloaded_media': { dirs: ['gba'] },
+      'ES-DE/downloaded_media/gba': { dirs: ['covers'] },
+      'ES-DE/downloaded_media/gba/covers': { files: ['Golden Sun (USA, Europe).png'] },
+      'ES-DE/gamelists': { dirs: ['gba'] },
+      'ES-DE/gamelists/gba': { files: ['gamelist.xml'] },
+      Games: { dirs: ['BIOS', 'PSP'] },
+      'Games/BIOS': { files: ['scph5501.bin', 'gba_bios.bin', 'dc_boot.bin'] },
+      BIOS: { files: ['SCPH1001.BIN'] },
+    });
+
+  const bios = (name: string, system: string): ExportFile => ({
+    from: `/src/${name}`,
+    path: `BIOS/${name}`,
+    role: 'bios',
+    system,
+  });
+
+  it('resolves media, gamelists and BIOS to the card’s real ES-DE folders', () => {
+    const plan = planOf(
+      [
+        rom('Roms/gba/Golden Sun (USA, Europe).gba', 'gba'),
+        media('Data/gba/covers/Golden Sun (USA, Europe).png', 'gba'),
+        bios('scph5501.bin', 'psx'),
+      ],
+      [
+        {
+          kind: 'gamelist',
+          path: 'gamelists/gba/gamelist.xml',
+          system: 'gba',
+          basenames: ['Golden Sun (USA, Europe)'],
+        },
+      ],
+    );
+    const profile = resolveTargetProfile('es-de', plan, esdeCard());
+    const byLabel = new Map(profile.categories.map((category) => [category.label, category]));
+
+    expect(byLabel.get('Media')).toMatchObject({ path: 'ES-DE/downloaded_media', created: false });
+    expect(byLabel.get('Gamelists')).toMatchObject({ path: 'ES-DE/gamelists', created: false });
+    // The populated Games/BIOS wins over the near-empty BIOS/.
+    expect(byLabel.get('BIOS')).toMatchObject({ path: 'Games/BIOS', created: false });
+
+    const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
+    // Everything is already on the card in its real place → nothing to copy, no fork.
+    expect(diff).toMatchObject({ gamesNew: 0, filesToCopy: 0 });
+    // The gamelist merges into the card's own ES-DE/gamelists, not a fresh top-level one.
+    expect(synced.documents[0]).toMatchObject({
+      kind: 'gamelist',
+      path: 'ES-DE/gamelists/gba/gamelist.xml',
+      mergeTarget: true,
+    });
+  });
+
+  it('writes a genuinely new game into the card’s ES-DE folders, never a second Data/', () => {
+    const plan = planOf([
+      rom('Roms/gba/Metroid Fusion (USA).gba', 'gba'),
+      media('Data/gba/covers/Metroid Fusion (USA).png', 'gba'),
+    ]);
+    const profile = resolveTargetProfile('es-de', plan, esdeCard());
+    const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
+
+    expect(diff.gamesNew).toBe(1);
+    expect(synced.files.map((file) => file.path)).toEqual([
+      'ROMs/gba/Metroid Fusion (USA).gba',
+      'ES-DE/downloaded_media/gba/covers/Metroid Fusion (USA).png',
+    ]);
+  });
+});

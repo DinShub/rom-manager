@@ -14,12 +14,17 @@ import { normaliseMuosFolderKey, resolveMuosSystem } from '../muos/muos-systems'
  * rewrites the plan through that profile and drops what is present, so the
  * returned plan *is* the incremental one (§19.3).
  *
- * Two joins decide "the same folder already lives here", and they differ by
- * format (§19.3): ES-DE folders match **case-insensitively**; muOS ROM folders
- * match by muOS's own **system equivalence** (`ROMS/gba` ≡ a card's `ROMS/GBA` ≡
- * `ROMS/nintendogba`), so sync writes into the folder the card already uses
- * instead of forking a second one the device would union but the art would not
- * follow (§19.6).
+ * The joins that decide "the same folder already lives here" (§19.3, §19.6):
+ * - **ES-DE category folders** are matched against the card's *real* ES-DE
+ *   layout, not only the app's internal one — media lives at
+ *   `ES-DE/downloaded_media/` (ES-DE 3.x) as often as at `Data/`, gamelists at
+ *   `ES-DE/gamelists/`, and BIOS at `Games/BIOS/` as often as `BIOS/`. Each
+ *   category carries the locations a card might use, and sync writes into the one
+ *   the card already has, so it never forks a second `Data/` beside the ES-DE tree.
+ * - **muOS ROM folders** are matched by muOS's own **system equivalence**
+ *   (`ROMS/gba` ≡ a card's `ROMS/GBA` ≡ `ROMS/nintendogba`, §18.2).
+ * - within a resolved base, remaining segments (the `<system>`, the media type)
+ *   match **case-insensitively**, writing the card's own case.
  */
 
 /** One directory on the card: its exact-case child dir and file names (§19.2, step 1). */
@@ -32,10 +37,9 @@ export interface TargetDir {
 
 /**
  * The raw, logic-free listing produced by the main-side scanner: every directory
- * under the export-relevant top-level folders, keyed by its **exact-case** POSIX
- * path relative to the target root (the root itself is the empty key). A key that
- * is absent means "not on the card". It reads names, not bytes, and decides
- * nothing (§19.2).
+ * under the export-relevant folders, keyed by its **exact-case** POSIX path
+ * relative to the target root (the root itself is the empty key). A key that is
+ * absent means "not on the card". It reads names, not bytes, and decides nothing.
  */
 export interface TargetListing {
   readonly dirs: Readonly<Record<string, TargetDir>>;
@@ -88,30 +92,69 @@ export interface TargetDiff {
   readonly reconciliations: readonly TargetReconciliation[];
 }
 
-/** The category folders each format writes under, for the confirmation's resolved paths. */
-interface CategoryDescriptor {
+/**
+ * The category folders each format writes under, and the locations a real card
+ * might already keep each one — best-first, though the resolver actually prefers
+ * the *most populated* one that exists (§19.3). `canonical` is what the plan
+ * itself uses and the default for an empty card (§19.7).
+ */
+interface CategoryLocation {
   readonly label: string;
-  readonly dir: string;
-  /** Only shown when the plan actually carries BIOS. */
+  /** The plan's own top segment(s) for this category, e.g. `Data` or `MUOS/info/name`. */
+  readonly canonical: string;
+  /** Where a card might keep it, each a POSIX path (possibly multi-segment). */
+  readonly candidates: readonly string[];
+  /** Only shown in the confirmation when the plan actually carries BIOS. */
   readonly biosOnly?: boolean;
+  /** The ROM category whose child folder matches by muOS system equivalence. */
+  readonly romFolders?: boolean;
 }
 
-const CATEGORIES: Readonly<Record<ExportFormat, readonly CategoryDescriptor[]>> = {
+const CATEGORY_LOCATIONS: Readonly<Record<ExportFormat, readonly CategoryLocation[]>> = {
   'es-de': [
-    { label: 'ROMs', dir: 'Roms' },
-    { label: 'Media', dir: 'Data' },
-    { label: 'Gamelists', dir: 'gamelists' },
-    { label: 'BIOS', dir: 'BIOS', biosOnly: true },
+    { label: 'ROMs', canonical: 'Roms', candidates: ['Roms'] },
+    // ES-DE 3.x keeps media under `ES-DE/downloaded_media`; the app's own tree
+    // (§2) calls it `Data`. Either — plus a bare `downloaded_media` — is honoured.
+    {
+      label: 'Media',
+      canonical: 'Data',
+      candidates: ['ES-DE/downloaded_media', 'downloaded_media', 'Data'],
+    },
+    { label: 'Gamelists', canonical: 'gamelists', candidates: ['ES-DE/gamelists', 'gamelists'] },
+    // BIOS is the emulator's `system` dir, not ES-DE's — commonly `BIOS/`, but
+    // `Games/BIOS/` on many Android/handheld cards. The populated one wins.
+    {
+      label: 'BIOS',
+      canonical: 'BIOS',
+      candidates: ['Games/BIOS', 'BIOS', 'bios'],
+      biosOnly: true,
+    },
   ],
   muos: [
-    { label: 'ROMs', dir: 'ROMS' },
-    { label: 'Artwork', dir: 'MUOS/info/catalogue' },
-    { label: 'Names', dir: 'MUOS/info/name' },
-    { label: 'BIOS', dir: 'MUOS/bios', biosOnly: true },
+    { label: 'ROMs', canonical: 'ROMS', candidates: ['ROMS'], romFolders: true },
+    { label: 'Artwork', canonical: 'MUOS/info/catalogue', candidates: ['MUOS/info/catalogue'] },
+    { label: 'Names', canonical: 'MUOS/info/name', candidates: ['MUOS/info/name'] },
+    { label: 'BIOS', canonical: 'MUOS/bios', candidates: ['MUOS/bios'], biosOnly: true },
   ],
 };
 
-const ROMS_DIRS = new Set(['roms']);
+/**
+ * The card directories worth scanning for a given format — every candidate
+ * location, so `target-scanner.ts` and the resolver never drift. muOS adds the
+ * whole `MUOS` tree so the favourites collection is seen too.
+ */
+export function targetScanRoots(format: ExportFormat): string[] {
+  const roots = new Set<string>();
+  for (const category of CATEGORY_LOCATIONS[format]) {
+    for (const candidate of category.candidates) {
+      roots.add(candidate);
+    }
+  }
+  if (format === 'muos') {
+    roots.add('MUOS');
+  }
+  return [...roots];
+}
 
 /**
  * Resolves a plan against a card's listing (§19.2, step 2). Never touches the
@@ -123,14 +166,15 @@ export function resolveTargetProfile(
   listing: TargetListing,
 ): TargetProfile {
   const directoryRemap: Record<string, string> = {};
-  const resolvedDirCache = new Map<string, ResolvedDir>();
+  const dirCache = new Map<string, ResolvedDir>();
+  const baseCache = new Map<string, ResolvedDir>();
 
   const resolveDir = (dir: string): ResolvedDir => {
     const key = dir.toLowerCase();
-    let resolved = resolvedDirCache.get(key);
+    let resolved = dirCache.get(key);
     if (resolved === undefined) {
-      resolved = walkToDir(format, listing, dir === '' ? [] : dir.split('/'));
-      resolvedDirCache.set(key, resolved);
+      resolved = resolvePlanDir(format, listing, dir, baseCache);
+      dirCache.set(key, resolved);
       directoryRemap[key] = resolved.path;
     }
     return resolved;
@@ -151,11 +195,11 @@ export function resolveTargetProfile(
   }
 
   const categories: TargetCategory[] = [];
-  for (const category of CATEGORIES[format]) {
+  for (const category of CATEGORY_LOCATIONS[format]) {
     if (category.biosOnly === true && plan.biosFiles === 0) {
       continue;
     }
-    const resolved = resolveDir(category.dir);
+    const resolved = resolveCategoryBase(listing, category, baseCache);
     categories.push({ label: category.label, path: resolved.path, created: !resolved.matched });
   }
 
@@ -164,7 +208,7 @@ export function resolveTargetProfile(
     directoryRemap,
     present: [...present],
     categories,
-    reconciliations: reconcileFolders(format, plan, resolveDir),
+    reconciliations: reconcileFolders(plan, resolveDir),
   };
 }
 
@@ -247,26 +291,117 @@ interface ResolvedDir {
 }
 
 /**
- * Walks a plan directory's segments against the card, taking the card's spelling
- * for each segment it matches and the plan's own for the rest. The segment
- * directly under `ROMS` on a muOS card matches by system equivalence; every other
- * segment (and every ES-DE segment) matches case-insensitively (§19.3).
+ * Resolves one of the plan's directories to the card. Its leading segments name a
+ * category (`Data/…`, `ROMS/…`); that category's *base* is resolved to whichever
+ * location the card actually uses, then the remaining segments walk under it.
  */
-function walkToDir(
+function resolvePlanDir(
   format: ExportFormat,
   listing: TargetListing,
-  segments: readonly string[],
+  planDir: string,
+  baseCache: Map<string, ResolvedDir>,
 ): ResolvedDir {
+  const segments = planDir === '' ? [] : planDir.split('/');
+  const category = categoryFor(format, segments);
+  if (category === undefined) {
+    // No category (e.g. a muOS collection folder) — a plain case-insensitive walk.
+    return walkUnder(format, listing, [], false, segments);
+  }
+
+  const base = resolveCategoryBase(listing, category, baseCache);
+  const rest = segments.slice(category.canonical.split('/').length);
+  const under = walkUnder(
+    format,
+    listing,
+    base.path === '' ? [] : base.path.split('/'),
+    category.romFolders === true,
+    rest,
+  );
+  return { path: under.path, matched: base.matched && under.matched };
+}
+
+/**
+ * Picks the card location for a category: among its candidate paths, the most
+ * populated one that exists; failing that, the plan's own canonical (which is
+ * what turns an empty card into an ordinary first export, §19.7).
+ */
+function resolveCategoryBase(
+  listing: TargetListing,
+  category: CategoryLocation,
+  cache: Map<string, ResolvedDir>,
+): ResolvedDir {
+  const cached = cache.get(category.label);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  let best: { path: string; entries: number } | undefined;
+  for (const candidate of category.candidates) {
+    const resolved = resolvePlainPath(listing, candidate.split('/'));
+    if (!resolved.exists) {
+      continue;
+    }
+    const dir = listing.dirs[resolved.path];
+    const entries = (dir?.dirs.length ?? 0) + (dir?.files.length ?? 0);
+    if (best === undefined || entries > best.entries) {
+      best = { path: resolved.path, entries };
+    }
+  }
+
+  const result: ResolvedDir =
+    best !== undefined
+      ? { path: best.path, matched: true }
+      : { path: category.canonical, matched: false };
+  cache.set(category.label, result);
+  return result;
+}
+
+/** A plain case-insensitive walk of a candidate path; `exists` only if every segment matched. */
+function resolvePlainPath(
+  listing: TargetListing,
+  segments: readonly string[],
+): { path: string; exists: boolean } {
   const cardParts: string[] = [];
   let current: TargetDir | undefined = listing.dirs[''];
+  for (const segment of segments) {
+    const lower = segment.toLowerCase();
+    const child =
+      current === undefined ? undefined : current.dirs.find((c) => c.toLowerCase() === lower);
+    if (child === undefined) {
+      return { path: '', exists: false };
+    }
+    cardParts.push(child);
+    current = listing.dirs[cardParts.join('/')];
+  }
+  return { path: cardParts.join('/'), exists: true };
+}
+
+/**
+ * Walks the remaining segments under an already-resolved base. The first segment
+ * uses muOS system equivalence when this is a ROM category; every other segment
+ * matches case-insensitively, taking the card's spelling and the plan's own where
+ * the card has no match.
+ */
+function walkUnder(
+  format: ExportFormat,
+  listing: TargetListing,
+  baseParts: readonly string[],
+  romFolders: boolean,
+  rest: readonly string[],
+): ResolvedDir {
+  const cardParts = [...baseParts];
+  let current: TargetDir | undefined = listing.dirs[cardParts.join('/')];
   let matched = true;
 
-  for (let i = 0; i < segments.length; i++) {
+  for (let i = 0; i < rest.length; i++) {
+    const segment = rest[i]!;
     const child =
-      current === undefined ? undefined : matchChild(format, current, cardParts, segments[i]!);
+      current === undefined
+        ? undefined
+        : matchChild(format, romFolders && i === 0, current, segment);
     if (child === undefined) {
       matched = false;
-      cardParts.push(...segments.slice(i));
+      cardParts.push(...rest.slice(i));
       break;
     }
     cardParts.push(child);
@@ -279,17 +414,32 @@ function walkToDir(
 /** The card's child directory that stands for `segment`, or `undefined` if none. */
 function matchChild(
   format: ExportFormat,
+  byMuosSystem: boolean,
   parent: TargetDir,
-  cardParts: readonly string[],
   segment: string,
 ): string | undefined {
-  const underRoms =
-    format === 'muos' && cardParts.length === 1 && ROMS_DIRS.has(cardParts[0]!.toLowerCase());
-  if (underRoms) {
+  if (byMuosSystem && format === 'muos') {
     return parent.dirs.find((child) => muosFolderEquivalent(child, segment));
   }
   const lower = segment.toLowerCase();
   return parent.dirs.find((child) => child.toLowerCase() === lower);
+}
+
+/** The category whose canonical prefix aligns with these plan segments, if any. */
+function categoryFor(
+  format: ExportFormat,
+  segments: readonly string[],
+): CategoryLocation | undefined {
+  for (const category of CATEGORY_LOCATIONS[format]) {
+    const canonical = category.canonical.split('/');
+    if (
+      canonical.length <= segments.length &&
+      canonical.every((part, i) => part.toLowerCase() === segments[i]!.toLowerCase())
+    ) {
+      return category;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -308,7 +458,6 @@ function muosFolderEquivalent(a: string, b: string): boolean {
 
 /** The rom folders whose card spelling differs from ours — the merges to surface (§19.5). */
 function reconcileFolders(
-  format: ExportFormat,
   plan: ExportPlan,
   resolveDir: (dir: string) => ResolvedDir,
 ): TargetReconciliation[] {

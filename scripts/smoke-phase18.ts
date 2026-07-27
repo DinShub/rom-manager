@@ -191,9 +191,82 @@ async function main(): Promise<void> {
   check('nothing new → no ROMs copied', s3.filesWritten === 0);
   check('no games reported new', s3.gamesNew === 0);
 
+  // ── A card with ES-DE 3.x's REAL layout (media under ES-DE/downloaded_media,
+  //    gamelists under ES-DE/gamelists) — the escaped bug from F: (§19.3) ───────
+  console.log('real ES-DE layout (ES-DE/downloaded_media + ES-DE/gamelists):');
+  const root2 = await mkdtemp(path.join(tmpdir(), 'rommgr-p18b-'));
+  const ud2 = await mkdtemp(path.join(tmpdir(), 'rommgr-p18b-ud-'));
+  const card2 = await mkdtemp(path.join(tmpdir(), 'rommgr-p18b-card-'));
+  const put = async (base: string, rel: string, contents: string): Promise<void> => {
+    const full = path.join(base, rel);
+    await mkdir(path.dirname(full), { recursive: true });
+    await writeFile(full, contents);
+  };
+  // Source library (the app's own Data/ layout), two games each with a cover.
+  await put(
+    root2,
+    'Roms/gba/systeminfo.txt',
+    systeminfo('gba', 'Nintendo Game Boy Advance', '.gba'),
+  );
+  await put(root2, 'Roms/gba/Golden Sun (USA, Europe).gba', 'ROM-GS');
+  await put(root2, 'Roms/gba/Advance Wars (USA).gba', 'ROM-AW');
+  await put(root2, 'Data/gba/covers/Golden Sun (USA, Europe).png', 'COVER-GS');
+  await put(root2, 'Data/gba/covers/Advance Wars (USA).png', 'COVER-AW');
+  await put(root2, 'gamelists/gba/gamelist.xml', GAMELIST_1);
+  // Card already holds Golden Sun in ES-DE's real folders (not Data/ / gamelists/).
+  await put(card2, 'ROMs/gba/Golden Sun (USA, Europe).gba', 'ROM-GS');
+  await put(card2, 'ES-DE/downloaded_media/gba/covers/Golden Sun (USA, Europe).png', 'COVER-GS');
+  await put(
+    card2,
+    'ES-DE/gamelists/gba/gamelist.xml',
+    [
+      '<?xml version="1.0"?>',
+      '<gameList>',
+      '\t<game>',
+      '\t\t<path>./Golden Sun (USA, Europe).gba</path>',
+      '\t\t<name>Golden Sun</name>',
+      '\t\t<scrap-source>on-device</scrap-source>',
+      '\t</game>',
+      '</gameList>',
+      '',
+    ].join('\r\n'),
+  );
+
+  const third = await indexFor(root2, ud2, 'r1');
+  const s4 = await syncTo(third.index, root2, card2);
+  check('only Advance Wars is new (Golden Sun present in ES-DE folders)', s4.gamesNew === 1);
+  check('exactly the new ROM + its cover copied', s4.filesWritten === 2);
+  check(
+    'new ROM landed under the card’s ROMs/gba',
+    await exists(path.join(card2, 'ROMs/gba/Advance Wars (USA).gba')),
+  );
+  check(
+    'new cover landed in the card’s ES-DE/downloaded_media — not a forked Data/',
+    await exists(path.join(card2, 'ES-DE/downloaded_media/gba/covers/Advance Wars (USA).png')),
+  );
+  check('no top-level Data/ was forked', !(await exists(path.join(card2, 'Data'))));
+  check('no top-level gamelists/ was forked', !(await exists(path.join(card2, 'gamelists'))));
+  const esdeMerged = await readFile(path.join(card2, 'ES-DE/gamelists/gba/gamelist.xml'), 'utf8');
+  check(
+    'gamelist merged into ES-DE/gamelists (kept Golden Sun, added Advance Wars)',
+    esdeMerged.includes('<name>Golden Sun</name>') &&
+      esdeMerged.includes('<name>Advance Wars</name>') &&
+      esdeMerged.includes('<scrap-source>on-device</scrap-source>'),
+  );
+  check(
+    'present cover left in place, not re-copied',
+    (await readFile(
+      path.join(card2, 'ES-DE/downloaded_media/gba/covers/Golden Sun (USA, Europe).png'),
+      'utf8',
+    )) === 'COVER-GS',
+  );
+
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
   await rm(userData, { recursive: true, force: true }).catch(() => undefined);
   await rm(card, { recursive: true, force: true }).catch(() => undefined);
+  await rm(root2, { recursive: true, force: true }).catch(() => undefined);
+  await rm(ud2, { recursive: true, force: true }).catch(() => undefined);
+  await rm(card2, { recursive: true, force: true }).catch(() => undefined);
 
   console.log(
     failures === 0 ? '\nPhase 18 smoke: all checks passed' : `\nPhase 18 smoke: ${failures} FAILED`,
