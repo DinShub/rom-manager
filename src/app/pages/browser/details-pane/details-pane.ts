@@ -8,10 +8,11 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ConfirmationService } from 'primeng/api';
-import { ButtonModule } from 'primeng/button';
-import { SelectModule } from 'primeng/select';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDropdownMenuImports } from '@spartan-ng/helm/dropdown-menu';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 
 import { gameKey } from '../../../../shared/library/library-index';
 import { MEDIA_TYPES, isMediaType } from '../../../../shared/library/media';
@@ -28,6 +29,7 @@ import {
 } from '../../../core/library/game-details';
 import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
+import { ConfirmService } from '../../../core/ui/confirm.service';
 import {
   EDITABLE_METADATA_FIELDS,
   applyEdit,
@@ -60,14 +62,16 @@ import { ScrapeGame } from './scrape-game/scrape-game';
 @Component({
   selector: 'app-details-pane',
   imports: [
-    ButtonModule,
     EditableFieldComponent,
     FormsModule,
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmDropdownMenuImports,
+    HlmSelectImports,
+    NgIcon,
     PlayGame,
     RomManage,
     ScrapeGame,
-    SelectModule,
-    TagModule,
   ],
   templateUrl: './details-pane.html',
   styleUrl: './details-pane.scss',
@@ -77,7 +81,7 @@ export class DetailsPane {
   readonly #store = inject(LibraryStore);
   readonly #media = inject(MediaService);
   readonly #library = inject(LibraryService);
-  readonly #confirmation = inject(ConfirmationService);
+  readonly #confirmService = inject(ConfirmService);
   readonly #notify = inject(NotificationService);
 
   readonly game = this.#store.selectedGame;
@@ -86,6 +90,16 @@ export class DetailsPane {
 
   /** The inline name editor, so Normalize can seed its draft (§8.6, task 17.4). */
   readonly nameField = viewChild<EditableFieldComponent>('nameField');
+  /** The ROM-operations component; its dialogs are driven by the header Manage menu. */
+  readonly romManage = viewChild(RomManage);
+
+  /** Description can be collapsed out of the way; the preference persists per game. */
+  readonly descCollapsed = signal(false);
+
+  // The header "Manage" menu (§8.4: rename/move/reveal/delete) is now a declarative
+  // Spartan dropdown in the template — each row drives the matching dialog on
+  // `romManage`, which still owns the operations and their confirmations. Move is
+  // disabled in the template when there is nowhere to move to.
 
   readonly title = computed(() => {
     const game = this.game();
@@ -227,6 +241,11 @@ export class DetailsPane {
 
   clearSelection(): void {
     this.#store.selectGame(undefined);
+  }
+
+  /** Show or hide the description body (task: collapse the description). */
+  toggleDesc(): void {
+    this.descCollapsed.update((collapsed) => !collapsed);
   }
 
   // --- Metadata editing (6.1–6.3) -------------------------------------------
@@ -379,14 +398,18 @@ export class DetailsPane {
     successMessage?: string;
     accept: () => Promise<unknown>;
   }): void {
-    this.#confirmation.confirm({
-      header: options.header,
-      message: options.message,
-      icon: options.danger ? 'pi pi-exclamation-triangle' : 'pi pi-question-circle',
-      acceptLabel: options.acceptLabel,
-      rejectLabel: 'Cancel',
-      ...(options.danger === true ? { acceptButtonStyleClass: 'p-button-danger' } : {}),
-      accept: () => {
+    void this.#confirmService
+      .confirm({
+        header: options.header,
+        message: options.message,
+        acceptLabel: options.acceptLabel,
+        rejectLabel: 'Cancel',
+        danger: options.danger,
+      })
+      .then((confirmed) => {
+        if (!confirmed) {
+          return;
+        }
         void options.accept().then((result) => {
           // A store method returns `undefined` on failure (it toasts its own
           // error); only announce a genuine success.
@@ -394,7 +417,6 @@ export class DetailsPane {
             this.#notify.success(options.successMessage);
           }
         });
-      },
-    });
+      });
   }
 }

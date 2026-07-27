@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
-import { InputTextModule } from 'primeng/inputtext';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmInputImports } from '@spartan-ng/helm/input';
 
 import { gameKey } from '../../../../shared/library/library-index';
 import type { IndexedGame } from '../../../../shared/library/library-index';
@@ -24,7 +25,7 @@ import { ViewPreferencesService } from '../../../core/ui/view-preferences';
  */
 @Component({
   selector: 'app-needs-attention',
-  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule],
+  imports: [FormsModule, HlmButtonImports, HlmDialogImports, HlmInputImports, NgIcon],
   templateUrl: './needs-attention.html',
   styleUrl: './needs-attention.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

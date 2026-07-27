@@ -19,7 +19,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .normalize__check {
@@ -31,7 +31,7 @@
 
   em {
     font-style: normal;
-    color: var(--p-text-color);
+    color: var(--foreground);
   }
 }
 
@@ -41,8 +41,8 @@
   flex-direction: column;
   max-height: 22rem;
   overflow-y: auto;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-content-border-radius, 6px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .normalize__row {
@@ -54,7 +54,7 @@
   cursor: pointer;
 
   & + & {
-    border-top: 1px solid var(--p-content-border-color);
+    border-top: 1px solid var(--border);
   }
 
   &--off {
@@ -68,13 +68,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .normalize__arrow {
   flex: 0 0 auto;
   font-size: 0.7rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .normalize__proposed {
@@ -83,20 +83,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--p-text-color);
+  color: var(--foreground);
   font-weight: 500;
 }
 
 .normalize__hint {
   margin: 0;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.75rem;
 }
 
 .normalize__empty {
   margin: 0;
   padding: 1rem 0;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .normalize__summary {
@@ -107,10 +107,10 @@
 
 .normalize__tally {
   font-size: 0.9rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 
   strong {
-    color: var(--p-text-color);
+    color: var(--foreground);
     font-size: 1.1rem;
   }
 }

@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { ProgressBarModule } from 'primeng/progressbar';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
 
 import type { SystemEntry } from '../../../../shared/library/model';
 import { fileNameOf } from '../../../../shared/library/paths';
@@ -19,7 +20,7 @@ import { LibraryStore } from '../../../core/library/library-store';
  */
 @Component({
   selector: 'app-library-panel',
-  imports: [ButtonModule, ProgressBarModule, TagModule],
+  imports: [HlmBadgeImports, HlmButtonImports, HlmProgressImports, NgIcon],
   templateUrl: './library-panel.html',
   styleUrl: './library-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

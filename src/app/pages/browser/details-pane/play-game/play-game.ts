@@ -1,13 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
-import { InputTextModule } from 'primeng/inputtext';
-import { ProgressBarModule } from 'primeng/progressbar';
-import { TagModule } from 'primeng/tag';
-import { TooltipModule } from 'primeng/tooltip';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmInputImports } from '@spartan-ng/helm/input';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
+import { HlmTooltipImports } from '@spartan-ng/helm/tooltip';
 
-import type { EmulatorPathProblem, LaunchResolution } from '../../../../../shared/launch/launch-ipc';
+import type {
+  EmulatorPathProblem,
+  LaunchResolution,
+} from '../../../../../shared/launch/launch-ipc';
 import type { EmulatorConfig, EmulatorKind } from '../../../../../shared/launch/launch-settings';
 import { ROM_PLACEHOLDER } from '../../../../../shared/launch/launch-settings';
 import type { IndexedGame } from '../../../../../shared/library/library-index';
@@ -30,7 +33,15 @@ type Phase = 'first-launch' | 'preparing' | 'blocked' | 'emulator-invalid';
  */
 @Component({
   selector: 'app-play-game',
-  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, ProgressBarModule, TagModule, TooltipModule],
+  imports: [
+    FormsModule,
+    HlmButtonImports,
+    HlmDialogImports,
+    HlmInputImports,
+    HlmProgressImports,
+    HlmTooltipImports,
+    NgIcon,
+  ],
   templateUrl: './play-game.html',
   styleUrl: './play-game.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -137,7 +148,9 @@ export class PlayGame {
 
   /** Whether the first-launch prompt can be confirmed with the current inputs. */
   readonly canConfirm = computed(() =>
-    this.chosenKind() === 'retroarch' ? !this.standalonePreferred() : this.executablePath().trim() !== '',
+    this.chosenKind() === 'retroarch'
+      ? !this.standalonePreferred()
+      : this.executablePath().trim() !== '',
   );
 
   /** Confirm the first-launch prompt, store the config, then continue the launch. */
@@ -250,7 +263,9 @@ export class PlayGame {
     switch (result.reason) {
       case 'bios-blocked':
         this.resolution.update((current) =>
-          current === undefined || result.bios === undefined ? current : { ...current, bios: result.bios },
+          current === undefined || result.bios === undefined
+            ? current
+            : { ...current, bios: result.bios },
         );
         this.phase.set('blocked');
         this.open.set(true);

@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { CheckboxModule } from 'primeng/checkbox';
-import { DialogModule } from 'primeng/dialog';
-import { SelectButtonModule } from 'primeng/selectbutton';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 
 import { gameKey } from '../../../../shared/library/library-index';
 import type { IndexedGame } from '../../../../shared/library/library-index';
@@ -31,7 +32,15 @@ type Scope = 'selected' | 'system' | 'library';
  */
 @Component({
   selector: 'app-normalize-names',
-  imports: [FormsModule, ButtonModule, CheckboxModule, DialogModule, SelectButtonModule, TagModule],
+  imports: [
+    FormsModule,
+    NgIcon,
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmCheckboxImports,
+    HlmDialogImports,
+    HlmToggleGroupImports,
+  ],
   templateUrl: './normalize-names.html',
   styleUrl: './normalize-names.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

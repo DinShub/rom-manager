@@ -2,24 +2,6 @@
   display: contents;
 }
 
-.manage {
-  margin-top: 1.25rem;
-
-  h3 {
-    margin: 0 0 0.5rem;
-    font-size: 0.72rem;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--p-text-muted-color);
-  }
-}
-
-.manage__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-}
-
 .manage__field {
   display: flex;
   flex-direction: column;
@@ -29,10 +11,11 @@
   label {
     font-size: 0.85rem;
     font-weight: 600;
-    color: var(--p-text-color);
+    color: var(--foreground);
   }
 
-  p-select {
+  hlm-select {
+    display: block;
     width: 100%;
   }
 }
@@ -42,7 +25,7 @@
 }
 
 .manage__hint {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .manage__options {
@@ -68,14 +51,14 @@
   padding: 0.5rem 0.75rem;
   max-height: 12rem;
   overflow-y: auto;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: var(--p-surface-900, rgb(0 0 0 / 20%));
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background, rgb(0 0 0 / 20%));
   font-size: 0.85rem;
 
   li {
     padding: 0.15rem 0;
-    color: var(--p-text-color);
+    color: var(--foreground);
     word-break: break-word;
   }
 }
@@ -90,9 +73,9 @@
 }
 
 .manage__error {
-  color: var(--p-red-400, #f87171);
+  color: var(--destructive, #f87171);
 }
 
 .manage__warning {
-  color: var(--p-yellow-500, #eab308);
+  color: var(--color-yellow-500, #eab308);
 }

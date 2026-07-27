@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { PopoverModule } from 'primeng/popover';
-import { ProgressBarModule } from 'primeng/progressbar';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmPopoverImports } from '@spartan-ng/helm/popover';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
 
 import { taskKindLabel } from '../../../../shared/ipc/tasks';
 import type { TaskKind } from '../../../../shared/ipc/tasks';
@@ -20,7 +21,7 @@ import type { TaskRun } from '../../../core/ipc/task.service';
  */
 @Component({
   selector: 'app-global-tasks',
-  imports: [ButtonModule, PopoverModule, ProgressBarModule],
+  imports: [HlmButtonImports, HlmPopoverImports, HlmProgressImports, NgIcon],
   templateUrl: './global-tasks.html',
   styleUrl: './global-tasks.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

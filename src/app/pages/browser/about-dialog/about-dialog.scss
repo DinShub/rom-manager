@@ -13,9 +13,9 @@
   align-items: center;
   gap: 0.9rem;
 
-  i {
+  ng-icon {
     font-size: 2.25rem;
-    color: var(--p-primary-color);
+    color: var(--primary);
   }
 
   h2 {
@@ -28,14 +28,14 @@
 .about__version {
   margin: 0.1rem 0 0;
   font-size: 0.85rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .about__tagline {
   margin: 0;
   font-size: 0.85rem;
   line-height: 1.5;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .about__facts {
@@ -46,18 +46,18 @@
   font-size: 0.82rem;
 
   dt {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     white-space: nowrap;
   }
 
   dd {
     margin: 0;
-    color: var(--p-text-color);
+    color: var(--foreground);
   }
 }
 
 .about__path {
-  font-family: var(--p-font-family-monospace, ui-monospace, monospace);
+  font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
   font-size: 0.78rem;
   word-break: break-all;
 }

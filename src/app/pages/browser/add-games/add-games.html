@@ -1,206 +1,227 @@
 @if (available() && loaded()) {
-  <p-button
-    size="small"
-    severity="secondary"
-    [text]="true"
-    icon="pi pi-plus"
-    label="Add games"
+  <button
+    hlmBtn
+    size="sm"
+    variant="ghost"
     title="Import ROMs or archives into the library"
-    (onClick)="show()"
-  />
-
-  <p-dialog
-    header="Add games"
-    [visible]="open()"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="!running()"
-    [closable]="!running()"
-    [style]="{ width: '46rem' }"
+    (click)="show()"
   >
-    <!-- Drop zone + pickers (§8.5.1) -->
-    <section
-      class="import__drop"
-      [class.import__drop--active]="dragging()"
-      (dragover)="onDragOver($event)"
-      (dragleave)="onDragLeave()"
-      (drop)="onDrop($event)"
-    >
-      <i class="pi pi-download import__drop-icon"></i>
-      <p class="import__drop-hint">Drag ROMs or archives here, or</p>
-      <div class="import__pickers">
-        <p-button
-          label="Choose files…"
-          icon="pi pi-file"
-          size="small"
-          [outlined]="true"
-          [loading]="choosing()"
-          [disabled]="running()"
-          (onClick)="chooseFiles()"
-        />
-        <p-button
-          label="Choose a folder…"
-          icon="pi pi-folder-open"
-          size="small"
-          [outlined]="true"
-          [disabled]="running() || choosing()"
-          (onClick)="chooseFolder()"
-        />
-      </div>
-      <small class="import__drop-note">
-        Zip, 7z and rar archives are extracted; the source files are only ever copied, never moved.
-      </small>
-    </section>
+    <ng-icon name="lucidePlus" />Add games
+  </button>
 
-    @if (paths().length > 0) {
-      <!-- Collision rule (§8.5.4) -->
-      <section class="import__section">
-        <div class="import__field">
-          <label for="import-collision">On a name collision</label>
-          <p-select
-            inputId="import-collision"
-            [options]="collisionOptions"
-            optionLabel="label"
-            optionValue="value"
-            appendTo="body"
-            [ngModel]="collision()"
-            (ngModelChange)="setCollision($event)"
-            [disabled]="running()"
-          />
-          <p-button
-            label="Clear"
-            icon="pi pi-times"
-            size="small"
-            [text]="true"
-            severity="secondary"
-            [disabled]="running()"
-            (onClick)="clear()"
-          />
+  <hlm-dialog
+    [state]="open() ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    [closeOnOutsidePointerEvents]="!running()"
+    [disableClose]="running()"
+  >
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[46rem]" [showCloseButton]="!running()">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Add games</h2>
+      </hlm-dialog-header>
+
+      <!-- Drop zone + pickers (§8.5.1) -->
+      <section
+        class="import__drop"
+        [class.import__drop--active]="dragging()"
+        (dragover)="onDragOver($event)"
+        (dragleave)="onDragLeave()"
+        (drop)="onDrop($event)"
+      >
+        <ng-icon name="lucideDownload" class="import__drop-icon" />
+        <p class="import__drop-hint">Drag ROMs or archives here, or</p>
+        <div class="import__pickers">
+          <button
+            hlmBtn
+            size="sm"
+            variant="outline"
+            [disabled]="running() || choosing()"
+            (click)="chooseFiles()"
+          >
+            <ng-icon
+              [name]="choosing() ? 'lucideLoaderCircle' : 'lucideFile'"
+              [class.animate-spin]="choosing()"
+            />
+            Choose files…
+          </button>
+          <button
+            hlmBtn
+            size="sm"
+            variant="outline"
+            [disabled]="running() || choosing()"
+            (click)="chooseFolder()"
+          >
+            <ng-icon name="lucideFolderOpen" />Choose a folder…
+          </button>
         </div>
+        <small class="import__drop-note">
+          Zip, 7z and rar archives are extracted; the source files are only ever copied, never
+          moved.
+        </small>
       </section>
 
-      <!-- Preview (§8.5.5) -->
-      @if (summary(); as summary) {
+      @if (paths().length > 0) {
+        <!-- Collision rule (§8.5.4) -->
         <section class="import__section">
-          <div class="import__tags">
-            <p-tag severity="success" [value]="summary.ready + ' ready'" />
-            @if (summary.needSystem > 0) {
-              <p-tag severity="warn" [value]="summary.needSystem + ' need a system'" />
-            }
-            @if (summary.duplicates > 0) {
-              <p-tag severity="secondary" [value]="summary.duplicates + ' duplicate'" />
-            }
-            @if (summary.collisions > 0) {
-              <p-tag severity="warn" [value]="summary.collisions + ' collision'" />
-            }
-            @if (summary.unsupported > 0) {
-              <p-tag severity="danger" [value]="summary.unsupported + ' unsupported'" />
-            }
-            @if (summary.failed > 0) {
-              <p-tag severity="danger" [value]="summary.failed + ' failed'" />
-            }
-            @if (planning()) {
-              <small class="import__planning"><i class="pi pi-spin pi-spinner"></i> Reading…</small>
-            }
+          <div class="import__field">
+            <label for="import-collision">On a name collision</label>
+            <hlm-select
+              aria-label="On a name collision"
+              [ngModel]="collision()"
+              (ngModelChange)="setCollision($event)"
+              [disabled]="running()"
+            >
+              <hlm-select-trigger class="w-full">
+                <hlm-select-value />
+              </hlm-select-trigger>
+              <hlm-select-content *hlmSelectPortal>
+                @for (option of collisionOptions; track option.value) {
+                  <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+                }
+              </hlm-select-content>
+            </hlm-select>
+            <button hlmBtn size="sm" variant="ghost" [disabled]="running()" (click)="clear()">
+              <ng-icon name="lucideX" />Clear
+            </button>
           </div>
-
-          @if (systems().length > 0) {
-            <div class="import__systems">
-              @for (system of systems(); track system.system) {
-                <span class="import__system-chip">
-                  {{ system.displayName }} <strong>{{ system.games }}</strong>
-                  @if (system.isNew) {
-                    <em>new</em>
-                  }
-                </span>
-              }
-            </div>
-          }
         </section>
 
-        <!-- Per-item list, so a needs-system game can be resolved before running -->
-        <ul class="import__items">
-          @for (item of items(); track item.id) {
-            <li class="import__item" [class.import__item--muted]="item.status !== 'ready' && item.status !== 'needs-system'">
-              <p-tag [severity]="statusSeverity(item.status)" [value]="statusLabel(item.status)" />
-              <span class="import__item-name" [title]="item.sourcePath">{{ item.destFileName }}</span>
-              @if (item.status === 'needs-system') {
-                <p-select
-                  [options]="systemOptions()"
-                  optionLabel="label"
-                  optionValue="value"
-                  placeholder="Choose a system"
-                  appendTo="body"
-                  [filter]="true"
-                  filterBy="label"
-                  [ngModel]="systemFor(item)"
-                  (ngModelChange)="setSystem(item, $event)"
-                  [disabled]="running()"
-                />
-              } @else if (item.system !== undefined) {
-                <span class="import__item-system">{{ item.systemDisplayName ?? item.system }}</span>
-              } @else if (item.detail) {
-                <span class="import__item-detail">{{ item.detail }}</span>
+        <!-- Preview (§8.5.5) -->
+        @if (summary(); as summary) {
+          <section class="import__section">
+            <div class="import__tags">
+              <span hlmBadge variant="success">{{ summary.ready + ' ready' }}</span>
+              @if (summary.needSystem > 0) {
+                <span hlmBadge variant="warn">{{ summary.needSystem + ' need a system' }}</span>
               }
-            </li>
-          }
-        </ul>
-      }
-    }
-
-    <!-- Progress / summary / outcome (§8.5.5) -->
-    @if (run(); as run) {
-      @if (running()) {
-        <div class="import__progress">
-          <p-progressbar
-            [mode]="percent() === undefined ? 'indeterminate' : 'determinate'"
-            [value]="percent() ?? 0"
-          />
-          <small>{{ progressMessage() ?? 'Importing…' }}</small>
-        </div>
-      } @else if (result(); as result) {
-        <div class="import__result">
-          <i class="pi pi-check-circle"></i>
-          <div>
-            <strong>{{ result.added }} {{ result.added === 1 ? 'game added' : 'games added' }}</strong>
-            <small>
-              {{ result.skippedDuplicate }} duplicate · {{ result.skippedCollision }} skipped
-              @if (result.failed > 0) {
-                · {{ result.failed }} failed
+              @if (summary.duplicates > 0) {
+                <span hlmBadge variant="secondary">{{ summary.duplicates + ' duplicate' }}</span>
               }
-            </small>
-          </div>
-        </div>
-      } @else if (status() === 'cancelled') {
-        <p class="import__error"><i class="pi pi-ban"></i> Import cancelled.</p>
-      } @else if (failed()) {
-        <p class="import__error">
-          <i class="pi pi-exclamation-circle"></i>
-          {{ run.error()?.message ?? 'The import failed.' }}
-        </p>
-      }
-    }
+              @if (summary.collisions > 0) {
+                <span hlmBadge variant="warn">{{ summary.collisions + ' collision' }}</span>
+              }
+              @if (summary.unsupported > 0) {
+                <span hlmBadge variant="destructive">{{
+                  summary.unsupported + ' unsupported'
+                }}</span>
+              }
+              @if (summary.failed > 0) {
+                <span hlmBadge variant="destructive">{{ summary.failed + ' failed' }}</span>
+              }
+              @if (planning()) {
+                <small class="import__planning"
+                  ><ng-icon name="lucideLoaderCircle" class="animate-spin" /> Reading…</small
+                >
+              }
+            </div>
 
-    <ng-template #footer>
-      @if (running()) {
-        <p-button
-          label="Cancel import"
-          icon="pi pi-times"
-          severity="secondary"
-          [text]="true"
-          (onClick)="cancel()"
-        />
-      } @else {
-        <p-button label="Close" [text]="true" severity="secondary" (onClick)="hide()" />
-        @if (result() === undefined) {
-          <p-button
-            label="Import"
-            icon="pi pi-plus"
-            [disabled]="!canImport()"
-            (onClick)="start()"
-          />
+            @if (systems().length > 0) {
+              <div class="import__systems">
+                @for (system of systems(); track system.system) {
+                  <span class="import__system-chip">
+                    {{ system.displayName }} <strong>{{ system.games }}</strong>
+                    @if (system.isNew) {
+                      <em>new</em>
+                    }
+                  </span>
+                }
+              </div>
+            }
+          </section>
+
+          <!-- Per-item list, so a needs-system game can be resolved before running -->
+          <ul class="import__items">
+            @for (item of items(); track item.id) {
+              <li
+                class="import__item"
+                [class.import__item--muted]="
+                  item.status !== 'ready' && item.status !== 'needs-system'
+                "
+              >
+                @let sev = statusSeverity(item.status);
+                <span hlmBadge [variant]="sev === 'danger' ? 'destructive' : sev">{{
+                  statusLabel(item.status)
+                }}</span>
+                <span class="import__item-name" [title]="item.sourcePath">{{
+                  item.destFileName
+                }}</span>
+                @if (item.status === 'needs-system') {
+                  <hlm-select
+                    aria-label="Choose a system"
+                    [ngModel]="systemFor(item)"
+                    (ngModelChange)="setSystem(item, $event)"
+                    [disabled]="running()"
+                  >
+                    <hlm-select-trigger class="w-full">
+                      <hlm-select-value placeholder="Choose a system" />
+                    </hlm-select-trigger>
+                    <hlm-select-content *hlmSelectPortal>
+                      @for (option of systemOptions(); track option.value) {
+                        <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+                      }
+                    </hlm-select-content>
+                  </hlm-select>
+                } @else if (item.system !== undefined) {
+                  <span class="import__item-system">{{
+                    item.systemDisplayName ?? item.system
+                  }}</span>
+                } @else if (item.detail) {
+                  <span class="import__item-detail">{{ item.detail }}</span>
+                }
+              </li>
+            }
+          </ul>
         }
       }
-    </ng-template>
-  </p-dialog>
+
+      <!-- Progress / summary / outcome (§8.5.5) -->
+      @if (run(); as run) {
+        @if (running()) {
+          <div class="import__progress">
+            <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
+              <hlm-progress-indicator />
+            </hlm-progress>
+            <small>{{ progressMessage() ?? 'Importing…' }}</small>
+          </div>
+        } @else if (result(); as result) {
+          <div class="import__result">
+            <ng-icon name="lucideCircleCheck" />
+            <div>
+              <strong
+                >{{ result.added }} {{ result.added === 1 ? 'game added' : 'games added' }}</strong
+              >
+              <small>
+                {{ result.skippedDuplicate }} duplicate · {{ result.skippedCollision }} skipped
+                @if (result.failed > 0) {
+                  · {{ result.failed }} failed
+                }
+              </small>
+            </div>
+          </div>
+        } @else if (status() === 'cancelled') {
+          <p class="import__error"><ng-icon name="lucideBan" /> Import cancelled.</p>
+        } @else if (failed()) {
+          <p class="import__error">
+            <ng-icon name="lucideCircleAlert" />
+            {{ run.error()?.message ?? 'The import failed.' }}
+          </p>
+        }
+      }
+
+      <hlm-dialog-footer>
+        @if (running()) {
+          <button hlmBtn variant="ghost" (click)="cancel()">
+            <ng-icon name="lucideX" />Cancel import
+          </button>
+        } @else {
+          <button hlmBtn variant="ghost" (click)="hide()">Close</button>
+          @if (result() === undefined) {
+            <button hlmBtn [disabled]="!canImport()" (click)="start()">
+              <ng-icon name="lucidePlus" />Import
+            </button>
+          }
+        }
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

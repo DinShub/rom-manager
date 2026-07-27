@@ -23,12 +23,13 @@
       </div>
 
       @if (unscrapedCount(system) > 0) {
-        <p-badge
+        <span
+          hlmBadge
+          variant="warn"
           class="systems__badge"
-          severity="warn"
-          [value]="unscrapedCount(system).toString()"
           [title]="unscrapedCount(system) + ' need scraping'"
-        />
+          >{{ unscrapedCount(system) }}</span
+        >
       }
 
       <button
@@ -38,7 +39,7 @@
         aria-label="Add games to this system"
         (click)="addTo(system, $event)"
       >
-        <i class="pi pi-plus"></i>
+        <ng-icon name="lucidePlus" />
       </button>
       <button
         type="button"
@@ -47,7 +48,7 @@
         aria-label="Rescan this system"
         (click)="rescanSystem(system, $event)"
       >
-        <i class="pi pi-refresh"></i>
+        <ng-icon name="lucideRefreshCw" />
       </button>
     </div>
   }

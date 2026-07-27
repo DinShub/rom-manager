@@ -1,7 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
-import { TagModule } from 'primeng/tag';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+} from '@angular/core';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
 
 import type { BiosCoverage, BiosEntryStatus } from '../../../../shared/bios/bios-coverage';
 import { describeSystem } from '../../../../shared/library/system-table';
@@ -33,7 +41,7 @@ type SystemStatus = 'ready' | 'optional' | 'partial' | 'missing';
  */
 @Component({
   selector: 'app-bios-panel',
-  imports: [ButtonModule, DialogModule, TagModule],
+  imports: [HlmBadgeImports, HlmButtonImports, HlmDialogImports, NgIcon],
   templateUrl: './bios-panel.html',
   styleUrl: './bios-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

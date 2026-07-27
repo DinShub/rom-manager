@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
-import { InputTextModule } from 'primeng/inputtext';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmInputImports } from '@spartan-ng/helm/input';
 
 import type { AppInfo } from '../../../../shared/ipc/contract';
 import type { EmulatorConfig, EmulatorKind } from '../../../../shared/launch/launch-settings';
@@ -30,10 +31,18 @@ interface GamelistOption {
 
 /** The four gamelist locations (§6, task 4.5), described for the settings form. */
 const GAMELIST_OPTIONS: readonly GamelistOption[] = [
-  { mode: 'gamelists', label: 'gamelists/', hint: 'The ES-DE default — a sibling of Roms and Data.' },
+  {
+    mode: 'gamelists',
+    label: 'gamelists/',
+    hint: 'The ES-DE default — a sibling of Roms and Data.',
+  },
   { mode: 'roms', label: 'Roms/<system>/', hint: 'Beside the ROMs, where older forks keep them.' },
   { mode: 'data', label: 'Data/<system>/', hint: 'Inside the media folder.' },
-  { mode: 'custom', label: 'Custom folder…', hint: 'A folder you choose, even outside the library.' },
+  {
+    mode: 'custom',
+    label: 'Custom folder…',
+    hint: 'A folder you choose, even outside the library.',
+  },
 ];
 
 /**
@@ -49,7 +58,14 @@ const GAMELIST_OPTIONS: readonly GamelistOption[] = [
  */
 @Component({
   selector: 'app-settings-dialog',
-  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, TagModule],
+  imports: [
+    FormsModule,
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmDialogImports,
+    HlmInputImports,
+    NgIcon,
+  ],
   templateUrl: './settings-dialog.html',
   styleUrl: './settings-dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -101,7 +117,9 @@ export class SettingsDialog {
   readonly retroarchDir = computed(() => this.settings().launch.retroarchDir);
   /** The per-system overrides, as a stable, sorted list for the settings table. */
   readonly emulatorOverrides = computed<readonly EmulatorConfig[]>(() =>
-    Object.values(this.settings().launch.emulators).sort((a, b) => a.system.localeCompare(b.system)),
+    Object.values(this.settings().launch.emulators).sort((a, b) =>
+      a.system.localeCompare(b.system),
+    ),
   );
   /** Every present system's key — the scope of "Prepare launching" (§11.5). */
   readonly presentSystems = computed(() => this.#store.systems().map((system) => system.key));
@@ -184,7 +202,9 @@ export class SettingsDialog {
   async toggleWatch(): Promise<void> {
     const next = !this.settings().watchLibrary;
     if (await this.library.updateSettings({ watchLibrary: next })) {
-      this.#notify.success(next ? 'Watching the library for changes' : 'Stopped watching the library');
+      this.#notify.success(
+        next ? 'Watching the library for changes' : 'Stopped watching the library',
+      );
     }
   }
 
@@ -195,7 +215,9 @@ export class SettingsDialog {
     }
     let location: GamelistLocation;
     if (mode === 'custom') {
-      const path = await this.library.chooseDirectory('Choose the folder that holds your gamelists');
+      const path = await this.library.chooseDirectory(
+        'Choose the folder that holds your gamelists',
+      );
       if (path === undefined) {
         return; // Cancelled — leave the current location untouched.
       }
@@ -252,7 +274,10 @@ export class SettingsDialog {
   async useDefaultBiosDir(): Promise<void> {
     if (await this.library.updateSettings({ biosPath: '' })) {
       this.#bios.rescan();
-      this.#notify.success('BIOS folder back to the default', 'The BIOS folder in the library root.');
+      this.#notify.success(
+        'BIOS folder back to the default',
+        'The BIOS folder in the library root.',
+      );
     }
   }
 
@@ -262,7 +287,9 @@ export class SettingsDialog {
       return;
     }
     if (await this.#launch.configure({ defaultKind: kind })) {
-      this.#notify.success(kind === 'retroarch' ? 'Default: managed RetroArch' : 'Default: a custom emulator');
+      this.#notify.success(
+        kind === 'retroarch' ? 'Default: managed RetroArch' : 'Default: a custom emulator',
+      );
     }
   }
 
@@ -296,7 +323,11 @@ export class SettingsDialog {
     }
     this.prepareRun.set(run);
     run.completion.then(
-      () => this.#notify.success('Launcher ready', 'RetroArch and the recommended cores are downloaded.'),
+      () =>
+        this.#notify.success(
+          'Launcher ready',
+          'RetroArch and the recommended cores are downloaded.',
+        ),
       () => undefined,
     );
   }
@@ -321,7 +352,9 @@ export class SettingsDialog {
     this.clearing.set(false);
     if (cleared !== undefined) {
       this.#notify.success(
-        cleared === 0 ? 'The thumbnail cache was already empty' : `Cleared ${cleared} cached thumbnails`,
+        cleared === 0
+          ? 'The thumbnail cache was already empty'
+          : `Cleared ${cleared} cached thumbnails`,
       );
     }
   }

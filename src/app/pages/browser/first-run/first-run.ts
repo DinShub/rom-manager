@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
 
 import { LibraryService } from '../../../core/library/library.service';
 
@@ -16,7 +17,7 @@ import { LibraryService } from '../../../core/library/library.service';
  */
 @Component({
   selector: 'app-first-run',
-  imports: [ButtonModule],
+  imports: [HlmButtonImports, NgIcon],
   templateUrl: './first-run.html',
   styleUrl: './first-run.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

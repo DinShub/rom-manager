@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { CheckboxModule } from 'primeng/checkbox';
-import { DialogModule } from 'primeng/dialog';
-import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmInputImports } from '@spartan-ng/helm/input';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 
 import type { PlannedChange, RomOperationRequest } from '../../../../../shared/library/file-ops';
 import { MEDIA_TYPES } from '../../../../../shared/library/media';
@@ -30,7 +31,15 @@ type ManageMode = 'rename' | 'move' | 'delete';
  */
 @Component({
   selector: 'app-rom-manage',
-  imports: [ButtonModule, CheckboxModule, DialogModule, FormsModule, InputTextModule, SelectModule],
+  imports: [
+    FormsModule,
+    HlmButtonImports,
+    HlmCheckboxImports,
+    HlmDialogImports,
+    HlmInputImports,
+    HlmSelectImports,
+    NgIcon,
+  ],
   templateUrl: './rom-manage.html',
   styleUrl: './rom-manage.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

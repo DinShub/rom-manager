@@ -16,7 +16,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .tasks__item {
@@ -35,23 +35,25 @@
 .tasks__name {
   font-size: 0.85rem;
   font-weight: 500;
-  color: var(--p-text-color);
+  color: var(--foreground);
 }
 
 .tasks__cancel {
   padding: 0.15rem 0.5rem;
   font: inherit;
   font-size: 0.75rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   background: none;
-  border: 1px solid var(--p-content-border-color);
+  border: 1px solid var(--border);
   border-radius: 999px;
   cursor: pointer;
-  transition: color 120ms ease, border-color 120ms ease;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease;
 
   &:hover:not(:disabled) {
-    color: var(--p-red-400, #f87171);
-    border-color: var(--p-red-400, #f87171);
+    color: var(--destructive, #f87171);
+    border-color: var(--destructive, #f87171);
   }
 
   &:disabled {
@@ -61,7 +63,7 @@
 }
 
 .tasks__message {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.78rem;
   white-space: nowrap;
   overflow: hidden;

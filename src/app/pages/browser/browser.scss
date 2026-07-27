@@ -16,8 +16,8 @@
   gap: 0.85rem;
   flex: 0 0 auto;
   padding: 0.5rem 0.85rem;
-  border-bottom: 1px solid var(--p-content-border-color);
-  background: var(--p-content-background);
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
 }
 
 .browser__brand {
@@ -37,16 +37,16 @@
   transition: background 120ms ease;
 
   &:hover {
-    background: color-mix(in srgb, var(--p-primary-color) 10%, transparent);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
   }
 
   &:focus-visible {
-    outline: 2px solid var(--p-primary-color);
+    outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
 
-  i {
-    color: var(--p-primary-color);
+  ng-icon {
+    color: var(--primary);
   }
 }
 
@@ -55,7 +55,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 28rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.8rem;
 }
 
@@ -65,12 +65,12 @@
   gap: 0.4rem;
   min-width: 0;
   margin-left: auto;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.8rem;
 }
 
 .browser__scan-label {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.8rem;
 }
 
@@ -83,9 +83,8 @@
 .browser__progress {
   flex: 0 0 auto;
 
-  ::ng-deep .p-progressbar {
+  hlm-progress {
     height: 3px;
-    border-radius: 0;
   }
 }
 

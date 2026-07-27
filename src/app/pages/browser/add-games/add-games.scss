@@ -8,26 +8,28 @@
   align-items: center;
   gap: 0.5rem;
   padding: 1.25rem 1rem;
-  border: 2px dashed var(--p-content-border-color);
-  border-radius: var(--p-border-radius-md, 8px);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
   text-align: center;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 
   &--active {
-    border-color: var(--p-primary-color);
-    background: color-mix(in srgb, var(--p-primary-color) 8%, transparent);
+    border-color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
   }
 }
 
 .import__drop-icon {
   font-size: 1.6rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .import__drop-hint {
   margin: 0;
   font-size: 0.9rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
 }
 
 .import__pickers {
@@ -38,7 +40,7 @@
 }
 
 .import__drop-note {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.76rem;
   max-width: 30rem;
 }
@@ -54,7 +56,7 @@
 
   label {
     font-size: 0.85rem;
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
   }
 }
 
@@ -66,7 +68,7 @@
 }
 
 .import__planning {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.8rem;
 }
 
@@ -82,10 +84,10 @@
   align-items: center;
   gap: 0.3rem;
   padding: 0.2rem 0.55rem;
-  border: 1px solid var(--p-content-border-color);
+  border: 1px solid var(--border);
   border-radius: 999px;
   font-size: 0.8rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
 
   strong {
     font-variant-numeric: tabular-nums;
@@ -96,7 +98,7 @@
     font-size: 0.68rem;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    color: var(--p-primary-color);
+    color: var(--primary);
   }
 }
 
@@ -109,7 +111,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-  border-top: 1px solid var(--p-content-border-color);
+  border-top: 1px solid var(--border);
   padding-top: 0.75rem;
 }
 
@@ -129,18 +131,18 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.85rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
 }
 
 .import__item-system {
   font-size: 0.82rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   white-space: nowrap;
 }
 
 .import__item-detail {
   font-size: 0.78rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   max-width: 18rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -154,7 +156,7 @@
   margin-top: 0.85rem;
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     font-size: 0.82rem;
   }
 }
@@ -165,12 +167,12 @@
   gap: 0.65rem;
   margin-top: 0.85rem;
   padding: 0.65rem 0.8rem;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: var(--p-surface-900, rgb(0 0 0 / 20%));
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background, rgb(0 0 0 / 20%));
 
-  .pi-check-circle {
-    color: var(--p-green-400, #4ade80);
+  ng-icon {
+    color: var(--color-green-400, #4ade80);
     font-size: 1.35rem;
   }
 
@@ -185,7 +187,7 @@
   }
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     font-size: 0.82rem;
   }
 }
@@ -196,5 +198,5 @@
   gap: 0.4rem;
   margin: 0.85rem 0 0;
   font-size: 0.85rem;
-  color: var(--p-red-400, #f87171);
+  color: var(--destructive, #f87171);
 }

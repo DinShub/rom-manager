@@ -10,7 +10,7 @@
 }
 
 /* The primary CTA stretches to fill the bar (running: sits beside Stop). */
-:host ::ng-deep .play__cta {
+.play__cta {
   flex: 1 1 auto;
   justify-content: center;
 }
@@ -23,7 +23,7 @@
 
 .play__lead {
   margin: 0;
-  color: var(--p-text-color);
+  color: var(--foreground);
 }
 
 .play__center {
@@ -33,15 +33,15 @@
   gap: 0.75rem;
   padding: 1.5rem 1rem 0.5rem;
   text-align: center;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 
-  i {
+  ng-icon {
     font-size: 1.5rem;
   }
 }
 
 .play__error {
-  color: var(--p-red-400, #f87171);
+  color: var(--destructive, #f87171);
 }
 
 .play__options {
@@ -56,15 +56,17 @@
   gap: 0.25rem;
   text-align: left;
   padding: 0.75rem 0.9rem;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius, 8px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: transparent;
-  color: var(--p-text-color);
+  color: var(--foreground);
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
 
   &:hover:not(:disabled) {
-    border-color: var(--p-primary-color);
+    border-color: var(--primary);
   }
 
   &:disabled {
@@ -74,8 +76,8 @@
 }
 
 .play__option--on {
-  border-color: var(--p-primary-color);
-  background: color-mix(in srgb, var(--p-primary-color) 12%, transparent);
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
 }
 
 .play__option-title {
@@ -87,7 +89,7 @@
 
 .play__option-hint {
   font-size: 0.78rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .play__custom {
@@ -107,7 +109,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .play__row {
@@ -121,7 +123,7 @@
 }
 
 .play__hint {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.75rem;
 }
 
@@ -132,7 +134,7 @@
 
   code {
     font-size: 0.78rem;
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
   }
 }
 
@@ -149,11 +151,11 @@
     flex-direction: column;
     gap: 0.1rem;
     padding: 0.4rem 0.6rem;
-    border: 1px solid var(--p-content-border-color);
-    border-radius: var(--p-border-radius-sm, 6px);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
 
     small {
-      color: var(--p-text-muted-color);
+      color: var(--muted-foreground);
       font-size: 0.72rem;
     }
   }

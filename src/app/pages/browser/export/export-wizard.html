@@ -1,489 +1,512 @@
 @if (available() && loaded()) {
-  <p-button
-    size="small"
-    severity="secondary"
-    [text]="true"
-    icon="pi pi-download"
-    label="Export"
+  <button
+    hlmBtn
+    size="sm"
+    variant="ghost"
     title="Export ROMs and media as an ES-DE or muOS package"
     [disabled]="totalGames() === 0"
-    (onClick)="show()"
-  />
-
-  <p-dialog
-    header="Export library"
-    [visible]="open()"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="!running()"
-    [closable]="!running()"
-    [style]="{ width: '40rem' }"
+    (click)="show()"
   >
-    <!-- Format + what to export (§18.12, task 9.1) -->
-    <section class="export__section export__fields">
-      <label class="export__field">
-        <span class="export__field-label">Format</span>
-        <p-select
-          [options]="formatOptions"
-          [ngModel]="format()"
-          (ngModelChange)="setFormat($event)"
-          optionLabel="label"
-          optionValue="value"
-          [disabled]="running()"
-          appendTo="body"
-          styleClass="export__select"
-        />
-      </label>
-      <label class="export__field">
-        <span class="export__field-label">What to export</span>
-        <p-select
-          [options]="scopeOptions()"
-          [ngModel]="scopeKind()"
-          (ngModelChange)="setScopeKind($event)"
-          optionLabel="label"
-          optionValue="value"
-          [disabled]="running()"
-          appendTo="body"
-          styleClass="export__select"
-        />
-      </label>
-    </section>
+    <ng-icon name="lucideDownload" />Export
+  </button>
 
-    <!-- Target (tasks 9.4–9.5; §19 adds sync) -->
-    <section class="export__section">
-      <label class="export__field">
-        <span class="export__field-label">Where it goes</span>
-        <p-select
-          [options]="targetOptions"
-          [ngModel]="targetKind()"
-          (ngModelChange)="setTargetKind($event)"
-          optionLabel="label"
-          optionValue="value"
-          [disabled]="running()"
-          appendTo="body"
-          styleClass="export__select"
-        />
-      </label>
+  <hlm-dialog
+    [state]="open() ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    [closeOnOutsidePointerEvents]="!running()"
+    [disableClose]="running()"
+  >
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[40rem]" [showCloseButton]="!running()">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Export library</h2>
+      </hlm-dialog-header>
 
-      <div class="export__destination">
-        <p-button
-          [label]="
-            targetKind() === 'zip'
-              ? 'Choose zip…'
-              : targetKind() === 'sync'
-                ? 'Choose card folder…'
-                : 'Choose folder…'
-          "
-          icon="pi pi-folder-open"
-          size="small"
-          [outlined]="true"
-          [loading]="choosing()"
-          [disabled]="running()"
-          (onClick)="chooseDestination()"
-        />
-        @if (destinationName(); as name) {
-          <span class="export__destination-path" [title]="destination()">{{ name }}</span>
-        } @else {
-          <span class="export__destination-empty">No destination chosen</span>
-        }
-      </div>
-    </section>
+      <!-- Format + what to export (§18.12, task 9.1) -->
+      <section class="export__section export__fields">
+        <label class="export__field">
+          <span class="export__field-label">Format</span>
+          <hlm-select
+            class="export__select"
+            [ngModel]="format()"
+            (ngModelChange)="setFormat($event)"
+            [disabled]="running()"
+          >
+            <hlm-select-trigger class="w-full">
+              <hlm-select-value />
+            </hlm-select-trigger>
+            <hlm-select-content *hlmSelectPortal>
+              @for (option of formatOptions; track option.value) {
+                <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+              }
+            </hlm-select-content>
+          </hlm-select>
+        </label>
+        <label class="export__field">
+          <span class="export__field-label">What to export</span>
+          <hlm-select
+            class="export__select"
+            [ngModel]="scopeKind()"
+            (ngModelChange)="setScopeKind($event)"
+            [disabled]="running()"
+          >
+            <hlm-select-trigger class="w-full">
+              <hlm-select-value />
+            </hlm-select-trigger>
+            <hlm-select-content *hlmSelectPortal>
+              @for (option of scopeOptions(); track option.value) {
+                <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+              }
+            </hlm-select-content>
+          </hlm-select>
+        </label>
+      </section>
 
-    <!-- muOS options (§18.3–§18.5) -->
-    @if (format() === 'muos') {
+      <!-- Target (tasks 9.4–9.5; §19 adds sync) -->
       <section class="export__section">
-        <h4 class="export__heading">Artwork &amp; metadata</h4>
-        <div class="export__artwork">
-          @for (choice of artworkChoices; track choice.key) {
-            <label class="export__option export__option--inline" [attr.for]="'art-' + choice.key">
-              <p-checkbox
-                [inputId]="'art-' + choice.key"
-                [binary]="true"
-                [ngModel]="isArtwork(choice.key)"
-                (ngModelChange)="toggleArtwork(choice.key, $event)"
+        <label class="export__field">
+          <span class="export__field-label">Where it goes</span>
+          <hlm-select
+            class="export__select"
+            [ngModel]="targetKind()"
+            (ngModelChange)="setTargetKind($event)"
+            [disabled]="running()"
+          >
+            <hlm-select-trigger class="w-full">
+              <hlm-select-value />
+            </hlm-select-trigger>
+            <hlm-select-content *hlmSelectPortal>
+              @for (option of targetOptions; track option.value) {
+                <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+              }
+            </hlm-select-content>
+          </hlm-select>
+        </label>
+
+        <div class="export__destination">
+          <button
+            hlmBtn
+            size="sm"
+            variant="outline"
+            [disabled]="running() || choosing()"
+            (click)="chooseDestination()"
+          >
+            <ng-icon
+              [name]="choosing() ? 'lucideLoaderCircle' : 'lucideFolderOpen'"
+              [class.animate-spin]="choosing()"
+            />
+            {{
+              targetKind() === 'zip'
+                ? 'Choose zip…'
+                : targetKind() === 'sync'
+                  ? 'Choose card folder…'
+                  : 'Choose folder…'
+            }}
+          </button>
+          @if (destinationName(); as name) {
+            <span class="export__destination-path" [title]="destination()">{{ name }}</span>
+          } @else {
+            <span class="export__destination-empty">No destination chosen</span>
+          }
+        </div>
+      </section>
+
+      <!-- muOS options (§18.3–§18.5) -->
+      @if (format() === 'muos') {
+        <section class="export__section">
+          <h4 class="export__heading">Artwork &amp; metadata</h4>
+          <div class="export__artwork">
+            @for (choice of artworkChoices; track choice.key) {
+              <label class="export__option export__option--inline" [attr.for]="'art-' + choice.key">
+                <hlm-checkbox
+                  [inputId]="'art-' + choice.key"
+                  [ngModel]="isArtwork(choice.key)"
+                  (ngModelChange)="toggleArtwork(choice.key, $event)"
+                  [disabled]="running()"
+                />
+                <span class="export__option-label">
+                  {{ choice.label }} <small>{{ choice.hint }}</small>
+                </span>
+              </label>
+            }
+          </div>
+
+          <label class="export__option export__option--inline" for="muos-desc">
+            <hlm-checkbox
+              inputId="muos-desc"
+              [ngModel]="descriptions()"
+              (ngModelChange)="setDescriptions($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              Descriptions <small>the gamelist text muOS shows per game</small>
+            </span>
+          </label>
+
+          <label class="export__option export__option--inline" for="muos-names">
+            <hlm-checkbox
+              inputId="muos-names"
+              [ngModel]="displayNames()"
+              (ngModelChange)="setDisplayNames($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              Display names <small>turn dump filenames into clean titles</small>
+            </span>
+          </label>
+
+          <label class="export__option export__option--inline" for="muos-fav">
+            <hlm-checkbox
+              inputId="muos-fav"
+              [ngModel]="favourites()"
+              (ngModelChange)="setFavourites($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              Favourites collection <small>the games you flagged, as a muOS collection</small>
+            </span>
+          </label>
+
+          @if (favourites()) {
+            <label class="export__field">
+              <span class="export__field-label">Card goes in</span>
+              <hlm-select
+                class="export__select"
+                [ngModel]="sdSlot()"
+                (ngModelChange)="setSdSlot($event)"
                 [disabled]="running()"
-              />
-              <span class="export__option-label">
-                {{ choice.label }} <small>{{ choice.hint }}</small>
-              </span>
+              >
+                <hlm-select-trigger class="w-full">
+                  <hlm-select-value />
+                </hlm-select-trigger>
+                <hlm-select-content *hlmSelectPortal>
+                  @for (option of sdSlotOptions; track option.value) {
+                    <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+                  }
+                </hlm-select-content>
+              </hlm-select>
             </label>
           }
+        </section>
+      }
+
+      <!-- Options (task 9.6) -->
+      <section class="export__section">
+        <div class="export__option export__option--inline">
+          <hlm-checkbox
+            inputId="export-overwrite"
+            [ngModel]="overwrite()"
+            (ngModelChange)="setOverwrite($event)"
+            [disabled]="running()"
+          />
+          <label for="export-overwrite" class="export__option-label">
+            Overwrite files already at the destination
+            <small>Otherwise files that already exist are skipped.</small>
+          </label>
         </div>
 
-        <label class="export__option export__option--inline" for="muos-desc">
-          <p-checkbox
-            inputId="muos-desc"
-            [binary]="true"
-            [ngModel]="descriptions()"
-            (ngModelChange)="setDescriptions($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            Descriptions <small>the gamelist text muOS shows per game</small>
-          </span>
-        </label>
-
-        <label class="export__option export__option--inline" for="muos-names">
-          <p-checkbox
-            inputId="muos-names"
-            [binary]="true"
-            [ngModel]="displayNames()"
-            (ngModelChange)="setDisplayNames($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            Display names <small>turn dump filenames into clean titles</small>
-          </span>
-        </label>
-
-        <label class="export__option export__option--inline" for="muos-fav">
-          <p-checkbox
-            inputId="muos-fav"
-            [binary]="true"
-            [ngModel]="favourites()"
-            (ngModelChange)="setFavourites($event)"
-            [disabled]="running()"
-          />
-          <span class="export__option-label">
-            Favourites collection <small>the games you flagged, as a muOS collection</small>
-          </span>
-        </label>
-
-        @if (favourites()) {
-          <label class="export__field">
-            <span class="export__field-label">Card goes in</span>
-            <p-select
-              [options]="sdSlotOptions"
-              [ngModel]="sdSlot()"
-              (ngModelChange)="setSdSlot($event)"
-              optionLabel="label"
-              optionValue="value"
+        @if (hasBios()) {
+          <div class="export__option export__option--inline">
+            <hlm-checkbox
+              inputId="export-bios"
+              [ngModel]="includeBios()"
+              (ngModelChange)="setIncludeBios($event)"
               [disabled]="running()"
-              appendTo="body"
-              styleClass="export__select"
             />
-          </label>
+            <label for="export-bios" class="export__option-label">
+              Include BIOS
+              <small
+                >The identified BIOS the exported systems need, so the package is playable.</small
+              >
+            </label>
+          </div>
         }
       </section>
-    }
 
-    <!-- Options (task 9.6) -->
-    <section class="export__section">
-      <div class="export__option export__option--inline">
-        <p-checkbox
-          inputId="export-overwrite"
-          [binary]="true"
-          [ngModel]="overwrite()"
-          (ngModelChange)="setOverwrite($event)"
-          [disabled]="running()"
-        />
-        <label for="export-overwrite" class="export__option-label">
-          Overwrite files already at the destination
-          <small>Otherwise files that already exist are skipped.</small>
-        </label>
-      </div>
-
-      @if (hasBios()) {
-        <div class="export__option export__option--inline">
-          <p-checkbox
-            inputId="export-bios"
-            [binary]="true"
-            [ngModel]="includeBios()"
-            (ngModelChange)="setIncludeBios($event)"
-            [disabled]="running()"
-          />
-          <label for="export-bios" class="export__option-label">
-            Include BIOS
-            <small
-              >The identified BIOS the exported systems need, so the package is playable.</small
-            >
-          </label>
-        </div>
-      }
-    </section>
-
-    <!-- Preview (task 9.1) / sync confirmation (§19.5) -->
-    @if (summary() === undefined && !running()) {
-      @if (plan(); as plan) {
-        @if (targetKind() === 'sync') {
-          <!-- Sync to card — resolved paths + the new/present diff (§19.5) -->
-          @if (destination() === undefined) {
-            <p class="export__preview export__preview--empty">
-              <i class="pi pi-info-circle"></i> Choose the card folder to sync into.
-            </p>
-          } @else if (scanningTarget()) {
-            <p class="export__preview"><i class="pi pi-spin pi-spinner"></i> Scanning card…</p>
-          } @else if (syncDiff(); as diff) {
-            <p class="export__preview">
-              <p-tag severity="info" [value]="diff.gamesInScope + ' in scope'" />
-              <span
-                >{{ diff.gamesPresent }} on the card ·
-                <strong>{{ diff.gamesNew }} new</strong></span
-              >
-              @if (diff.bytesToCopy > 0) {
-                <span class="export__preview-bytes"
-                  >~{{ formatFileSize(diff.bytesToCopy) }} to copy</span
-                >
-              }
-            </p>
-
-            <ul class="export__categories">
-              @for (category of diff.categories; track category.label) {
-                <li class="export__category">
-                  <span class="export__category-label">{{ category.label }}</span>
-                  <span class="export__category-path" [title]="category.path">
-                    {{ destinationName() }}
-                    @if (category.path) {
-                      <span>/{{ category.path }}</span>
-                    }
-                  </span>
-                  @if (category.created) {
-                    <p-tag severity="secondary" value="new" />
-                  }
-                </li>
-              }
-            </ul>
-
-            @if (diff.reconciliations.length > 0) {
-              <p class="export__warn export__warn--muted">
-                <i class="pi pi-sitemap"></i>
-                <span>
-                  Into the card's own folders:
-                  @for (rec of diff.reconciliations; track rec.from) {
-                    <code>{{ rec.from }} → {{ rec.to }}</code>
-                  }
-                </span>
+      <!-- Preview (task 9.1) / sync confirmation (§19.5) -->
+      @if (summary() === undefined && !running()) {
+        @if (plan(); as plan) {
+          @if (targetKind() === 'sync') {
+            <!-- Sync to card — resolved paths + the new/present diff (§19.5) -->
+            @if (destination() === undefined) {
+              <p class="export__preview export__preview--empty">
+                <ng-icon name="lucideInfo" /> Choose the card folder to sync into.
               </p>
-            }
-            <p class="export__warn export__warn--muted">
-              <i class="pi pi-info-circle"></i>
-              {{ diff.filesToCopy }} file{{ diff.filesToCopy === 1 ? '' : 's' }} to add ·
-              {{ diff.documents }} list{{ diff.documents === 1 ? '' : 's' }} merged · sync never
-              deletes.
-            </p>
-
-            @if (diff.filesToCopy > 0 && syncAdditions(); as additions) {
-              <details class="export__additions">
-                <summary>Show what will be added</summary>
-                <div class="export__additions-body">
-                  @for (group of additions.systems; track group.system) {
-                    <div class="export__additions-system">
-                      <span class="export__additions-head">
-                        <strong>{{ group.system }}</strong>
-                        @if (group.games.length > 0) {
-                          <span
-                            >{{ group.games.length }} new game{{
-                              group.games.length === 1 ? '' : 's'
-                            }}</span
-                          >
-                        }
-                        @if (group.media > 0) {
-                          <span class="export__additions-media">+{{ group.media }} media</span>
-                        }
-                      </span>
-                      @if (group.games.length > 0) {
-                        <ul>
-                          @for (game of group.games; track game) {
-                            <li>{{ game }}</li>
-                          }
-                        </ul>
-                      }
-                    </div>
-                  }
-                  @if (additions.bios > 0) {
-                    <div class="export__additions-system">
-                      <span class="export__additions-head">
-                        <strong>BIOS</strong>
-                        <span>{{ additions.bios }} file{{ additions.bios === 1 ? '' : 's' }}</span>
-                      </span>
-                    </div>
-                  }
-                </div>
-              </details>
-            }
-          } @else {
-            <p class="export__preview export__preview--empty">
-              <i class="pi pi-info-circle"></i> Could not read that folder.
-            </p>
-          }
-        } @else {
-          <p class="export__preview">
-            <p-tag severity="info" [value]="plan.games + (plan.games === 1 ? ' game' : ' games')" />
-            <span>{{ plan.files.length }} files across {{ plan.systems.length }} systems</span>
-            @if (plan.biosFiles > 0) {
-              <p-tag severity="secondary" [value]="plan.biosFiles + ' BIOS'" />
-            }
-            @if (plan.romBytes > 0) {
-              <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
-            }
-          </p>
-        }
-
-        <!-- muOS preflight (§18.9, §18.12) — applies to sync too (§19.5) -->
-        @if (preflight(); as pre) {
-          <div class="export__preflight">
-            @if (unsupportedSystems().length > 0) {
-              <p class="export__warn">
-                <i class="pi pi-exclamation-triangle"></i>
-                <span>
-                  {{ unsupportedSystems().length }} system{{
-                    unsupportedSystems().length === 1 ? '' : 's'
-                  }}
-                  muOS has no core for — exported, but nothing auto-assigns.
-                </span>
-                <p-button
-                  label="Deselect these"
-                  size="small"
-                  [link]="true"
-                  [disabled]="running()"
-                  (onClick)="deselectUnsupported()"
-                />
+            } @else if (scanningTarget()) {
+              <p class="export__preview">
+                <ng-icon name="lucideLoaderCircle" class="animate-spin" /> Scanning card…
               </p>
-            }
-            @if (excludedCount() > 0) {
-              <p class="export__warn export__warn--muted">
-                <i class="pi pi-filter-slash"></i>
+            } @else if (syncDiff(); as diff) {
+              <p class="export__preview">
+                <span hlmBadge variant="info">{{ diff.gamesInScope + ' in scope' }}</span>
                 <span
-                  >{{ excludedCount() }} system{{
-                    excludedCount() === 1 ? '' : 's'
-                  }}
-                  deselected.</span
+                  >{{ diff.gamesPresent }} on the card ·
+                  <strong>{{ diff.gamesNew }} new</strong></span
                 >
-                <p-button
-                  label="Undo"
-                  size="small"
-                  [link]="true"
-                  [disabled]="running()"
-                  (onClick)="clearExclusions()"
-                />
+                @if (diff.bytesToCopy > 0) {
+                  <span class="export__preview-bytes"
+                    >~{{ formatFileSize(diff.bytesToCopy) }} to copy</span
+                  >
+                }
               </p>
-            }
-            @if (pre.collisions.length > 0) {
-              <p class="export__warn">
-                <i class="pi pi-clone"></i>
-                {{ pre.collisions.length }} name collision{{
-                  pre.collisions.length === 1 ? '' : 's'
-                }}
-                — one file wins each; the rest are listed below.
-              </p>
-            }
-            @if (pre.gamesWithoutBox > 0) {
-              <p class="export__warn export__warn--muted">
-                <i class="pi pi-image"></i> {{ pre.gamesWithoutBox }} game(s) have no box art.
-              </p>
-            }
-            @if (pre.skippedVideos > 0) {
-              <p class="export__warn export__warn--muted">
-                <i class="pi pi-video"></i> {{ pre.skippedVideos }} video(s) skipped — muOS reads
-                .mp4 only.
-              </p>
-            }
-            @if (pre.illegalNames.length > 0) {
-              <p class="export__warn">
-                <i class="pi pi-ban"></i> {{ pre.illegalNames.length }} game(s) skipped for a name
-                the SD card cannot store.
-              </p>
-            }
-            @if (pre.collection; as collection) {
-              <p class="export__warn export__warn--muted">
-                <i class="pi pi-star"></i>
-                Favourites → {{ collection.mount }}/ROMS ({{ collection.games }} game{{
-                  collection.games === 1 ? '' : 's'
-                }}).
-              </p>
-            }
-            <p class="export__warn export__warn--muted">
-              <i class="pi pi-info-circle"></i>
-              Folder names show only with muOS's <em>Friendly Folder Names</em> setting on.
-            </p>
 
-            <details class="export__systems">
-              <summary>Per-system detail ({{ pre.systems.length }})</summary>
-              <ul>
-                @for (system of pre.systems; track system.esdeKey) {
-                  <li [class.export__system--unsupported]="!system.supported">
-                    <span class="export__system-name">
-                      {{ system.folder }}
-                      @if (system.renamedFrom) {
-                        <small>← {{ system.renamedFrom }}</small>
-                      }
-                      @if (system.mergedFrom) {
-                        <small>merged: {{ system.mergedFrom.join(' + ') }}</small>
+              <ul class="export__categories">
+                @for (category of diff.categories; track category.label) {
+                  <li class="export__category">
+                    <span class="export__category-label">{{ category.label }}</span>
+                    <span class="export__category-path" [title]="category.path">
+                      {{ destinationName() }}
+                      @if (category.path) {
+                        <span>/{{ category.path }}</span>
                       }
                     </span>
-                    <span class="export__system-detail">
-                      @if (system.supported) {
-                        {{ system.catalogue }} · core {{ system.core }} · {{ system.games }} games
-                      } @else {
-                        no muOS system · {{ system.games }} games
-                      }
-                    </span>
+                    @if (category.created) {
+                      <span hlmBadge variant="secondary">new</span>
+                    }
                   </li>
                 }
               </ul>
-            </details>
-          </div>
-        }
-      } @else {
-        <p class="export__preview export__preview--empty">
-          <i class="pi pi-info-circle"></i> Nothing to export for this choice.
-        </p>
-      }
-    }
 
-    <!-- Progress / summary / outcome (task 9.7) -->
-    @if (run(); as run) {
-      @if (running()) {
-        <div class="export__progress">
-          <p-progressbar
-            [mode]="percent() === undefined ? 'indeterminate' : 'determinate'"
-            [value]="percent() ?? 0"
-          />
-          <small>{{ progressMessage() ?? 'Exporting…' }}</small>
-        </div>
-      } @else if (summary(); as summary) {
-        <div class="export__summary">
-          <i class="pi pi-check-circle"></i>
-          <div>
-            <strong>Export complete</strong>
-            <small>
-              {{ summary.games }} games · {{ summary.filesWritten }} files written{{
-                summary.filesSkipped > 0 ? ', ' + summary.filesSkipped + ' skipped' : ''
-              }}
-              · {{ formatFileSize(summary.bytesWritten) }}
-            </small>
-          </div>
-        </div>
-      } @else if (status() === 'cancelled') {
-        <p class="export__error"><i class="pi pi-ban"></i> Export cancelled.</p>
-      } @else if (failed()) {
-        <p class="export__error">
-          <i class="pi pi-exclamation-circle"></i>
-          {{ run.error()?.message ?? 'The export failed.' }}
-        </p>
-      }
-    }
+              @if (diff.reconciliations.length > 0) {
+                <p class="export__warn export__warn--muted">
+                  <ng-icon name="lucideNetwork" />
+                  <span>
+                    Into the card's own folders:
+                    @for (rec of diff.reconciliations; track rec.from) {
+                      <code>{{ rec.from }} → {{ rec.to }}</code>
+                    }
+                  </span>
+                </p>
+              }
+              <p class="export__warn export__warn--muted">
+                <ng-icon name="lucideInfo" />
+                {{ diff.filesToCopy }} file{{ diff.filesToCopy === 1 ? '' : 's' }} to add ·
+                {{ diff.documents }} list{{ diff.documents === 1 ? '' : 's' }} merged · sync never
+                deletes.
+              </p>
 
-    <ng-template #footer>
-      @if (running()) {
-        <p-button
-          label="Cancel export"
-          icon="pi pi-times"
-          severity="secondary"
-          [text]="true"
-          (onClick)="cancel()"
-        />
-      } @else {
-        <p-button label="Close" [text]="true" severity="secondary" (onClick)="hide()" />
-        @if (summary() === undefined) {
-          <p-button
-            [label]="exportLabel()"
-            icon="pi pi-download"
-            [disabled]="!canExport()"
-            (onClick)="start()"
-          />
+              @if (diff.filesToCopy > 0 && syncAdditions(); as additions) {
+                <details class="export__additions">
+                  <summary>Show what will be added</summary>
+                  <div class="export__additions-body">
+                    @for (group of additions.systems; track group.system) {
+                      <div class="export__additions-system">
+                        <span class="export__additions-head">
+                          <strong>{{ group.system }}</strong>
+                          @if (group.games.length > 0) {
+                            <span
+                              >{{ group.games.length }} new game{{
+                                group.games.length === 1 ? '' : 's'
+                              }}</span
+                            >
+                          }
+                          @if (group.media > 0) {
+                            <span class="export__additions-media">+{{ group.media }} media</span>
+                          }
+                        </span>
+                        @if (group.games.length > 0) {
+                          <ul>
+                            @for (game of group.games; track game) {
+                              <li>{{ game }}</li>
+                            }
+                          </ul>
+                        }
+                      </div>
+                    }
+                    @if (additions.bios > 0) {
+                      <div class="export__additions-system">
+                        <span class="export__additions-head">
+                          <strong>BIOS</strong>
+                          <span
+                            >{{ additions.bios }} file{{ additions.bios === 1 ? '' : 's' }}</span
+                          >
+                        </span>
+                      </div>
+                    }
+                  </div>
+                </details>
+              }
+            } @else {
+              <p class="export__preview export__preview--empty">
+                <ng-icon name="lucideInfo" /> Could not read that folder.
+              </p>
+            }
+          } @else {
+            <p class="export__preview">
+              <span hlmBadge variant="info">{{
+                plan.games + (plan.games === 1 ? ' game' : ' games')
+              }}</span>
+              <span>{{ plan.files.length }} files across {{ plan.systems.length }} systems</span>
+              @if (plan.biosFiles > 0) {
+                <span hlmBadge variant="secondary">{{ plan.biosFiles + ' BIOS' }}</span>
+              }
+              @if (plan.romBytes > 0) {
+                <span class="export__preview-bytes">ROMs ~{{ formatFileSize(plan.romBytes) }}</span>
+              }
+            </p>
+          }
+
+          <!-- muOS preflight (§18.9, §18.12) — applies to sync too (§19.5) -->
+          @if (preflight(); as pre) {
+            <div class="export__preflight">
+              @if (unsupportedSystems().length > 0) {
+                <p class="export__warn">
+                  <ng-icon name="lucideTriangleAlert" />
+                  <span>
+                    {{ unsupportedSystems().length }} system{{
+                      unsupportedSystems().length === 1 ? '' : 's'
+                    }}
+                    muOS has no core for — exported, but nothing auto-assigns.
+                  </span>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="link"
+                    [disabled]="running()"
+                    (click)="deselectUnsupported()"
+                  >
+                    Deselect these
+                  </button>
+                </p>
+              }
+              @if (excludedCount() > 0) {
+                <p class="export__warn export__warn--muted">
+                  <ng-icon name="lucideFilterX" />
+                  <span
+                    >{{ excludedCount() }} system{{
+                      excludedCount() === 1 ? '' : 's'
+                    }}
+                    deselected.</span
+                  >
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="link"
+                    [disabled]="running()"
+                    (click)="clearExclusions()"
+                  >
+                    Undo
+                  </button>
+                </p>
+              }
+              @if (pre.collisions.length > 0) {
+                <p class="export__warn">
+                  <ng-icon name="lucideCopy" />
+                  {{ pre.collisions.length }} name collision{{
+                    pre.collisions.length === 1 ? '' : 's'
+                  }}
+                  — one file wins each; the rest are listed below.
+                </p>
+              }
+              @if (pre.gamesWithoutBox > 0) {
+                <p class="export__warn export__warn--muted">
+                  <ng-icon name="lucideImage" /> {{ pre.gamesWithoutBox }} game(s) have no box art.
+                </p>
+              }
+              @if (pre.skippedVideos > 0) {
+                <p class="export__warn export__warn--muted">
+                  <ng-icon name="lucideVideo" /> {{ pre.skippedVideos }} video(s) skipped — muOS
+                  reads .mp4 only.
+                </p>
+              }
+              @if (pre.illegalNames.length > 0) {
+                <p class="export__warn">
+                  <ng-icon name="lucideBan" /> {{ pre.illegalNames.length }} game(s) skipped for a
+                  name the SD card cannot store.
+                </p>
+              }
+              @if (pre.collection; as collection) {
+                <p class="export__warn export__warn--muted">
+                  <ng-icon name="lucideStar" />
+                  Favourites → {{ collection.mount }}/ROMS ({{ collection.games }} game{{
+                    collection.games === 1 ? '' : 's'
+                  }}).
+                </p>
+              }
+              <p class="export__warn export__warn--muted">
+                <ng-icon name="lucideInfo" />
+                Folder names show only with muOS's <em>Friendly Folder Names</em> setting on.
+              </p>
+
+              <details class="export__systems">
+                <summary>Per-system detail ({{ pre.systems.length }})</summary>
+                <ul>
+                  @for (system of pre.systems; track system.esdeKey) {
+                    <li [class.export__system--unsupported]="!system.supported">
+                      <span class="export__system-name">
+                        {{ system.folder }}
+                        @if (system.renamedFrom) {
+                          <small>← {{ system.renamedFrom }}</small>
+                        }
+                        @if (system.mergedFrom) {
+                          <small>merged: {{ system.mergedFrom.join(' + ') }}</small>
+                        }
+                      </span>
+                      <span class="export__system-detail">
+                        @if (system.supported) {
+                          {{ system.catalogue }} · core {{ system.core }} · {{ system.games }} games
+                        } @else {
+                          no muOS system · {{ system.games }} games
+                        }
+                      </span>
+                    </li>
+                  }
+                </ul>
+              </details>
+            </div>
+          }
+        } @else {
+          <p class="export__preview export__preview--empty">
+            <ng-icon name="lucideInfo" /> Nothing to export for this choice.
+          </p>
         }
       }
-    </ng-template>
-  </p-dialog>
+
+      <!-- Progress / summary / outcome (task 9.7) -->
+      @if (run(); as run) {
+        @if (running()) {
+          <div class="export__progress">
+            <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
+              <hlm-progress-indicator />
+            </hlm-progress>
+            <small>{{ progressMessage() ?? 'Exporting…' }}</small>
+          </div>
+        } @else if (summary(); as summary) {
+          <div class="export__summary">
+            <ng-icon name="lucideCircleCheck" />
+            <div>
+              <strong>Export complete</strong>
+              <small>
+                {{ summary.games }} games · {{ summary.filesWritten }} files written{{
+                  summary.filesSkipped > 0 ? ', ' + summary.filesSkipped + ' skipped' : ''
+                }}
+                · {{ formatFileSize(summary.bytesWritten) }}
+              </small>
+            </div>
+          </div>
+        } @else if (status() === 'cancelled') {
+          <p class="export__error"><ng-icon name="lucideBan" /> Export cancelled.</p>
+        } @else if (failed()) {
+          <p class="export__error">
+            <ng-icon name="lucideCircleAlert" />
+            {{ run.error()?.message ?? 'The export failed.' }}
+          </p>
+        }
+      }
+
+      <hlm-dialog-footer>
+        @if (running()) {
+          <button hlmBtn variant="ghost" (click)="cancel()">
+            <ng-icon name="lucideX" />Cancel export
+          </button>
+        } @else {
+          <button hlmBtn variant="ghost" (click)="hide()">Close</button>
+          @if (summary() === undefined) {
+            <button hlmBtn [disabled]="!canExport()" (click)="start()">
+              <ng-icon name="lucideDownload" />{{ exportLabel() }}
+            </button>
+          }
+        }
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

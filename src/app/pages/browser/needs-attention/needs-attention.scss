@@ -4,7 +4,7 @@
 
 .attention__intro {
   margin: 0 0 1rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.85rem;
   line-height: 1.5;
 }
@@ -21,8 +21,8 @@
 }
 
 .attention__row {
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius-sm, 6px);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
   padding: 0.6rem 0.75rem;
 }
 
@@ -34,7 +34,7 @@
 
 .attention__name {
   font-size: 0.9rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -45,7 +45,7 @@
   font-size: 0.72rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .attention__search {
@@ -72,7 +72,7 @@
     font-size: 0.85rem;
 
     & + li {
-      border-top: 1px solid var(--p-content-border-color);
+      border-top: 1px solid var(--border);
     }
   }
 }
@@ -80,5 +80,5 @@
 .attention__none {
   display: block;
   margin-top: 0.5rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }

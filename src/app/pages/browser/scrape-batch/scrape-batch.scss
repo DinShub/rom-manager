@@ -19,7 +19,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .batch__media {
@@ -37,7 +37,7 @@
 }
 
 .batch__hint {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.75rem;
   line-height: 1.4;
 }
@@ -49,7 +49,7 @@
   padding: 1rem 0;
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
   }
 }
 
@@ -67,17 +67,17 @@
 
 .batch__tally {
   font-size: 0.9rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 
   strong {
-    color: var(--p-text-color);
+    color: var(--foreground);
     font-size: 1.1rem;
   }
 }
 
 .batch__stopped {
   margin: 0;
-  color: var(--p-yellow-500, #eab308);
+  color: var(--color-yellow-500, #eab308);
   font-size: 0.85rem;
 }
 
@@ -89,5 +89,5 @@
 .batch__error {
   margin: 0;
   padding: 1rem 0;
-  color: var(--p-red-400, #f87171);
+  color: var(--destructive, #f87171);
 }

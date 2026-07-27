@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+} from '@angular/core';
+import { NgIcon } from '@ng-icons/core';
 
 import type { IndexedGame } from '../../../../../shared/library/library-index';
 import type { TileMediaType } from '../../../../../shared/library/media';
@@ -16,7 +24,7 @@ import { MediaService } from '../../../../core/media/media.service';
  */
 @Component({
   selector: 'app-game-card',
-  imports: [],
+  imports: [NgIcon],
   templateUrl: './game-card.html',
   styleUrl: './game-card.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

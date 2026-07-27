@@ -12,11 +12,10 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { IconFieldModule } from 'primeng/iconfield';
-import { InputIconModule } from 'primeng/inputicon';
-import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmInputGroupImports } from '@spartan-ng/helm/input-group';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 
 import type { IndexedGame } from '../../../../shared/library/library-index';
 import { TILE_MEDIA_TYPES } from '../../../../shared/library/media';
@@ -64,13 +63,12 @@ const MOVE_KEYS: Readonly<Record<string, MoveKey>> = {
 @Component({
   selector: 'app-game-grid',
   imports: [
-    ButtonModule,
     FormsModule,
     GameCard,
-    IconFieldModule,
-    InputIconModule,
-    InputTextModule,
-    SelectModule,
+    HlmButtonImports,
+    HlmInputGroupImports,
+    HlmSelectImports,
+    NgIcon,
   ],
   templateUrl: './game-grid.html',
   styleUrl: './game-grid.scss',

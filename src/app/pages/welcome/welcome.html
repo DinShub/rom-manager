@@ -1,76 +1,73 @@
 <section class="welcome">
-  <p-card>
-    <ng-template #header>
+  <div hlmCard>
+    <div hlmCardHeader>
       <div class="welcome__header">
-        <i class="pi pi-database"></i>
+        <ng-icon name="lucideDatabase" />
         <h1>ROM Manager</h1>
-        <p-tag value="Lara · Purple" severity="secondary" />
+        <span hlmBadge variant="secondary">Lyra · Purple</span>
       </div>
-    </ng-template>
+    </div>
 
-    <p class="welcome__lead">
-      Welcome. Your library lives here — organize, tag and launch your ROM collection.
-    </p>
+    <div hlmCardContent>
+      <p class="welcome__lead">
+        Welcome. Your library lives here — organize, tag and launch your ROM collection.
+      </p>
 
-    <div class="welcome__shell">
-      @if (connected()) {
-        <div class="welcome__shell-row">
-          <p-tag value="Desktop shell connected" severity="success" icon="pi pi-check" />
-          @if (info(); as appInfo) {
-            <span class="welcome__shell-detail">
-              v{{ appInfo.version }} · Electron {{ appInfo.electronVersion }} ·
-              {{ appInfo.platform }}/{{ appInfo.arch }}
-            </span>
-          }
-        </div>
-
-        @if (selfTest(); as run) {
-          <div class="welcome__selftest">
-            <p-progressbar
-              [value]="run.percent() ?? 0"
-              [mode]="
-                run.percent() === undefined && !run.finished() ? 'indeterminate' : 'determinate'
-              "
-            />
-            <span class="welcome__shell-detail">
-              {{ run.progress()?.message ?? 'Starting…' }} — {{ run.status() }}
-            </span>
+      <div class="welcome__shell">
+        @if (connected()) {
+          <div class="welcome__shell-row">
+            <span hlmBadge variant="success"
+              ><ng-icon name="lucideCheck" />Desktop shell connected</span
+            >
+            @if (info(); as appInfo) {
+              <span class="welcome__shell-detail">
+                v{{ appInfo.version }} · Electron {{ appInfo.electronVersion }} ·
+                {{ appInfo.platform }}/{{ appInfo.arch }}
+              </span>
+            }
           </div>
+
+          @if (selfTest(); as run) {
+            <div class="welcome__selftest">
+              <hlm-progress
+                [value]="
+                  run.percent() === undefined && !run.finished() ? null : (run.percent() ?? 0)
+                "
+              >
+                <hlm-progress-indicator />
+              </hlm-progress>
+              <span class="welcome__shell-detail">
+                {{ run.progress()?.message ?? 'Starting…' }} — {{ run.status() }}
+              </span>
+            </div>
+          }
+        } @else {
+          <span hlmBadge variant="warn">
+            <ng-icon name="lucideTriangleAlert" />Running in a browser — desktop features
+            unavailable
+          </span>
         }
-      } @else {
-        <p-tag
-          value="Running in a browser — desktop features unavailable"
-          severity="warn"
-          icon="pi pi-exclamation-triangle"
-        />
+      </div>
+
+      @if (connected()) {
+        <app-library-panel />
       }
     </div>
 
-    @if (connected()) {
-      <app-library-panel />
-    }
-
-    <ng-template #footer>
+    <div hlmCardFooter class="welcome__footer">
       <div class="welcome__actions">
         @if (connected()) {
           @if (selfTest() && !selfTest()!.finished()) {
-            <p-button
-              label="Cancel"
-              icon="pi pi-times"
-              severity="secondary"
-              [outlined]="true"
-              (onClick)="cancelSelfTest()"
-            />
+            <button hlmBtn variant="outline" (click)="cancelSelfTest()">
+              <ng-icon name="lucideX" />Cancel
+            </button>
           } @else {
-            <p-button
-              label="Run IPC self-test"
-              icon="pi pi-bolt"
-              [outlined]="true"
-              (onClick)="runSelfTest()"
-            />
+            <button hlmBtn variant="outline" (click)="runSelfTest()">
+              <ng-icon name="lucideZap" />Run IPC self-test
+            </button>
           }
         }
       </div>
-    </ng-template>
-  </p-card>
+    </div>
+  </div>
 </section>

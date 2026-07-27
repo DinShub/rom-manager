@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { ProgressBarModule } from 'primeng/progressbar';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
 
 import { LibraryService } from '../../core/library/library.service';
 import { LibraryStore } from '../../core/library/library-store';
@@ -38,21 +39,22 @@ import { SystemList } from './system-list/system-list';
     AboutDialog,
     AddGames,
     BiosPanel,
-    ButtonModule,
     DetailsPane,
     ExportWizard,
     FirstRun,
     GameGrid,
     GlobalTasks,
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmProgressImports,
     NeedsAttention,
     NormalizeNames,
+    NgIcon,
     OrphanCleanup,
     PaneResizer,
-    ProgressBarModule,
     ScrapeBatch,
     SettingsDialog,
     SystemList,
-    TagModule,
   ],
   templateUrl: './browser.html',
   styleUrl: './browser.scss',

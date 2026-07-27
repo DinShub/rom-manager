@@ -1,204 +1,203 @@
 @if (game(); as game) {
   <span
-    [pTooltip]="
+    [hlmTooltip]="
       !configured()
         ? 'ScreenScraper credentials required'
         : !canScrape()
           ? 'This system has no ScreenScraper mapping'
           : ''
     "
-    tooltipPosition="top"
+    position="top"
   >
-    <p-button
-      label="Scrape"
-      icon="pi pi-cloud-download"
-      size="small"
-      severity="secondary"
-      [outlined]="true"
+    <button
+      hlmBtn
+      size="sm"
+      variant="outline"
       [disabled]="!configured() || !canScrape()"
-      (onClick)="show()"
-    />
+      (click)="show()"
+    >
+      <ng-icon name="lucideCloudDownload" />Scrape
+    </button>
   </span>
 
-  <p-dialog
-    [header]="'Scrape ' + game.basename"
-    [visible]="open()"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="phase() !== 'applying'"
-    [closable]="phase() !== 'applying'"
-    [style]="{ width: '36rem' }"
+  <hlm-dialog
+    [state]="open() ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    [closeOnOutsidePointerEvents]="phase() !== 'applying'"
+    [disableClose]="phase() === 'applying'"
   >
-    @switch (phase()) {
-      @case ('loading') {
-        <div class="scrape__center">
-          <i class="pi pi-spin pi-spinner"></i>
-          <span>Looking this game up on ScreenScraper…</span>
-        </div>
-      }
+    <hlm-dialog-content
+      *hlmDialogPortal
+      class="sm:!max-w-[36rem]"
+      [showCloseButton]="phase() !== 'applying'"
+    >
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Scrape {{ game.basename }}</h2>
+      </hlm-dialog-header>
 
-      @case ('applying') {
-        <div class="scrape__center">
-          <i class="pi pi-spin pi-spinner"></i>
-          <span>Downloading media and writing metadata…</span>
-        </div>
-      }
-
-      @case ('unsupported') {
-        <div class="scrape__center">
-          <i class="pi pi-info-circle"></i>
-          <span>{{ message() || 'This system cannot be scraped.' }}</span>
-        </div>
-      }
-
-      @case ('error') {
-        <div class="scrape__center scrape__error">
-          <i class="pi pi-exclamation-triangle"></i>
-          <span>{{ message() || 'Something went wrong.' }}</span>
-        </div>
-      }
-
-      @case ('done') {
-        <div class="scrape__center">
-          <i class="pi pi-check-circle scrape__ok"></i>
-          @if (result(); as result) {
-            <span>
-              @if (result.filled.length > 0) {
-                Filled {{ result.filled.length }}
-                field{{ result.filled.length === 1 ? '' : 's' }}
-              } @else {
-                No metadata to fill
-              }
-              @if (result.downloaded.length > 0) {
-                · downloaded {{ result.downloaded.length }}
-                media file{{ result.downloaded.length === 1 ? '' : 's' }}
-              }.
-            </span>
-          }
-        </div>
-      }
-
-      @case ('matched') {
-        <div class="scrape__body">
-          <div class="scrape__matched">
-            <span class="scrape__name">{{ match()?.gameName }}</span>
-            <p-tag
-              severity="success"
-              [value]="'matched by ' + (match()?.matchedVia ?? 'lookup')"
-            />
+      @switch (phase()) {
+        @case ('loading') {
+          <div class="scrape__center">
+            <ng-icon name="lucideLoaderCircle" class="animate-spin" />
+            <span>Looking this game up on ScreenScraper…</span>
           </div>
+        }
 
-          <div class="scrape__section">
-            <span class="scrape__heading">Media to download</span>
-            <div class="scrape__media">
-              @for (type of mediaChoices(); track type) {
-                <label class="scrape__check">
-                  <p-checkbox
-                    [binary]="true"
-                    [ngModel]="isSelected(type)"
-                    (ngModelChange)="toggle(type)"
-                  />
-                  <span>{{ type }}</span>
-                  @if (existing().has(type)) {
-                    <small class="scrape__on-disk">on disk</small>
-                  }
-                </label>
-              }
-            </div>
+        @case ('applying') {
+          <div class="scrape__center">
+            <ng-icon name="lucideLoaderCircle" class="animate-spin" />
+            <span>Downloading media and writing metadata…</span>
           </div>
+        }
 
-          <div class="scrape__section">
-            <span class="scrape__heading">Policy</span>
-            <p-selectbutton
-              [options]="modeOptions"
-              [ngModel]="mode()"
-              (ngModelChange)="mode.set($event)"
-              optionLabel="label"
-              optionValue="value"
-              [allowEmpty]="false"
-            />
-            <small class="scrape__hint">
-              @if (mode() === 'fill-gaps') {
-                Only empty fields and missing media are written; nothing you have is replaced.
-              } @else {
-                Overwrites scraped fields and re-downloads media — hand-edited fields stay protected.
-              }
-            </small>
+        @case ('unsupported') {
+          <div class="scrape__center">
+            <ng-icon name="lucideInfo" />
+            <span>{{ message() || 'This system cannot be scraped.' }}</span>
           </div>
-        </div>
-      }
+        }
 
-      @default {
-        <!-- unmatched: manual search and pick (7.18) -->
-        <div class="scrape__body">
-          <p class="scrape__miss">{{ message() || 'No match by hash or filename.' }}</p>
+        @case ('error') {
+          <div class="scrape__center scrape__error">
+            <ng-icon name="lucideTriangleAlert" />
+            <span>{{ message() || 'Something went wrong.' }}</span>
+          </div>
+        }
 
-          <div class="scrape__section">
-            <span class="scrape__heading">Search ScreenScraper</span>
-            <div class="scrape__search">
-              <input
-                pInputText
-                [ngModel]="searchTerm()"
-                (ngModelChange)="searchTerm.set($event)"
-                (keydown.enter)="runSearch()"
-                placeholder="Game title"
-              />
-              <p-button
-                label="Search"
-                icon="pi pi-search"
-                [loading]="searching()"
-                (onClick)="runSearch()"
-              />
-            </div>
-            @if (candidates().length > 0) {
-              <ul class="scrape__candidates">
-                @for (candidate of candidates(); track candidate.gameId) {
-                  <li>
-                    <span>{{ candidate.name }}</span>
-                    <p-button
-                      label="Use"
-                      size="small"
-                      [text]="true"
-                      (onClick)="apply(candidate.gameId)"
-                    />
-                  </li>
+        @case ('done') {
+          <div class="scrape__center">
+            <ng-icon name="lucideCircleCheck" class="scrape__ok" />
+            @if (result(); as result) {
+              <span>
+                @if (result.filled.length > 0) {
+                  Filled {{ result.filled.length }} field{{ result.filled.length === 1 ? '' : 's' }}
+                } @else {
+                  No metadata to fill
                 }
-              </ul>
+                @if (result.downloaded.length > 0) {
+                  · downloaded {{ result.downloaded.length }} media file{{
+                    result.downloaded.length === 1 ? '' : 's'
+                  }}
+                }
+                .
+              </span>
             }
           </div>
+        }
 
-          <div class="scrape__section">
-            <span class="scrape__heading">Media to download</span>
-            <div class="scrape__media">
-              @for (type of mediaChoices(); track type) {
-                <label class="scrape__check">
-                  <p-checkbox
-                    [binary]="true"
-                    [ngModel]="isSelected(type)"
-                    (ngModelChange)="toggle(type)"
-                  />
-                  <span>{{ type }}</span>
-                </label>
-              }
+        @case ('matched') {
+          <div class="scrape__body">
+            <div class="scrape__matched">
+              <span class="scrape__name">{{ match()?.gameName }}</span>
+              <span hlmBadge variant="success">{{
+                'matched by ' + (match()?.matchedVia ?? 'lookup')
+              }}</span>
+            </div>
+
+            <div class="scrape__section">
+              <span class="scrape__heading">Media to download</span>
+              <div class="scrape__media">
+                @for (type of mediaChoices(); track type) {
+                  <label class="scrape__check">
+                    <hlm-checkbox [ngModel]="isSelected(type)" (ngModelChange)="toggle(type)" />
+                    <span>{{ type }}</span>
+                    @if (existing().has(type)) {
+                      <small class="scrape__on-disk">on disk</small>
+                    }
+                  </label>
+                }
+              </div>
+            </div>
+
+            <div class="scrape__section">
+              <span class="scrape__heading">Policy</span>
+              <hlm-toggle-group
+                type="single"
+                [nullable]="false"
+                [ngModel]="mode()"
+                (ngModelChange)="mode.set($event)"
+              >
+                @for (option of modeOptions; track option.value) {
+                  <button hlmToggleGroupItem [value]="option.value">{{ option.label }}</button>
+                }
+              </hlm-toggle-group>
+              <small class="scrape__hint">
+                @if (mode() === 'fill-gaps') {
+                  Only empty fields and missing media are written; nothing you have is replaced.
+                } @else {
+                  Overwrites scraped fields and re-downloads media — hand-edited fields stay
+                  protected.
+                }
+              </small>
             </div>
           </div>
-        </div>
-      }
-    }
+        }
 
-    <ng-template #footer>
-      @switch (phase()) {
-        @case ('matched') {
-          <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="onVisible(false)" />
-          <p-button label="Scrape" icon="pi pi-check" (onClick)="apply()" />
-        }
-        @case ('done') {
-          <p-button label="Close" (onClick)="onVisible(false)" />
-        }
         @default {
-          <p-button label="Close" [text]="true" severity="secondary" (onClick)="onVisible(false)" />
+          <!-- unmatched: manual search and pick (7.18) -->
+          <div class="scrape__body">
+            <p class="scrape__miss">{{ message() || 'No match by hash or filename.' }}</p>
+
+            <div class="scrape__section">
+              <span class="scrape__heading">Search ScreenScraper</span>
+              <div class="scrape__search">
+                <input
+                  hlmInput
+                  [ngModel]="searchTerm()"
+                  (ngModelChange)="searchTerm.set($event)"
+                  (keydown.enter)="runSearch()"
+                  placeholder="Game title"
+                />
+                <button hlmBtn [disabled]="searching()" (click)="runSearch()">
+                  <ng-icon
+                    [name]="searching() ? 'lucideLoaderCircle' : 'lucideSearch'"
+                    [class.animate-spin]="searching()"
+                  />Search
+                </button>
+              </div>
+              @if (candidates().length > 0) {
+                <ul class="scrape__candidates">
+                  @for (candidate of candidates(); track candidate.gameId) {
+                    <li>
+                      <span>{{ candidate.name }}</span>
+                      <button hlmBtn size="sm" variant="ghost" (click)="apply(candidate.gameId)">
+                        Use
+                      </button>
+                    </li>
+                  }
+                </ul>
+              }
+            </div>
+
+            <div class="scrape__section">
+              <span class="scrape__heading">Media to download</span>
+              <div class="scrape__media">
+                @for (type of mediaChoices(); track type) {
+                  <label class="scrape__check">
+                    <hlm-checkbox [ngModel]="isSelected(type)" (ngModelChange)="toggle(type)" />
+                    <span>{{ type }}</span>
+                  </label>
+                }
+              </div>
+            </div>
+          </div>
         }
       }
-    </ng-template>
-  </p-dialog>
+
+      <hlm-dialog-footer>
+        @switch (phase()) {
+          @case ('matched') {
+            <button hlmBtn variant="ghost" (click)="onVisible(false)">Cancel</button>
+            <button hlmBtn (click)="apply()"><ng-icon name="lucideCheck" />Scrape</button>
+          }
+          @case ('done') {
+            <button hlmBtn (click)="onVisible(false)">Close</button>
+          }
+          @default {
+            <button hlmBtn variant="ghost" (click)="onVisible(false)">Close</button>
+          }
+        }
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

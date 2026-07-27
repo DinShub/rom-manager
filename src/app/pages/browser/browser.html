@@ -7,7 +7,7 @@
       aria-label="About ROM Manager"
       (click)="about.show()"
     >
-      <i class="pi pi-database"></i>
+      <ng-icon name="lucideDatabase" />
       <span>ROM Manager</span>
     </button>
     <app-about-dialog #about />
@@ -21,42 +21,27 @@
         @if (showProgressBar()) {
           <span class="browser__scan-label">Scanning…</span>
         } @else if (showSpinner()) {
-          <i class="pi pi-spin pi-spinner" title="Rescanning"></i>
+          <ng-icon name="lucideLoaderCircle" class="animate-spin" title="Rescanning" />
         } @else if (changeSummary(); as summary) {
-          <p-tag severity="info" [value]="summary" />
+          <span hlmBadge variant="info">{{ summary }}</span>
         } @else if (rescan()) {
-          <p-tag severity="secondary" value="Up to date" />
+          <span hlmBadge variant="secondary">Up to date</span>
         }
       </div>
 
       <div class="browser__actions">
         <app-global-tasks />
         @if (scanning()) {
-          <p-button
-            label="Cancel"
-            icon="pi pi-times"
-            size="small"
-            severity="secondary"
-            [outlined]="true"
-            (onClick)="cancel()"
-          />
+          <button hlmBtn size="sm" variant="outline" (click)="cancel()">
+            <ng-icon name="lucideX" />Cancel
+          </button>
         } @else {
-          <p-button
-            label="Rescan"
-            icon="pi pi-refresh"
-            size="small"
-            severity="secondary"
-            [outlined]="true"
-            (onClick)="runRescan()"
-          />
-          <p-button
-            label="Rebuild"
-            icon="pi pi-database"
-            size="small"
-            severity="secondary"
-            [text]="true"
-            (onClick)="rebuild()"
-          />
+          <button hlmBtn size="sm" variant="outline" (click)="runRescan()">
+            <ng-icon name="lucideRefreshCw" />Rescan
+          </button>
+          <button hlmBtn size="sm" variant="ghost" (click)="rebuild()">
+            <ng-icon name="lucideDatabase" />Rebuild
+          </button>
         }
         <app-add-games />
         <app-scrape-batch />
@@ -71,11 +56,12 @@
   </header>
 
   @if (showProgressBar()) {
-    <p-progressbar
+    <hlm-progress
       class="browser__progress"
-      [mode]="scanRun()?.percent() === undefined ? 'indeterminate' : 'determinate'"
-      [value]="scanRun()?.percent() ?? 0"
-    />
+      [value]="scanRun()?.percent() === undefined ? null : (scanRun()?.percent() ?? 0)"
+    >
+      <hlm-progress-indicator />
+    </hlm-progress>
   }
 
   @if (!hasLibrary()) {

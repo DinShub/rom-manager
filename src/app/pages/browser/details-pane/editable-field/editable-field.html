@@ -30,10 +30,10 @@
         [attr.aria-label]="'Save ' + label()"
         (click)="save()"
       >
-        <i class="pi pi-check"></i>
+        <ng-icon name="lucideCheck" />
       </button>
       <button type="button" class="edit__btn" aria-label="Cancel" (click)="cancel()">
-        <i class="pi pi-times"></i>
+        <ng-icon name="lucideX" />
       </button>
     </div>
   </div>
@@ -55,7 +55,7 @@
       <span class="value__text">{{ shown() }}</span>
     }
     @if (!disabled()) {
-      <i class="pi pi-pencil value__pencil" aria-hidden="true"></i>
+      <ng-icon name="lucidePencil" class="value__pencil" aria-hidden="true" />
     }
   </button>
 }

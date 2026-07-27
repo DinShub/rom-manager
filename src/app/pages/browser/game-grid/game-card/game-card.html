@@ -16,20 +16,24 @@
   @if (artUrl() === undefined || broken()) {
     <!-- Reads as a hole in the wall of covers, which is the point (§4.2). -->
     <div class="card__placeholder" aria-hidden="true">
-      <i class="pi pi-image"></i>
+      <ng-icon name="lucideImage" />
       <span>{{ artType() }}</span>
     </div>
   }
 
   <div class="card__flags">
     @if (favorite()) {
-      <i class="pi pi-star-fill card__flag card__flag--favorite" title="Favorite"></i>
+      <ng-icon
+        name="lucideStar"
+        class="card__flag card__flag--favorite fill-current"
+        title="Favorite"
+      />
     }
     @if (hidden()) {
-      <i class="pi pi-eye-slash card__flag" title="Hidden"></i>
+      <ng-icon name="lucideEyeOff" class="card__flag" title="Hidden" />
     }
     @if (stale()) {
-      <i class="pi pi-exclamation-circle card__flag card__flag--stale" title="Out of date"></i>
+      <ng-icon name="lucideCircleAlert" class="card__flag card__flag--stale" title="Out of date" />
     }
   </div>
 </div>

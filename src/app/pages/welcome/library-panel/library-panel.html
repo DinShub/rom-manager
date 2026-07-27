@@ -2,7 +2,9 @@
   <header class="library__header">
     <h2>Library</h2>
     @if (library.libraryRoot(); as root) {
-      <p-tag [value]="rootLabel() ?? root" severity="secondary" icon="pi pi-folder-open" />
+      <span hlmBadge variant="secondary"
+        ><ng-icon name="lucideFolderOpen" />{{ rootLabel() ?? root }}</span
+      >
     }
   </header>
 
@@ -10,7 +12,7 @@
     <p class="library__path" [title]="root">{{ root }}</p>
     @if (created().length > 0) {
       <p class="library__note">
-        <i class="pi pi-info-circle"></i>
+        <ng-icon name="lucideInfo" />
         Created {{ created().join(' and ') }} in your library folder.
       </p>
     }
@@ -23,36 +25,25 @@
   }
 
   <div class="library__actions">
-    <p-button
-      [label]="library.libraryRoot() ? 'Change folder…' : 'Choose library folder…'"
-      icon="pi pi-folder-open"
-      [loading]="library.opening()"
-      (onClick)="library.chooseRoot()"
-    />
+    <button hlmBtn [disabled]="library.opening()" (click)="library.chooseRoot()">
+      <ng-icon
+        [name]="library.opening() ? 'lucideLoaderCircle' : 'lucideFolderOpen'"
+        [class.animate-spin]="library.opening()"
+      />
+      {{ library.libraryRoot() ? 'Change folder…' : 'Choose library folder…' }}
+    </button>
     @if (library.libraryRoot()) {
       @if (library.scanning()) {
-        <p-button
-          label="Cancel scan"
-          icon="pi pi-times"
-          severity="secondary"
-          [outlined]="true"
-          (onClick)="library.cancelScan()"
-        />
+        <button hlmBtn variant="outline" (click)="library.cancelScan()">
+          <ng-icon name="lucideX" />Cancel scan
+        </button>
       } @else {
-        <p-button
-          label="Rescan"
-          icon="pi pi-refresh"
-          severity="secondary"
-          [outlined]="true"
-          (onClick)="library.rescan()"
-        />
-        <p-button
-          label="Rebuild index"
-          icon="pi pi-database"
-          severity="secondary"
-          [text]="true"
-          (onClick)="library.rebuild()"
-        />
+        <button hlmBtn variant="outline" (click)="library.rescan()">
+          <ng-icon name="lucideRefreshCw" />Rescan
+        </button>
+        <button hlmBtn variant="ghost" (click)="library.rebuild()">
+          <ng-icon name="lucideDatabase" />Rebuild index
+        </button>
       }
     }
   </div>
@@ -62,14 +53,13 @@
     @if (!run.finished()) {
       <div class="library__progress">
         @if (library.firstScan()) {
-          <p-progressbar
-            [value]="run.percent() ?? 0"
-            [mode]="run.percent() === undefined ? 'indeterminate' : 'determinate'"
-          />
+          <hlm-progress [value]="run.percent() === undefined ? null : (run.percent() ?? 0)">
+            <hlm-progress-indicator />
+          </hlm-progress>
         }
         <span class="library__muted">
           @if (!library.firstScan()) {
-            <i class="pi pi-spin pi-spinner"></i>
+            <ng-icon name="lucideLoaderCircle" class="animate-spin" />
           }
           {{ run.progress()?.message ?? 'Starting scan…' }}
         </span>
@@ -81,21 +71,21 @@
 
   @if (store.loaded()) {
     <div class="library__summary">
-      <p-tag [value]="store.systems().length + ' systems'" severity="success" icon="pi pi-server" />
-      <p-tag [value]="store.gameCount() + ' games'" severity="info" icon="pi pi-play" />
+      <span hlmBadge variant="success"
+        ><ng-icon name="lucideServer" />{{ store.systems().length }} systems</span
+      >
+      <span hlmBadge variant="info"
+        ><ng-icon name="lucidePlay" />{{ store.gameCount() }} games</span
+      >
       @if (store.orphanMedia().length > 0) {
-        <p-tag
-          [value]="store.orphanMedia().length + ' orphan media'"
-          severity="warn"
-          icon="pi pi-unlink"
-        />
+        <span hlmBadge variant="warn"
+          ><ng-icon name="lucideUnlink" />{{ store.orphanMedia().length }} orphan media</span
+        >
       }
       @if (store.warnings().length > 0) {
-        <p-tag
-          [value]="store.warnings().length + ' warnings'"
-          severity="warn"
-          icon="pi pi-exclamation-triangle"
-        />
+        <span hlmBadge variant="warn"
+          ><ng-icon name="lucideTriangleAlert" />{{ store.warnings().length }} warnings</span
+        >
       }
       @if (scannedAt(); as stamp) {
         <span class="library__muted">indexed {{ stamp }}</span>
@@ -105,11 +95,7 @@
     <!-- Task 3.7 — what the last rescan actually changed. -->
     @if (library.lastRescan(); as report) {
       <p class="library__muted" [class.library__changed]="report.summary.changed">
-        <i
-          class="pi"
-          [class.pi-check]="!report.summary.changed"
-          [class.pi-sync]="report.summary.changed"
-        ></i>
+        <ng-icon [name]="report.summary.changed ? 'lucideRefreshCw' : 'lucideCheck'" />
         {{ report.description }} · {{ report.outcome }} in {{ report.durationMs }} ms
       </p>
     }
@@ -127,17 +113,17 @@
               {{ system.displayName }}
             </button>
             <span class="library__muted">{{ system.gameCount }}</span>
-            <p-button
-              icon="pi pi-refresh"
-              severity="secondary"
-              [text]="true"
-              [rounded]="true"
-              size="small"
+            <button
+              hlmBtn
+              size="icon-sm"
+              variant="ghost"
               [disabled]="library.scanning()"
-              ariaLabel="Rescan this system"
+              aria-label="Rescan this system"
               title="Rescan this system"
-              (onClick)="library.rescanSystem(system.key)"
-            />
+              (click)="library.rescanSystem(system.key)"
+            >
+              <ng-icon name="lucideRefreshCw" />
+            </button>
           </li>
         }
       </ul>
@@ -175,7 +161,7 @@
       }
       @for (warning of store.warnings(); track $index) {
         <li class="library__warning">
-          <i class="pi pi-exclamation-triangle"></i> {{ warning.message }}
+          <ng-icon name="lucideTriangleAlert" /> {{ warning.message }}
         </li>
       }
     </ul>
@@ -196,15 +182,15 @@
               >
                 {{ recent }}
               </button>
-              <p-button
-                icon="pi pi-times"
-                severity="secondary"
-                [text]="true"
-                [rounded]="true"
-                size="small"
-                ariaLabel="Forget this library"
-                (onClick)="library.forgetRoot(recent)"
-              />
+              <button
+                hlmBtn
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Forget this library"
+                (click)="library.forgetRoot(recent)"
+              >
+                <ng-icon name="lucideX" />
+              </button>
             </li>
           }
         }

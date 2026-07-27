@@ -7,12 +7,12 @@
             @if (heroUrl(); as url) {
               <video class="details__media" [src]="url" controls preload="metadata"></video>
             } @else {
-              <div class="details__novideo"><i class="pi pi-video"></i></div>
+              <div class="details__novideo"><ng-icon name="lucideVideo" /></div>
             }
           }
           @case ('document') {
             <button type="button" class="details__manual" (click)="openActive()">
-              <i class="pi pi-file-pdf"></i>
+              <ng-icon name="lucideFileText" />
               <span>Open {{ slot.label }}</span>
             </button>
           }
@@ -20,13 +20,13 @@
             @if (heroUrl(); as url) {
               <img class="details__media" [src]="url" [alt]="title()" decoding="async" />
             } @else {
-              <div class="details__noart"><i class="pi pi-image"></i></div>
+              <div class="details__noart"><ng-icon name="lucideImage" /></div>
             }
           }
         }
       } @else {
         <div class="details__noart">
-          <i class="pi pi-image"></i>
+          <ng-icon name="lucideImage" />
           <span>No media</span>
         </div>
       }
@@ -47,12 +47,15 @@
             @if (slot.kind === 'image' && thumbUrl(slot); as url) {
               <img [src]="url" [alt]="slot.label" loading="lazy" decoding="async" />
             } @else {
-              <i
-                class="pi"
-                [class.pi-video]="slot.kind === 'video'"
-                [class.pi-file-pdf]="slot.kind === 'document'"
-                [class.pi-image]="slot.kind === 'image'"
-              ></i>
+              <ng-icon
+                [name]="
+                  slot.kind === 'video'
+                    ? 'lucideVideo'
+                    : slot.kind === 'document'
+                      ? 'lucideFileText'
+                      : 'lucideImage'
+                "
+              />
             }
           </button>
         }
@@ -63,33 +66,28 @@
       <!-- Artwork management (§8.3, tasks 6.5–6.6). -->
       <div class="details__media-actions">
         @if (activeSlot(); as slot) {
-          <p-button
-            size="small"
-            [text]="true"
-            icon="pi pi-upload"
-            [label]="'Replace ' + slot.label.toLowerCase()"
-            (onClick)="replaceActive()"
-          />
-          <p-button
-            size="small"
-            [text]="true"
-            severity="danger"
-            icon="pi pi-trash"
-            label="Delete"
-            (onClick)="deleteActive()"
-          />
+          <button hlmBtn size="sm" variant="ghost" (click)="replaceActive()">
+            <ng-icon name="lucideUpload" />Replace {{ slot.label.toLowerCase() }}
+          </button>
+          <button hlmBtn size="sm" variant="destructive" (click)="deleteActive()">
+            <ng-icon name="lucideTrash2" />Delete
+          </button>
         }
         @if (addableTypes().length > 0) {
-          <p-select
+          <hlm-select
             class="details__add-media"
-            [options]="addableTypes()"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="Add artwork…"
-            appendTo="body"
             [ngModel]="null"
             (ngModelChange)="addMedia($event)"
-          />
+          >
+            <hlm-select-trigger class="w-full">
+              <hlm-select-value placeholder="Add artwork…" />
+            </hlm-select-trigger>
+            <hlm-select-content *hlmSelectPortal>
+              @for (option of addableTypes(); track option.value) {
+                <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+              }
+            </hlm-select-content>
+          </hlm-select>
         }
       </div>
     }
@@ -97,8 +95,10 @@
     <div class="details__body">
       @if (canUndo()) {
         <div class="details__undo" role="status">
-          <span class="details__undo-text"><i class="pi pi-check-circle"></i> Change saved</span>
-          <p-button size="small" [text]="true" icon="pi pi-undo" label="Undo" (onClick)="undo()" />
+          <span class="details__undo-text"><ng-icon name="lucideCircleCheck" /> Change saved</span>
+          <button hlmBtn size="sm" variant="ghost" (click)="undo()">
+            <ng-icon name="lucideUndo2" />Undo
+          </button>
         </div>
       }
 
@@ -117,16 +117,49 @@
           (commit)="commitField('name', $event)"
         />
         @if (writable()) {
-          <p-button
+          <button
+            hlmBtn
             class="details__normalize"
-            size="small"
-            [text]="true"
-            [rounded]="true"
-            icon="pi pi-eraser"
-            ariaLabel="Normalize name"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Normalize name"
             [attr.title]="'Normalize name — strip region, revision and dump tags'"
-            (onClick)="normalizeName()"
-          />
+            (click)="normalizeName()"
+          >
+            <ng-icon name="lucideEraser" />
+          </button>
+          <button
+            hlmBtn
+            class="details__manage-btn"
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Manage ROM"
+            [attr.title]="'Manage ROM — rename, move, reveal or delete'"
+            [hlmDropdownMenuTrigger]="manageMenu"
+          >
+            <ng-icon name="lucideEllipsisVertical" />
+          </button>
+          <ng-template #manageMenu>
+            <hlm-dropdown-menu>
+              <button hlmDropdownMenuItem (click)="romManage()?.openRename()">
+                <ng-icon name="lucidePencil" />Rename
+              </button>
+              <button
+                hlmDropdownMenuItem
+                [disabled]="(romManage()?.otherSystems()?.length ?? 0) === 0"
+                (click)="romManage()?.openMove()"
+              >
+                <ng-icon name="lucideArrowRightLeft" />Move
+              </button>
+              <button hlmDropdownMenuItem (click)="romManage()?.reveal()">
+                <ng-icon name="lucideFolderOpen" />Reveal
+              </button>
+              <hlm-dropdown-menu-separator />
+              <button hlmDropdownMenuItem variant="destructive" (click)="romManage()?.openDelete()">
+                <ng-icon name="lucideTrash2" />Delete ROM
+              </button>
+            </hlm-dropdown-menu>
+          </ng-template>
         }
       </header>
 
@@ -137,44 +170,47 @@
 
       @if (writable()) {
         <div class="details__flags" role="group" aria-label="Flags">
-          <p-button
-            size="small"
-            [severity]="favorite() ? 'warn' : 'secondary'"
-            [outlined]="!favorite()"
-            icon="pi pi-star-fill"
-            label="Favorite"
+          <button
+            hlmBtn
+            size="sm"
+            [variant]="favorite() ? 'secondary' : 'outline'"
             [attr.aria-pressed]="favorite()"
-            (onClick)="toggleFlag('favorite')"
-          />
-          <p-button
-            size="small"
-            [severity]="hidden() ? 'contrast' : 'secondary'"
-            [outlined]="!hidden()"
-            icon="pi pi-eye-slash"
-            label="Hidden"
+            (click)="toggleFlag('favorite')"
+          >
+            <ng-icon name="lucideStar" [class]="favorite() ? 'fill-current text-amber-400' : ''" />
+            Favorite
+          </button>
+          <button
+            hlmBtn
+            size="sm"
+            [variant]="hidden() ? 'secondary' : 'outline'"
             [attr.aria-pressed]="hidden()"
-            (onClick)="toggleFlag('hidden')"
-          />
-          <p-button
-            size="small"
-            [severity]="kidgame() ? 'success' : 'secondary'"
-            [outlined]="!kidgame()"
-            icon="pi pi-shield"
-            label="Kids"
+            (click)="toggleFlag('hidden')"
+          >
+            <ng-icon name="lucideEyeOff" />Hidden
+          </button>
+          <button
+            hlmBtn
+            size="sm"
+            [variant]="kidgame() ? 'secondary' : 'outline'"
             [attr.aria-pressed]="kidgame()"
-            (onClick)="toggleFlag('kidgame')"
-          />
+            (click)="toggleFlag('kidgame')"
+          >
+            <ng-icon name="lucideShield" [class]="kidgame() ? 'text-green-500' : ''" />Kids
+          </button>
         </div>
       } @else if (favorite() || hidden() || kidgame()) {
         <div class="details__flags">
           @if (favorite()) {
-            <p-tag severity="warn" icon="pi pi-star-fill" value="Favorite" />
+            <span hlmBadge variant="warn"
+              ><ng-icon name="lucideStar" class="fill-current" />Favorite</span
+            >
           }
           @if (hidden()) {
-            <p-tag severity="secondary" icon="pi pi-eye-slash" value="Hidden" />
+            <span hlmBadge variant="secondary"><ng-icon name="lucideEyeOff" />Hidden</span>
           }
           @if (kidgame()) {
-            <p-tag severity="success" icon="pi pi-shield" value="Kids" />
+            <span hlmBadge variant="success"><ng-icon name="lucideShield" />Kids</span>
           }
         </div>
       }
@@ -191,6 +227,7 @@
           [class.details__rating--editable]="writable()"
         >
           @for (star of [0, 1, 2, 3, 4]; track star) {
+            @let s = stars();
             @if (writable()) {
               <button
                 type="button"
@@ -198,22 +235,16 @@
                 [attr.aria-label]="star + 1 + (star === 0 ? ' star' : ' stars')"
                 (click)="setRating(star)"
               >
-                <i
-                  class="pi"
-                  [class.pi-star-fill]="stars() && star < stars()!.full"
-                  [class.pi-star-half-fill]="stars() && star === stars()!.full && stars()!.half"
-                  [class.pi-star]="
-                    !stars() || star > stars()!.full || (star === stars()!.full && !stars()!.half)
-                  "
-                ></i>
+                <ng-icon
+                  [name]="s && star === s.full && s.half ? 'lucideStarHalf' : 'lucideStar'"
+                  [class.fill-current]="!!s && (star < s.full || (star === s.full && s.half))"
+                />
               </button>
             } @else {
-              <i
-                class="pi"
-                [class.pi-star-fill]="star < stars()!.full"
-                [class.pi-star-half-fill]="star === stars()!.full && stars()!.half"
-                [class.pi-star]="star > stars()!.full || (star === stars()!.full && !stars()!.half)"
-              ></i>
+              <ng-icon
+                [name]="s!.half && star === s!.full ? 'lucideStarHalf' : 'lucideStar'"
+                [class.fill-current]="star < s!.full || (star === s!.full && s!.half)"
+              />
             }
           }
           @if (writable() && stars() !== undefined) {
@@ -224,7 +255,7 @@
               title="Clear rating"
               (click)="clearRating()"
             >
-              <i class="pi pi-times"></i>
+              <ng-icon name="lucideX" />
             </button>
           }
         </div>
@@ -232,17 +263,30 @@
 
       @if (writable() || descValue().trim() !== '') {
         <section class="details__section details__section--desc">
-          <h3>Description</h3>
-          <app-editable-field
-            variant="block"
-            field="desc"
-            label="Description"
-            kind="multiline"
-            [value]="descValue()"
-            placeholder="Add a description"
-            [disabled]="!writable()"
-            (commit)="commitField('desc', $event)"
-          />
+          <button
+            type="button"
+            class="details__section-toggle"
+            [attr.aria-expanded]="!descCollapsed()"
+            (click)="toggleDesc()"
+          >
+            <h3>Description</h3>
+            <ng-icon
+              class="details__section-chevron"
+              [name]="descCollapsed() ? 'lucideChevronRight' : 'lucideChevronDown'"
+            />
+          </button>
+          @if (!descCollapsed()) {
+            <app-editable-field
+              variant="block"
+              field="desc"
+              label="Description"
+              kind="multiline"
+              [value]="descValue()"
+              placeholder="Add a description"
+              [disabled]="!writable()"
+              (commit)="commitField('desc', $event)"
+            />
+          }
         </section>
       }
 
@@ -297,13 +341,13 @@
         </div>
       }
 
-      <!-- ROM file operations: rename, move, reveal, delete (§8.4). -->
+      <!-- ROM file operations (§8.4): the header Manage menu opens these dialogs. -->
       <app-rom-manage />
     </div>
   </div>
 } @else {
   <div class="details__empty">
-    <i class="pi pi-arrow-left"></i>
+    <ng-icon name="lucideArrowLeft" />
     <p>Select a game to see its artwork and details.</p>
   </div>
 }

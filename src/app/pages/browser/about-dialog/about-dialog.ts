@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
 
 import type { PortableMode } from '../../../../shared/app/portable';
 import type { AppInfo } from '../../../../shared/ipc/contract';
@@ -17,7 +18,7 @@ import { IpcService } from '../../../core/ipc/ipc.service';
  */
 @Component({
   selector: 'app-about-dialog',
-  imports: [ButtonModule, DialogModule],
+  imports: [HlmButtonImports, HlmDialogImports, NgIcon],
   templateUrl: './about-dialog.html',
   styleUrl: './about-dialog.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

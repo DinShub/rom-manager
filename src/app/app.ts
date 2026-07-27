@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
-import { ConfirmDialogModule } from 'primeng/confirmdialog';
-import { ToastModule } from 'primeng/toast';
+import { HlmToasterImports } from '@spartan-ng/helm/sonner';
 
+import { ConfirmHost } from './core/ui/confirm-host';
 import { AppErrorService } from './core/ipc/app-error.service';
 
 @Component({
   selector: 'app-root',
-  imports: [ConfirmDialogModule, RouterOutlet, ToastModule],
+  imports: [HlmToasterImports, ConfirmHost, RouterOutlet],
   templateUrl: './app.html',
   styleUrl: './app.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

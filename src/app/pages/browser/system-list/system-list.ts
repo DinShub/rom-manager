@@ -7,8 +7,8 @@ import {
   output,
   viewChildren,
 } from '@angular/core';
-import { BadgeModule } from 'primeng/badge';
-import { ButtonModule } from 'primeng/button';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 
 import type { IndexedGame } from '../../../../shared/library/library-index';
 import type { SystemEntry } from '../../../../shared/library/model';
@@ -25,7 +25,7 @@ import { LibraryStore } from '../../../core/library/library-store';
  */
 @Component({
   selector: 'app-system-list',
-  imports: [BadgeModule, ButtonModule],
+  imports: [HlmBadgeImports, NgIcon],
   templateUrl: './system-list.html',
   styleUrl: './system-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

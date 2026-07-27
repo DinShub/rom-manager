@@ -1,85 +1,83 @@
 @if (available() && configured() && count() > 0) {
-  <p-button
-    [label]="'Needs attention (' + count() + ')'"
-    icon="pi pi-flag"
-    size="small"
-    severity="warn"
-    [text]="true"
-    (onClick)="show()"
-  />
+  <button hlmBtn size="sm" variant="ghost" (click)="show()">
+    <ng-icon name="lucideFlag" />Needs attention ({{ count() }})
+  </button>
 
-  <p-dialog
-    header="Needs attention"
-    [visible]="open()"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="true"
-    [style]="{ width: '38rem' }"
+  <hlm-dialog
+    [state]="open() ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    closeOnOutsidePointerEvents
   >
-    <p class="attention__intro">
-      These games could not be matched automatically. Search ScreenScraper and pick the right game;
-      a match fills its metadata and artwork and clears it from this list.
-    </p>
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[38rem]">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Needs attention</h2>
+      </hlm-dialog-header>
 
-    <ul class="attention__list">
-      @for (game of unmatched(); track keyOf(game)) {
-        <li class="attention__row">
-          <div class="attention__game">
-            <span class="attention__name">{{ game.basename }}</span>
-            <span class="attention__system">{{ game.system }}</span>
-            @if (activeKey() !== keyOf(game)) {
-              <p-button
-                label="Search"
-                icon="pi pi-search"
-                size="small"
-                [text]="true"
-                (onClick)="openRow(game)"
-              />
-            }
-          </div>
+      <p class="attention__intro">
+        These games could not be matched automatically. Search ScreenScraper and pick the right
+        game; a match fills its metadata and artwork and clears it from this list.
+      </p>
 
-          @if (activeKey() === keyOf(game)) {
-            <div class="attention__search">
-              <input
-                pInputText
-                [ngModel]="term()"
-                (ngModelChange)="term.set($event)"
-                (keydown.enter)="search(game)"
-                placeholder="Game title"
-              />
-              <p-button
-                label="Search"
-                icon="pi pi-search"
-                size="small"
-                [loading]="searching()"
-                (onClick)="search(game)"
-              />
+      <ul class="attention__list">
+        @for (game of unmatched(); track keyOf(game)) {
+          <li class="attention__row">
+            <div class="attention__game">
+              <span class="attention__name">{{ game.basename }}</span>
+              <span class="attention__system">{{ game.system }}</span>
+              @if (activeKey() !== keyOf(game)) {
+                <button hlmBtn size="sm" variant="ghost" (click)="openRow(game)">
+                  <ng-icon name="lucideSearch" />Search
+                </button>
+              }
             </div>
-            @if (candidates().length > 0) {
-              <ul class="attention__candidates">
-                @for (candidate of candidates(); track candidate.gameId) {
-                  <li>
-                    <span>{{ candidate.name }}</span>
-                    <p-button
-                      label="Use"
-                      size="small"
-                      [text]="true"
-                      [loading]="applyingKey() === keyOf(game)"
-                      (onClick)="use(game, candidate)"
-                    />
-                  </li>
-                }
-              </ul>
-            } @else if (!searching()) {
-              <small class="attention__none">Enter a title and search.</small>
-            }
-          }
-        </li>
-      }
-    </ul>
 
-    <ng-template #footer>
-      <p-button label="Close" (onClick)="onVisible(false)" />
-    </ng-template>
-  </p-dialog>
+            @if (activeKey() === keyOf(game)) {
+              <div class="attention__search">
+                <input
+                  hlmInput
+                  [ngModel]="term()"
+                  (ngModelChange)="term.set($event)"
+                  (keydown.enter)="search(game)"
+                  placeholder="Game title"
+                />
+                <button hlmBtn size="sm" [disabled]="searching()" (click)="search(game)">
+                  <ng-icon
+                    [name]="searching() ? 'lucideLoaderCircle' : 'lucideSearch'"
+                    [class.animate-spin]="searching()"
+                  />Search
+                </button>
+              </div>
+              @if (candidates().length > 0) {
+                <ul class="attention__candidates">
+                  @for (candidate of candidates(); track candidate.gameId) {
+                    <li>
+                      <span>{{ candidate.name }}</span>
+                      <button
+                        hlmBtn
+                        size="sm"
+                        variant="ghost"
+                        [disabled]="applyingKey() === keyOf(game)"
+                        (click)="use(game, candidate)"
+                      >
+                        @if (applyingKey() === keyOf(game)) {
+                          <ng-icon name="lucideLoaderCircle" class="animate-spin" />
+                        }
+                        Use
+                      </button>
+                    </li>
+                  }
+                </ul>
+              } @else if (!searching()) {
+                <small class="attention__none">Enter a title and search.</small>
+              }
+            }
+          </li>
+        }
+      </ul>
+
+      <hlm-dialog-footer>
+        <button hlmBtn (click)="onVisible(false)">Close</button>
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

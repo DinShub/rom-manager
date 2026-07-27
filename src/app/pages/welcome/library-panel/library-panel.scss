@@ -4,7 +4,7 @@
   gap: 0.75rem;
   margin-top: 1.5rem;
   padding-top: 1.5rem;
-  border-top: 1px solid var(--p-content-border-color);
+  border-top: 1px solid var(--border);
 }
 
 .library__header {
@@ -30,7 +30,7 @@
 .library__muted {
   margin: 0;
   font-size: 0.8125rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .library__actions {
@@ -67,11 +67,11 @@
     justify-content: space-between;
     gap: 0.5rem;
     padding: 0.25rem 0.5rem;
-    border-radius: var(--p-border-radius-sm);
+    border-radius: calc(var(--radius) - 2px);
     font-size: 0.875rem;
 
     &:hover {
-      background: var(--p-content-hover-background);
+      background: var(--accent);
     }
   }
 }
@@ -95,22 +95,22 @@ button.library__system-name {
 }
 
 .library__system--selected {
-  background: var(--p-content-hover-background);
+  background: var(--accent);
 
   .library__system-name {
-    color: var(--p-primary-color);
+    color: var(--primary);
   }
 }
 
 .library__changed {
-  color: var(--p-primary-color);
+  color: var(--primary);
 }
 
 .library__notes {
   margin: 0;
   padding-left: 1.125rem;
   font-size: 0.8125rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 
   li {
     margin-bottom: 0.25rem;
@@ -118,7 +118,7 @@ button.library__system-name {
 }
 
 .library__warning {
-  color: var(--p-orange-400, #fb923c);
+  color: #fb923c;
 }
 
 .library__recents {
@@ -126,7 +126,7 @@ button.library__system-name {
     margin: 0 0 0.375rem;
     font-size: 0.875rem;
     font-weight: 600;
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
   }
 
   ul {
@@ -148,7 +148,7 @@ button.library__system-name {
   padding: 0.25rem 0;
   border: 0;
   background: none;
-  color: var(--p-primary-color);
+  color: var(--primary);
   font: inherit;
   font-size: 0.8125rem;
   text-align: left;

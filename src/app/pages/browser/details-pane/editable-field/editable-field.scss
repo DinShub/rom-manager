@@ -13,7 +13,7 @@
   margin: -0.15rem -0.3rem;
   padding: 0.15rem 0.3rem;
   border: 1px solid transparent;
-  border-radius: var(--p-border-radius-sm, 6px);
+  border-radius: calc(var(--radius) - 2px);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -21,8 +21,8 @@
   cursor: text;
 
   &:not(:disabled):hover {
-    border-color: var(--p-content-border-color);
-    background: var(--p-surface-800, rgb(255 255 255 / 4%));
+    border-color: var(--border);
+    background: var(--card, rgb(255 255 255 / 4%));
   }
 
   &:disabled {
@@ -36,7 +36,7 @@
 }
 
 .value__hint {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-style: italic;
   opacity: 0.75;
 }
@@ -45,7 +45,7 @@
   flex-shrink: 0;
   font-size: 0.7rem;
   opacity: 0;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   transition: opacity 0.12s ease;
 }
 
@@ -86,19 +86,19 @@
   flex: 1 1 auto;
   min-width: 0;
   padding: 0.3rem 0.45rem;
-  border: 1px solid var(--p-primary-color);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: var(--p-surface-900, rgb(0 0 0 / 25%));
-  color: var(--p-text-color);
+  border: 1px solid var(--primary);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background, rgb(0 0 0 / 25%));
+  color: var(--foreground);
   font: inherit;
 
   &:focus {
     outline: none;
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--p-primary-color) 35%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent);
   }
 
   &[aria-invalid='true'] {
-    border-color: var(--p-red-400, #f87171);
+    border-color: var(--destructive, #f87171);
   }
 }
 
@@ -122,24 +122,24 @@
   width: 1.9rem;
   height: 1.9rem;
   padding: 0;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: var(--p-surface-800, rgb(255 255 255 / 5%));
-  color: var(--p-text-color);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--card, rgb(255 255 255 / 5%));
+  color: var(--foreground);
   cursor: pointer;
 
   &:hover {
-    border-color: var(--p-primary-color);
+    border-color: var(--primary);
   }
 }
 
 .edit__btn--save {
-  color: var(--p-primary-color);
-  border-color: color-mix(in srgb, var(--p-primary-color) 55%, transparent);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
 }
 
 .edit__error {
   margin: 0.3rem 0 0;
-  color: var(--p-red-400, #f87171);
+  color: var(--destructive, #f87171);
   font-size: 0.75rem;
 }

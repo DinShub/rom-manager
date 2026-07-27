@@ -11,7 +11,7 @@
   font-size: 0.72rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .export__group {
@@ -36,11 +36,11 @@
   flex-direction: column;
   gap: 0.1rem;
   font-size: 0.9rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
   line-height: 1.3;
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     font-size: 0.78rem;
   }
 }
@@ -63,7 +63,7 @@
   font-size: 0.72rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .export__select {
@@ -82,13 +82,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.85rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
   font-variant-numeric: tabular-nums;
 }
 
 .export__destination-empty {
   font-size: 0.85rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-style: italic;
 }
 
@@ -99,17 +99,17 @@
   gap: 0.5rem 0.75rem;
   margin: 0.5rem 0 0;
   padding-top: 0.85rem;
-  border-top: 1px solid var(--p-content-border-color);
+  border-top: 1px solid var(--border);
   font-size: 0.85rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
 
   &--empty {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
   }
 }
 
 .export__preview-bytes {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
@@ -120,7 +120,7 @@
   margin-top: 0.85rem;
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     font-size: 0.82rem;
   }
 }
@@ -131,12 +131,12 @@
   gap: 0.65rem;
   margin-top: 0.85rem;
   padding: 0.65rem 0.8rem;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: var(--p-surface-900, rgb(0 0 0 / 20%));
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background, rgb(0 0 0 / 20%));
 
-  .pi-check-circle {
-    color: var(--p-green-400, #4ade80);
+  ng-icon {
+    color: var(--color-green-400, #4ade80);
     font-size: 1.35rem;
   }
 
@@ -151,7 +151,7 @@
   }
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     font-size: 0.82rem;
   }
 }
@@ -162,7 +162,7 @@
   gap: 0.4rem;
   margin: 0.85rem 0 0;
   font-size: 0.85rem;
-  color: var(--p-red-400, #f87171);
+  color: var(--destructive, #f87171);
 }
 
 // The format switch reads as two side-by-side choices, not a stacked list.
@@ -189,7 +189,7 @@
 
 .export__slot-label {
   font-size: 0.82rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .export__preflight {
@@ -205,17 +205,17 @@
   gap: 0.45rem;
   margin: 0;
   font-size: 0.82rem;
-  color: var(--p-text-color);
+  color: var(--foreground);
 
-  .pi {
-    color: var(--p-amber-400, #fbbf24);
+  ng-icon {
+    color: var(--color-amber-400, #fbbf24);
   }
 
   &--muted {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
 
-    .pi {
-      color: var(--p-text-muted-color);
+    ng-icon {
+      color: var(--muted-foreground);
     }
   }
 }
@@ -226,7 +226,7 @@
 
   summary {
     cursor: pointer;
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     user-select: none;
   }
 
@@ -250,23 +250,23 @@
 }
 
 .export__system-name {
-  color: var(--p-text-color);
+  color: var(--foreground);
   font-variant-numeric: tabular-nums;
 
   small {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     margin-left: 0.4rem;
     font-size: 0.72rem;
   }
 }
 
 .export__system-detail {
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   text-align: right;
 }
 
 .export__system--unsupported .export__system-name {
-  color: var(--p-amber-400, #fbbf24);
+  color: var(--color-amber-400, #fbbf24);
 }
 
 /* Sync-to-card confirmation — the resolved category paths (§19.5). */
@@ -288,7 +288,7 @@
 
 .export__category-label {
   flex: 0 0 5rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 }
 
 .export__category-path {
@@ -302,8 +302,8 @@
 
 .export__warn code {
   font-family: var(--font-mono, monospace);
-  background: var(--p-content-background);
-  border: 1px solid var(--p-content-border-color);
+  background: var(--card);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0 0.3rem;
   margin-right: 0.35rem;
@@ -316,7 +316,7 @@
 
   > summary {
     cursor: pointer;
-    color: var(--p-primary-color);
+    color: var(--primary);
     user-select: none;
   }
 }
@@ -342,10 +342,10 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: 0.5rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
 
   strong {
-    color: var(--p-text-color);
+    color: var(--foreground);
   }
 }
 
@@ -356,12 +356,12 @@
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
-  border-left: 1px solid var(--p-content-border-color);
+  border-left: 1px solid var(--border);
 }
 
 .export__additions-system li {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--p-text-color);
+  color: var(--foreground);
 }

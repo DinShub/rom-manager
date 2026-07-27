@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
-import { ProgressBarModule } from 'primeng/progressbar';
-import { SelectModule } from 'primeng/select';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
+import { HlmSelectImports } from '@spartan-ng/helm/select';
 
 import type { LibraryImportResult } from '../../../../shared/ipc/tasks';
 import {
@@ -40,7 +41,15 @@ interface SystemOption {
  */
 @Component({
   selector: 'app-add-games',
-  imports: [ButtonModule, DialogModule, FormsModule, ProgressBarModule, SelectModule, TagModule],
+  imports: [
+    FormsModule,
+    NgIcon,
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmDialogImports,
+    HlmProgressImports,
+    HlmSelectImports,
+  ],
   templateUrl: './add-games.html',
   styleUrl: './add-games.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -275,7 +284,9 @@ export class AddGames {
     }
   }
 
-  statusSeverity(status: ImportItem['status']): 'success' | 'info' | 'warn' | 'danger' | 'secondary' {
+  statusSeverity(
+    status: ImportItem['status'],
+  ): 'success' | 'info' | 'warn' | 'danger' | 'secondary' {
     switch (status) {
       case 'ready':
         return 'success';

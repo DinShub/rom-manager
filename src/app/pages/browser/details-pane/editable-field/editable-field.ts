@@ -9,6 +9,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { NgIcon } from '@ng-icons/core';
 
 import { validateField } from '../../../../core/library/metadata-edit';
 import type {
@@ -28,7 +29,7 @@ import type {
  */
 @Component({
   selector: 'app-editable-field',
-  imports: [],
+  imports: [NgIcon],
   templateUrl: './editable-field.html',
   styleUrl: './editable-field.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

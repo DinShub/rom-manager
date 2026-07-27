@@ -1,12 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { CheckboxModule } from 'primeng/checkbox';
-import { DialogModule } from 'primeng/dialog';
-import { InputTextModule } from 'primeng/inputtext';
-import { SelectButtonModule } from 'primeng/selectbutton';
-import { TagModule } from 'primeng/tag';
-import { TooltipModule } from 'primeng/tooltip';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmInputImports } from '@spartan-ng/helm/input';
+import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
+import { HlmTooltipImports } from '@spartan-ng/helm/tooltip';
 
 import type { IndexedGame } from '../../../../../shared/library/library-index';
 import { MEDIA_TYPES } from '../../../../../shared/library/media';
@@ -34,13 +35,14 @@ type Phase = 'loading' | 'matched' | 'unmatched' | 'unsupported' | 'error' | 'ap
   selector: 'app-scrape-game',
   imports: [
     FormsModule,
-    ButtonModule,
-    CheckboxModule,
-    DialogModule,
-    InputTextModule,
-    SelectButtonModule,
-    TagModule,
-    TooltipModule,
+    NgIcon,
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmCheckboxImports,
+    HlmDialogImports,
+    HlmInputImports,
+    HlmToggleGroupImports,
+    HlmTooltipImports,
   ],
   templateUrl: './scrape-game.html',
   styleUrl: './scrape-game.scss',
@@ -72,9 +74,9 @@ export class ScrapeGame {
   readonly searching = signal(false);
   readonly candidates = signal<readonly ScrapeCandidate[]>([]);
 
-  readonly result = signal<{ filled: readonly string[]; downloaded: readonly MediaType[] } | undefined>(
-    undefined,
-  );
+  readonly result = signal<
+    { filled: readonly string[]; downloaded: readonly MediaType[] } | undefined
+  >(undefined);
 
   readonly modeOptions = [
     { label: 'Fill gaps', value: 'fill-gaps' as ScrapeMode },

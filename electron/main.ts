@@ -1,4 +1,4 @@
-import { app, BrowserWindow, net, shell } from 'electron';
+import { app, BrowserWindow, Menu, net, shell } from 'electron';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -261,6 +261,11 @@ function bootstrap(): void {
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
     onWatchSettingChanged: () => void reevaluateWatch(settings),
   });
+
+  // No application menu (task: remove the File/Edit/View/Window bar). It adds
+  // nothing for this app, and its accelerators — copy, paste, undo, select-all —
+  // are handled natively by Chromium inside the web content regardless.
+  Menu.setApplicationMenu(null);
   createWindow();
 
   app.on('activate', () => {

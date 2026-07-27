@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { CheckboxModule } from 'primeng/checkbox';
-import { DialogModule } from 'primeng/dialog';
-import { ProgressBarModule } from 'primeng/progressbar';
-import { SelectButtonModule } from 'primeng/selectbutton';
+import { NgIcon } from '@ng-icons/core';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
+import { HlmDialogImports } from '@spartan-ng/helm/dialog';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
+import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 
 import type { LibraryScrapeResult } from '../../../../shared/ipc/tasks';
 import type { GameRef, IndexedGame } from '../../../../shared/library/library-index';
@@ -34,11 +35,12 @@ type Scope = 'selected' | 'system' | 'library';
   selector: 'app-scrape-batch',
   imports: [
     FormsModule,
-    ButtonModule,
-    CheckboxModule,
-    DialogModule,
-    ProgressBarModule,
-    SelectButtonModule,
+    NgIcon,
+    HlmButtonImports,
+    HlmCheckboxImports,
+    HlmDialogImports,
+    HlmProgressImports,
+    HlmToggleGroupImports,
   ],
   templateUrl: './scrape-batch.html',
   styleUrl: './scrape-batch.scss',
@@ -104,14 +106,20 @@ export class ScrapeBatch {
   readonly percent = computed(() => this.run()?.percent());
   readonly progressMessage = computed(() => this.run()?.progress()?.message);
   readonly summary = computed(() =>
-    this.status() === 'completed' ? (this.run()?.result() as LibraryScrapeResult | undefined) : undefined,
+    this.status() === 'completed'
+      ? (this.run()?.result() as LibraryScrapeResult | undefined)
+      : undefined,
   );
   readonly failed = computed(() => this.status() === 'failed');
 
   show(): void {
     // Default to the most specific scope the context implies.
     const scope: Scope =
-      this.selectionCount() > 1 ? 'selected' : this.selectedSystem() !== undefined ? 'system' : 'library';
+      this.selectionCount() > 1
+        ? 'selected'
+        : this.selectedSystem() !== undefined
+          ? 'system'
+          : 'library';
     this.scope.set(scope);
     this.selected.set([...this.#preferences.scrapeMediaTypesFor(this.#store.selectedSystemKey())]);
     this.run.set(undefined);

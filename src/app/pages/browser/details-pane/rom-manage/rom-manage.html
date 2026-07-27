@@ -1,186 +1,167 @@
 @if (available() && game()) {
-  <section class="manage">
-    <h3>Manage</h3>
-    <div class="manage__actions" role="group" aria-label="ROM file operations">
-      <p-button
-        size="small"
-        [text]="true"
-        icon="pi pi-pencil"
-        label="Rename"
-        (onClick)="openRename()"
-      />
-      <p-button
-        size="small"
-        [text]="true"
-        icon="pi pi-arrow-right-arrow-left"
-        label="Move"
-        [disabled]="otherSystems().length === 0"
-        (onClick)="openMove()"
-      />
-      <p-button
-        size="small"
-        [text]="true"
-        icon="pi pi-folder-open"
-        label="Reveal"
-        (onClick)="reveal()"
-      />
-      <p-button
-        size="small"
-        [text]="true"
-        severity="danger"
-        icon="pi pi-trash"
-        label="Delete ROM"
-        (onClick)="openDelete()"
-      />
-    </div>
-  </section>
+  <!-- No inline controls: the Manage menu beside the game title (details header)
+       opens these dialogs. Each still lists the exact files it will change before
+       confirming (task 8.5). -->
 
   <!-- Rename (task 8.2) -->
-  <p-dialog
-    header="Rename ROM"
-    [visible]="mode() === 'rename'"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="true"
-    [style]="{ width: '32rem' }"
+  <hlm-dialog
+    [state]="mode() === 'rename' ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    closeOnOutsidePointerEvents
   >
-    <div class="manage__field">
-      <label for="rom-rename">New name</label>
-      <input
-        id="rom-rename"
-        pInputText
-        class="manage__input"
-        [ngModel]="newName()"
-        (ngModelChange)="newName.set($event)"
-        (keydown.enter)="confirmRename()"
-        autocomplete="off"
-        spellcheck="false"
-      />
-      <small class="manage__hint">The ROM keeps its extension; its media are renamed to match.</small>
-    </div>
-    @if (previewError(); as error) {
-      <p class="manage__error"><i class="pi pi-exclamation-circle"></i> {{ error }}</p>
-    }
-    @if (plan(); as plan) {
-      <ul class="manage__changes">
-        @for (change of plan.changes; track $index) {
-          <li>{{ changeLabel(change) }}</li>
-        }
-      </ul>
-    }
-    <ng-template #footer>
-      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="close()" />
-      <p-button
-        label="Rename"
-        icon="pi pi-check"
-        [disabled]="plan() === undefined || busy()"
-        [loading]="busy()"
-        (onClick)="confirmRename()"
-      />
-    </ng-template>
-  </p-dialog>
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Rename ROM</h2>
+      </hlm-dialog-header>
+
+      <div class="manage__field">
+        <label for="rom-rename">New name</label>
+        <input
+          id="rom-rename"
+          hlmInput
+          class="manage__input"
+          [ngModel]="newName()"
+          (ngModelChange)="newName.set($event)"
+          (keydown.enter)="confirmRename()"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <small class="manage__hint"
+          >The ROM keeps its extension; its media are renamed to match.</small
+        >
+      </div>
+      @if (previewError(); as error) {
+        <p class="manage__error"><ng-icon name="lucideCircleAlert" /> {{ error }}</p>
+      }
+      @if (plan(); as plan) {
+        <ul class="manage__changes">
+          @for (change of plan.changes; track $index) {
+            <li>{{ changeLabel(change) }}</li>
+          }
+        </ul>
+      }
+      <hlm-dialog-footer>
+        <button hlmBtn variant="ghost" (click)="close()">Cancel</button>
+        <button hlmBtn [disabled]="plan() === undefined || busy()" (click)="confirmRename()">
+          <ng-icon
+            [name]="busy() ? 'lucideLoaderCircle' : 'lucideCheck'"
+            [class.animate-spin]="busy()"
+          />
+          Rename
+        </button>
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 
   <!-- Move (task 8.3) -->
-  <p-dialog
-    header="Move ROM to another system"
-    [visible]="mode() === 'move'"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="true"
-    [style]="{ width: '32rem' }"
+  <hlm-dialog
+    [state]="mode() === 'move' ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    closeOnOutsidePointerEvents
   >
-    <div class="manage__field">
-      <label for="rom-move">Destination system</label>
-      <p-select
-        inputId="rom-move"
-        [options]="otherSystems()"
-        optionLabel="label"
-        optionValue="value"
-        placeholder="Choose a system"
-        appendTo="body"
-        [ngModel]="moveTarget()"
-        (ngModelChange)="moveTarget.set($event)"
-      />
-    </div>
-    @if (previewError(); as error) {
-      <p class="manage__error"><i class="pi pi-exclamation-circle"></i> {{ error }}</p>
-    }
-    @if (plan(); as plan) {
-      @for (warning of plan.warnings; track $index) {
-        <p class="manage__warning"><i class="pi pi-exclamation-triangle"></i> {{ warning }}</p>
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Move ROM to another system</h2>
+      </hlm-dialog-header>
+
+      <div class="manage__field">
+        <label for="rom-move">Destination system</label>
+        <hlm-select
+          aria-label="Destination system"
+          [ngModel]="moveTarget()"
+          (ngModelChange)="moveTarget.set($event)"
+        >
+          <hlm-select-trigger class="w-full">
+            <hlm-select-value placeholder="Choose a system" />
+          </hlm-select-trigger>
+          <hlm-select-content *hlmSelectPortal>
+            @for (option of otherSystems(); track option.value) {
+              <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+            }
+          </hlm-select-content>
+        </hlm-select>
+      </div>
+      @if (previewError(); as error) {
+        <p class="manage__error"><ng-icon name="lucideCircleAlert" /> {{ error }}</p>
       }
-      <ul class="manage__changes">
-        @for (change of plan.changes; track $index) {
-          <li>{{ changeLabel(change) }}</li>
+      @if (plan(); as plan) {
+        @for (warning of plan.warnings; track $index) {
+          <p class="manage__warning"><ng-icon name="lucideTriangleAlert" /> {{ warning }}</p>
         }
-      </ul>
-    }
-    <ng-template #footer>
-      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="close()" />
-      <p-button
-        label="Move"
-        icon="pi pi-check"
-        [disabled]="plan() === undefined || busy()"
-        [loading]="busy()"
-        (onClick)="confirmMove()"
-      />
-    </ng-template>
-  </p-dialog>
+        <ul class="manage__changes">
+          @for (change of plan.changes; track $index) {
+            <li>{{ changeLabel(change) }}</li>
+          }
+        </ul>
+      }
+      <hlm-dialog-footer>
+        <button hlmBtn variant="ghost" (click)="close()">Cancel</button>
+        <button hlmBtn [disabled]="plan() === undefined || busy()" (click)="confirmMove()">
+          <ng-icon
+            [name]="busy() ? 'lucideLoaderCircle' : 'lucideCheck'"
+            [class.animate-spin]="busy()"
+          />
+          Move
+        </button>
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 
   <!-- Delete (task 8.4) -->
-  <p-dialog
-    header="Delete ROM"
-    [visible]="mode() === 'delete'"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="true"
-    [style]="{ width: '32rem' }"
+  <hlm-dialog
+    [state]="mode() === 'delete' ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    closeOnOutsidePointerEvents
   >
-    <div class="manage__options">
-      @if (mediaCount() > 0) {
-        <div class="manage__option">
-          <p-checkbox
-            inputId="del-media"
-            [binary]="true"
-            [ngModel]="deleteMedia()"
-            (ngModelChange)="deleteMedia.set($event)"
-          />
-          <label for="del-media">
-            Also delete its {{ mediaCount() }} media
-            {{ mediaCount() === 1 ? 'file' : 'files' }}
-          </label>
-        </div>
-      }
-      <div class="manage__option">
-        <p-checkbox
-          inputId="del-gamelist"
-          [binary]="true"
-          [ngModel]="deleteGamelistEntry()"
-          (ngModelChange)="deleteGamelistEntry.set($event)"
-        />
-        <label for="del-gamelist">Remove its gamelist entry</label>
-      </div>
-    </div>
-    @if (plan(); as plan) {
-      <ul class="manage__changes">
-        @for (change of plan.changes; track $index) {
-          <li>{{ changeLabel(change) }}</li>
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Delete ROM</h2>
+      </hlm-dialog-header>
+
+      <div class="manage__options">
+        @if (mediaCount() > 0) {
+          <div class="manage__option">
+            <hlm-checkbox
+              inputId="del-media"
+              [ngModel]="deleteMedia()"
+              (ngModelChange)="deleteMedia.set($event)"
+            />
+            <label for="del-media">
+              Also delete its {{ mediaCount() }} media
+              {{ mediaCount() === 1 ? 'file' : 'files' }}
+            </label>
+          </div>
         }
-      </ul>
-    }
-    <p class="manage__warning">
-      <i class="pi pi-exclamation-triangle"></i> This removes the files from disk and cannot be undone.
-    </p>
-    <ng-template #footer>
-      <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="close()" />
-      <p-button
-        label="Delete"
-        icon="pi pi-trash"
-        severity="danger"
-        [disabled]="busy()"
-        [loading]="busy()"
-        (onClick)="confirmDelete()"
-      />
-    </ng-template>
-  </p-dialog>
+        <div class="manage__option">
+          <hlm-checkbox
+            inputId="del-gamelist"
+            [ngModel]="deleteGamelistEntry()"
+            (ngModelChange)="deleteGamelistEntry.set($event)"
+          />
+          <label for="del-gamelist">Remove its gamelist entry</label>
+        </div>
+      </div>
+      @if (plan(); as plan) {
+        <ul class="manage__changes">
+          @for (change of plan.changes; track $index) {
+            <li>{{ changeLabel(change) }}</li>
+          }
+        </ul>
+      }
+      <p class="manage__warning">
+        <ng-icon name="lucideTriangleAlert" /> This removes the files from disk and cannot be
+        undone.
+      </p>
+      <hlm-dialog-footer>
+        <button hlmBtn variant="ghost" (click)="close()">Cancel</button>
+        <button hlmBtn variant="destructive" [disabled]="busy()" (click)="confirmDelete()">
+          <ng-icon
+            [name]="busy() ? 'lucideLoaderCircle' : 'lucideTrash2'"
+            [class.animate-spin]="busy()"
+          />
+          Delete
+        </button>
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

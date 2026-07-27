@@ -1,228 +1,213 @@
 @if (game(); as game) {
   @if (running(); as run) {
     <div class="play__bar">
-      <p-button
-        label="Running…"
-        icon="pi pi-play-circle"
-        severity="success"
-        [outlined]="true"
-        [disabled]="true"
-        styleClass="play__cta"
-      />
-      <p-button
-        label="Stop"
-        icon="pi pi-stop-circle"
-        severity="danger"
-        (onClick)="stop()"
-      />
+      <button hlmBtn variant="outline" [disabled]="true" class="play__cta">
+        <ng-icon name="lucideCirclePlay" />Running…
+      </button>
+      <button hlmBtn variant="destructive" (click)="stop()">
+        <ng-icon name="lucideCircleStop" />Stop
+      </button>
     </div>
   } @else {
     <span
       class="play__bar"
-      [pTooltip]="available() ? '' : 'Launching needs the desktop app'"
-      tooltipPosition="top"
+      [hlmTooltip]="available() ? '' : 'Launching needs the desktop app'"
+      position="top"
     >
-      <p-button
-        label="Play"
-        icon="pi pi-play"
-        size="large"
-        [disabled]="!available() || busy()"
-        [loading]="busy()"
-        (onClick)="onPlay()"
-        styleClass="play__cta"
-      />
+      <button hlmBtn class="play__cta" [disabled]="!available() || busy()" (click)="onPlay()">
+        <ng-icon
+          [name]="busy() ? 'lucideLoaderCircle' : 'lucidePlay'"
+          [class.animate-spin]="busy()"
+        />Play
+      </button>
     </span>
   }
 
-  <p-dialog
-    [header]="dialogHeader()"
-    [visible]="open()"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="phase() !== 'preparing'"
-    [closable]="phase() !== 'preparing'"
-    [style]="{ width: '34rem' }"
+  <hlm-dialog
+    [state]="open() ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    [closeOnOutsidePointerEvents]="phase() !== 'preparing'"
   >
-    @switch (phase()) {
-      @case ('first-launch') {
-        <div class="play__body">
-          <p class="play__lead">
-            No emulator is set for <strong>{{ game.system }}</strong> yet. Choose how to run it — this
-            is remembered for the system.
-          </p>
+    <hlm-dialog-content
+      *hlmDialogPortal
+      class="sm:!max-w-[34rem]"
+      [showCloseButton]="phase() !== 'preparing'"
+    >
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>{{ dialogHeader() }}</h2>
+      </hlm-dialog-header>
 
-          <div class="play__options" role="radiogroup" aria-label="Emulator">
-            <button
-              type="button"
-              role="radio"
-              class="play__option"
-              [class.play__option--on]="chosenKind() === 'retroarch'"
-              [attr.aria-checked]="chosenKind() === 'retroarch'"
-              [disabled]="standalonePreferred()"
-              (click)="chooseKind('retroarch')"
-            >
-              <span class="play__option-title">
-                <i class="pi pi-download"></i> RetroArch (managed)
-              </span>
-              <span class="play__option-hint">
-                @if (standalonePreferred()) {
-                  No RetroArch core for this system — use a standalone emulator.
-                } @else {
-                  The app downloads and configures RetroArch
-                  @if (recommendedCore(); as core) {
-                    with the <code>{{ core }}</code> core
-                  }
-                  and points it at your BIOS.
-                }
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="radio"
-              class="play__option"
-              [class.play__option--on]="chosenKind() === 'custom'"
-              [attr.aria-checked]="chosenKind() === 'custom'"
-              (click)="chooseKind('custom')"
-            >
-              <span class="play__option-title">
-                <i class="pi pi-folder-open"></i> An emulator on my computer
-              </span>
-              <span class="play__option-hint">
-                Point at an executable; <code>%ROM%</code> becomes the ROM path.
-              </span>
-            </button>
-          </div>
-
-          @if (chosenKind() === 'custom') {
-            <div class="play__custom">
-              <label class="play__field">
-                <span class="play__label">Emulator executable</span>
-                <div class="play__row">
-                  <input
-                    pInputText
-                    class="play__grow"
-                    [ngModel]="executablePath()"
-                    (ngModelChange)="executablePath.set($event)"
-                    placeholder="C:\Emulators\PCSX2\pcsx2-qt.exe"
-                  />
-                  <p-button
-                    label="Browse…"
-                    icon="pi pi-folder-open"
-                    size="small"
-                    [outlined]="true"
-                    (onClick)="browseExecutable()"
-                  />
-                </div>
-              </label>
-              <label class="play__field">
-                <span class="play__label">Arguments</span>
-                <input
-                  pInputText
-                  [ngModel]="argsTemplate()"
-                  (ngModelChange)="argsTemplate.set($event)"
-                  placeholder="%ROM%"
-                />
-              </label>
-            </div>
-          }
-        </div>
-      }
-
-      @case ('preparing') {
-        <div class="play__body">
-          <div class="play__center">
-            <i class="pi pi-spin pi-spinner"></i>
-            <span>{{ prepareMessage() }}</span>
-          </div>
-          <p-progressbar
-            [mode]="preparePercent() === undefined ? 'indeterminate' : 'determinate'"
-            [value]="preparePercent() ?? 0"
-            [showValue]="preparePercent() !== undefined"
-          />
-          <small class="play__hint">
-            RetroArch and the core are downloaded once from the libretro buildbot and reused.
-          </small>
-        </div>
-      }
-
-      @case ('blocked') {
-        <div class="play__body">
-          <div class="play__center play__error">
-            <i class="pi pi-exclamation-triangle"></i>
-            <span>This system needs a BIOS that is missing or invalid, so it will not boot.</span>
-          </div>
-          @if (missingBios().length > 0) {
-            <ul class="play__missing">
-              @for (bios of missingBios(); track bios.filename) {
-                <li>
-                  <code>{{ bios.filename }}</code>
-                  @if (bios.description) {
-                    <small>{{ bios.description }}</small>
-                  }
-                </li>
-              }
-            </ul>
-          }
-          <small class="play__hint">Import it from the BIOS panel, then try again.</small>
-        </div>
-      }
-
-      @case ('emulator-invalid') {
-        <div class="play__body">
-          <div class="play__center play__error">
-            <i class="pi pi-exclamation-triangle"></i>
-            <span>
-              The {{ emulatorKindLabel() }} set for <strong>{{ game.system }}</strong> could not be
-              found. It may have been moved, or the drive letter changed.
-            </span>
-          </div>
-          @if (emulatorProblem()?.path; as path) {
-            <p class="play__missing-path" [title]="path"><code>{{ path }}</code></p>
-          }
-          <small class="play__hint">
-            Switch this system to managed RetroArch, or point it at the new location.
-          </small>
-        </div>
-      }
-    }
-
-    <ng-template #footer>
       @switch (phase()) {
         @case ('first-launch') {
-          <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="dismiss()" />
-          <p-button
-            label="Save & Play"
-            icon="pi pi-play"
-            [disabled]="!canConfirm() || busy()"
-            [loading]="busy()"
-            (onClick)="confirmFirstLaunch()"
-          />
+          <div class="play__body">
+            <p class="play__lead">
+              No emulator is set for <strong>{{ game.system }}</strong> yet. Choose how to run it —
+              this is remembered for the system.
+            </p>
+
+            <div class="play__options" role="radiogroup" aria-label="Emulator">
+              <button
+                type="button"
+                role="radio"
+                class="play__option"
+                [class.play__option--on]="chosenKind() === 'retroarch'"
+                [attr.aria-checked]="chosenKind() === 'retroarch'"
+                [disabled]="standalonePreferred()"
+                (click)="chooseKind('retroarch')"
+              >
+                <span class="play__option-title">
+                  <ng-icon name="lucideDownload" /> RetroArch (managed)
+                </span>
+                <span class="play__option-hint">
+                  @if (standalonePreferred()) {
+                    No RetroArch core for this system — use a standalone emulator.
+                  } @else {
+                    The app downloads and configures RetroArch
+                    @if (recommendedCore(); as core) {
+                      with the <code>{{ core }}</code> core
+                    }
+                    and points it at your BIOS.
+                  }
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                class="play__option"
+                [class.play__option--on]="chosenKind() === 'custom'"
+                [attr.aria-checked]="chosenKind() === 'custom'"
+                (click)="chooseKind('custom')"
+              >
+                <span class="play__option-title">
+                  <ng-icon name="lucideFolderOpen" /> An emulator on my computer
+                </span>
+                <span class="play__option-hint">
+                  Point at an executable; <code>%ROM%</code> becomes the ROM path.
+                </span>
+              </button>
+            </div>
+
+            @if (chosenKind() === 'custom') {
+              <div class="play__custom">
+                <label class="play__field">
+                  <span class="play__label">Emulator executable</span>
+                  <div class="play__row">
+                    <input
+                      hlmInput
+                      class="play__grow"
+                      [ngModel]="executablePath()"
+                      (ngModelChange)="executablePath.set($event)"
+                      placeholder="C:\Emulators\PCSX2\pcsx2-qt.exe"
+                    />
+                    <button hlmBtn variant="outline" size="sm" (click)="browseExecutable()">
+                      <ng-icon name="lucideFolderOpen" />Browse…
+                    </button>
+                  </div>
+                </label>
+                <label class="play__field">
+                  <span class="play__label">Arguments</span>
+                  <input
+                    hlmInput
+                    [ngModel]="argsTemplate()"
+                    (ngModelChange)="argsTemplate.set($event)"
+                    placeholder="%ROM%"
+                  />
+                </label>
+              </div>
+            }
+          </div>
         }
+
         @case ('preparing') {
-          <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="cancelPrepare()" />
+          <div class="play__body">
+            <div class="play__center">
+              <ng-icon name="lucideLoaderCircle" class="animate-spin" />
+              <span>{{ prepareMessage() }}</span>
+            </div>
+            <hlm-progress [value]="preparePercent() === undefined ? null : (preparePercent() ?? 0)">
+              <hlm-progress-indicator />
+            </hlm-progress>
+            <small class="play__hint">
+              RetroArch and the core are downloaded once from the libretro buildbot and reused.
+            </small>
+          </div>
         }
+
         @case ('blocked') {
-          <p-button label="Close" (onClick)="dismiss()" />
+          <div class="play__body">
+            <div class="play__center play__error">
+              <ng-icon name="lucideTriangleAlert" />
+              <span>This system needs a BIOS that is missing or invalid, so it will not boot.</span>
+            </div>
+            @if (missingBios().length > 0) {
+              <ul class="play__missing">
+                @for (bios of missingBios(); track bios.filename) {
+                  <li>
+                    <code>{{ bios.filename }}</code>
+                    @if (bios.description) {
+                      <small>{{ bios.description }}</small>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+            <small class="play__hint">Import it from the BIOS panel, then try again.</small>
+          </div>
         }
+
         @case ('emulator-invalid') {
-          <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="dismiss()" />
-          <p-button
-            label="Choose a new path…"
-            icon="pi pi-folder-open"
-            [outlined]="true"
-            [disabled]="busy()"
-            (onClick)="repointEmulator()"
-          />
-          <p-button
-            label="Use RetroArch (managed)"
-            icon="pi pi-download"
-            [disabled]="busy()"
-            [loading]="busy()"
-            (onClick)="useManagedEmulator()"
-          />
+          <div class="play__body">
+            <div class="play__center play__error">
+              <ng-icon name="lucideTriangleAlert" />
+              <span>
+                The {{ emulatorKindLabel() }} set for <strong>{{ game.system }}</strong> could not
+                be found. It may have been moved, or the drive letter changed.
+              </span>
+            </div>
+            @if (emulatorProblem()?.path; as path) {
+              <p class="play__missing-path" [title]="path">
+                <code>{{ path }}</code>
+              </p>
+            }
+            <small class="play__hint">
+              Switch this system to managed RetroArch, or point it at the new location.
+            </small>
+          </div>
         }
       }
-    </ng-template>
-  </p-dialog>
+
+      <hlm-dialog-footer>
+        @switch (phase()) {
+          @case ('first-launch') {
+            <button hlmBtn variant="ghost" (click)="dismiss()">Cancel</button>
+            <button hlmBtn [disabled]="!canConfirm() || busy()" (click)="confirmFirstLaunch()">
+              <ng-icon
+                [name]="busy() ? 'lucideLoaderCircle' : 'lucidePlay'"
+                [class.animate-spin]="busy()"
+              />Save & Play
+            </button>
+          }
+          @case ('preparing') {
+            <button hlmBtn variant="ghost" (click)="cancelPrepare()">Cancel</button>
+          }
+          @case ('blocked') {
+            <button hlmBtn (click)="dismiss()">Close</button>
+          }
+          @case ('emulator-invalid') {
+            <button hlmBtn variant="ghost" (click)="dismiss()">Cancel</button>
+            <button hlmBtn variant="outline" [disabled]="busy()" (click)="repointEmulator()">
+              <ng-icon name="lucideFolderOpen" />Choose a new path…
+            </button>
+            <button hlmBtn [disabled]="busy()" (click)="useManagedEmulator()">
+              <ng-icon
+                [name]="busy() ? 'lucideLoaderCircle' : 'lucideDownload'"
+                [class.animate-spin]="busy()"
+              />Use RetroArch (managed)
+            </button>
+          }
+        }
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

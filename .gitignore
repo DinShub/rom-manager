@@ -46,6 +46,8 @@ Thumbs.db
 # Local design docs (not versioned)
 /SPEC.md
 /TASKS.md
+/ISSUES.md
+/SPARTAN-MIGRATION.md
 
 # Electron packaging output
 /release
@@ -54,10 +56,6 @@ Thumbs.db
 # added per build machine — §8.5.2, task 14.1). The README is kept.
 /resources/7-Zip/*
 !/resources/7-Zip/README.md
-
-# PrimeNG license key — never commit
-/primeng-license.local
-/src/generated
 
 # ScreenScraper developer key — never commit (§7.1). This is the app author's
 # secret, embedded into the build by scripts/build-electron.mjs (or via the

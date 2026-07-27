@@ -1,432 +1,440 @@
 @if (available()) {
-  <p-button
-    label="Settings"
-    icon="pi pi-cog"
-    size="small"
-    [text]="true"
-    severity="secondary"
-    ariaLabel="Open settings"
-    (onClick)="show()"
-  />
+  <button hlmBtn size="sm" variant="ghost" aria-label="Open settings" (click)="show()">
+    <ng-icon name="lucideSettings" />Settings
+  </button>
 
-  <p-dialog
-    header="Settings"
-    [visible]="open()"
-    (visibleChange)="onVisible($event)"
-    [modal]="true"
-    [dismissableMask]="true"
-    [style]="{ width: '42rem' }"
-    [contentStyle]="{ 'max-height': '72vh' }"
+  <hlm-dialog
+    [state]="open() ? 'open' : 'closed'"
+    (closed)="onVisible(false)"
+    closeOnOutsidePointerEvents
   >
-    <div class="settings">
-      <!-- Library ------------------------------------------------------------ -->
-      <section class="settings__section">
-        <h3 class="settings__heading">Library</h3>
-        @if (root(); as path) {
-          <p class="settings__path" [title]="path">{{ path }}</p>
-        } @else {
-          <p class="settings__muted">No library is open.</p>
-        }
-        <div class="settings__row">
-          <p-button
-            [label]="root() ? 'Change folder…' : 'Choose library folder…'"
-            icon="pi pi-folder-open"
-            size="small"
-            [outlined]="true"
-            [loading]="library.opening()"
-            (onClick)="changeLibrary()"
-          />
-          <button
-            type="button"
-            class="settings__toggle"
-            role="switch"
-            [attr.aria-checked]="settings().watchLibrary"
-            [class.settings__toggle--on]="settings().watchLibrary"
-            (click)="toggleWatch()"
-          >
-            <i class="pi" [class.pi-eye]="settings().watchLibrary" [class.pi-eye-slash]="!settings().watchLibrary"></i>
-            Watch for changes
-          </button>
-        </div>
-        <p class="settings__hint">
-          When on, the library is rescanned automatically after it changes on disk. Worth turning off
-          on a network share.
-        </p>
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[42rem] max-h-[85vh] overflow-y-auto">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Settings</h2>
+      </hlm-dialog-header>
 
-        @if (recents().length > 0) {
-          <div class="settings__recents">
-            <span class="settings__label">Recent libraries</span>
-            <ul>
-              @for (recent of recents(); track recent) {
-                <li>
-                  <button type="button" class="settings__recent" [title]="recent" (click)="openRecent(recent)">
-                    {{ recent }}
-                  </button>
-                  <p-button
-                    icon="pi pi-times"
-                    severity="secondary"
-                    [text]="true"
-                    [rounded]="true"
-                    size="small"
-                    ariaLabel="Forget this library"
-                    (onClick)="forgetRecent(recent)"
-                  />
-                </li>
-              }
-            </ul>
+      <div class="settings">
+        <!-- Library ------------------------------------------------------------ -->
+        <section class="settings__section">
+          <h3 class="settings__heading">Library</h3>
+          @if (root(); as path) {
+            <p class="settings__path" [title]="path">{{ path }}</p>
+          } @else {
+            <p class="settings__muted">No library is open.</p>
+          }
+          <div class="settings__row">
+            <button
+              hlmBtn
+              size="sm"
+              variant="outline"
+              [disabled]="library.opening()"
+              (click)="changeLibrary()"
+            >
+              <ng-icon
+                [name]="library.opening() ? 'lucideLoaderCircle' : 'lucideFolderOpen'"
+                [class.animate-spin]="library.opening()"
+              />
+              {{ root() ? 'Change folder…' : 'Choose library folder…' }}
+            </button>
+            <button
+              type="button"
+              class="settings__toggle"
+              role="switch"
+              [attr.aria-checked]="settings().watchLibrary"
+              [class.settings__toggle--on]="settings().watchLibrary"
+              (click)="toggleWatch()"
+            >
+              <ng-icon [name]="settings().watchLibrary ? 'lucideEye' : 'lucideEyeOff'" />
+              Watch for changes
+            </button>
           </div>
-        }
-      </section>
+          <p class="settings__hint">
+            When on, the library is rescanned automatically after it changes on disk. Worth turning
+            off on a network share.
+          </p>
 
-      <!-- Gamelist location -------------------------------------------------- -->
-      <section class="settings__section">
-        <h3 class="settings__heading">Gamelist location</h3>
-        <p class="settings__hint">Where <code>gamelist.xml</code> files are read from and written to.</p>
-        <div class="settings__options" role="radiogroup" aria-label="Gamelist location">
-          @for (option of gamelistOptions; track option.mode) {
+          @if (recents().length > 0) {
+            <div class="settings__recents">
+              <span class="settings__label">Recent libraries</span>
+              <ul>
+                @for (recent of recents(); track recent) {
+                  <li>
+                    <button
+                      type="button"
+                      class="settings__recent"
+                      [title]="recent"
+                      (click)="openRecent(recent)"
+                    >
+                      {{ recent }}
+                    </button>
+                    <button
+                      hlmBtn
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Forget this library"
+                      (click)="forgetRecent(recent)"
+                    >
+                      <ng-icon name="lucideX" />
+                    </button>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        </section>
+
+        <!-- Gamelist location -------------------------------------------------- -->
+        <section class="settings__section">
+          <h3 class="settings__heading">Gamelist location</h3>
+          <p class="settings__hint">
+            Where <code>gamelist.xml</code> files are read from and written to.
+          </p>
+          <div class="settings__options" role="radiogroup" aria-label="Gamelist location">
+            @for (option of gamelistOptions; track option.mode) {
+              <button
+                type="button"
+                class="settings__option"
+                role="radio"
+                [attr.aria-checked]="gamelistMode() === option.mode"
+                [class.settings__option--on]="gamelistMode() === option.mode"
+                (click)="chooseGamelistMode(option.mode)"
+              >
+                <span class="settings__option-name">{{ option.label }}</span>
+                <span class="settings__option-hint">{{ option.hint }}</span>
+                @if (
+                  option.mode === 'custom' && gamelistMode() === 'custom' && gamelistCustomPath();
+                  as path
+                ) {
+                  <span class="settings__option-path" [title]="path">{{ path }}</span>
+                }
+              </button>
+            }
+          </div>
+        </section>
+
+        <!-- ScreenScraper account --------------------------------------------- -->
+        <section class="settings__section">
+          <h3 class="settings__heading">ScreenScraper</h3>
+          @if (!scraperConfigured()) {
+            <p class="settings__warn">
+              <ng-icon name="lucideTriangleAlert" />
+              This build was compiled without a ScreenScraper developer key, so scraping is
+              unavailable. Everything else works normally.
+            </p>
+          } @else {
+            <p class="settings__hint">
+              Metadata and artwork come from <strong>ScreenScraper.fr</strong> via a built-in
+              developer key. Signing in with your own account is optional — it raises your daily
+              quota and lets more requests run at once.
+            </p>
+            <div class="settings__field">
+              <label class="settings__label" for="ss-id">Member id <em>(optional)</em></label>
+              <input
+                id="ss-id"
+                hlmInput
+                [ngModel]="ssid()"
+                (ngModelChange)="ssid.set($event)"
+                autocomplete="off"
+              />
+            </div>
+            <div class="settings__field">
+              <label class="settings__label" for="ss-pw">Member password</label>
+              <input
+                id="ss-pw"
+                hlmInput
+                type="password"
+                [ngModel]="sspassword()"
+                (ngModelChange)="sspassword.set($event)"
+                [placeholder]="scraperStatus().hasSsPassword ? '•••••••• (saved)' : ''"
+                autocomplete="new-password"
+              />
+              @if (memberError()) {
+                <small class="settings__error">{{ memberError() }}</small>
+              }
+            </div>
+
+            <div class="settings__row settings__row--wrap">
+              <div class="settings__status">
+                @switch (scraperConnection().state) {
+                  @case ('connected') {
+                    <span hlmBadge variant="success"><ng-icon name="lucideCheck" />Connected</span>
+                    @if (scraperAccount(); as account) {
+                      @if (account.maxRequestsPerDay > 0) {
+                        <span class="settings__muted">
+                          {{ account.id }} · {{ account.requestsToday }}/{{
+                            account.maxRequestsPerDay
+                          }}
+                          today · {{ account.maxThreads }} thread{{
+                            account.maxThreads === 1 ? '' : 's'
+                          }}
+                        </span>
+                      } @else {
+                        <span class="settings__muted"
+                          >{{ account.id }} — add a member account for a higher quota</span
+                        >
+                      }
+                    }
+                  }
+                  @case ('error') {
+                    <span hlmBadge variant="destructive"
+                      ><ng-icon name="lucideX" />Not connected</span
+                    >
+                    <span class="settings__muted">{{ scraperConnectionError() }}</span>
+                  }
+                  @case ('testing') {
+                    <span hlmBadge variant="info">Testing…</span>
+                  }
+                  @case ('untested') {
+                    <span hlmBadge variant="secondary">Ready — not tested</span>
+                  }
+                  @default {
+                    <span hlmBadge variant="secondary">No developer key</span>
+                  }
+                }
+              </div>
+              <span class="settings__spacer"></span>
+              <button
+                hlmBtn
+                size="sm"
+                variant="destructive"
+                [disabled]="savingScraper() || !scraperStatus().hasSsPassword"
+                (click)="clearScraper()"
+              >
+                <ng-icon name="lucideTrash2" />Sign out
+              </button>
+              <button
+                hlmBtn
+                size="sm"
+                variant="ghost"
+                [disabled]="savingScraper() || scraperTesting()"
+                (click)="testScraper()"
+              >
+                <ng-icon
+                  [name]="scraperTesting() ? 'lucideLoaderCircle' : 'lucideZap'"
+                  [class.animate-spin]="scraperTesting()"
+                />
+                Test connection
+              </button>
+              <button
+                hlmBtn
+                size="sm"
+                [disabled]="!canSaveScraper() || savingScraper()"
+                (click)="saveScraper()"
+              >
+                <ng-icon
+                  [name]="savingScraper() ? 'lucideLoaderCircle' : 'lucideCheck'"
+                  [class.animate-spin]="savingScraper()"
+                />
+                Save
+              </button>
+            </div>
+          }
+        </section>
+
+        <!-- Default scrape media ---------------------------------------------- -->
+        <section class="settings__section">
+          <h3 class="settings__heading">Default media to download</h3>
+          <p class="settings__hint">
+            The media types a scrape selects to begin with. A per-system choice still overrides
+            this.
+          </p>
+          <div class="settings__chips">
+            @for (type of allMediaTypes; track type) {
+              <button
+                type="button"
+                class="settings__chip"
+                role="checkbox"
+                [attr.aria-checked]="isDefaultMedia(type)"
+                [class.settings__chip--on]="isDefaultMedia(type)"
+                (click)="toggleDefaultMedia(type)"
+              >
+                {{ mediaLabelFor(type) }}
+              </button>
+            }
+          </div>
+        </section>
+
+        <!-- Region preference -------------------------------------------------- -->
+        <section class="settings__section">
+          <h3 class="settings__heading">Region preference</h3>
+          <p class="settings__hint">
+            Preferred regions for scraped art and release dates, after a ROM's own filename tags.
+            Leave empty to use the USA-first default.
+          </p>
+          <div class="settings__chips">
+            @for (region of regions; track region.code) {
+              <button
+                type="button"
+                class="settings__chip"
+                role="checkbox"
+                [attr.aria-checked]="isRegionSelected(region.code)"
+                [class.settings__chip--on]="isRegionSelected(region.code)"
+                (click)="toggleRegion(region.code)"
+              >
+                {{ region.label }}
+              </button>
+            }
+          </div>
+        </section>
+
+        <!-- BIOS folder -------------------------------------------------------- -->
+        <section class="settings__section">
+          <h3 class="settings__heading">BIOS folder</h3>
+          <p class="settings__hint">
+            Where the app looks for BIOS/firmware images to inventory and verify. The default is a
+            <code>BIOS</code> folder in your library root; point it elsewhere to share one set
+            across libraries.
+          </p>
+          @if (biosPath(); as path) {
+            <p class="settings__path" [title]="path">{{ path }}</p>
+          } @else {
+            <p class="settings__path settings__path--muted">
+              Default — the BIOS folder in your library root.
+            </p>
+          }
+          <div class="settings__row settings__row--wrap">
+            <button hlmBtn size="sm" variant="outline" (click)="chooseBiosDir()">
+              <ng-icon name="lucideFolderOpen" />Change folder…
+            </button>
+            @if (biosPath()) {
+              <button hlmBtn size="sm" variant="ghost" (click)="useDefaultBiosDir()">
+                <ng-icon name="lucideUndo2" />Use default
+              </button>
+            }
+          </div>
+        </section>
+
+        <!-- Emulators & launching (§11, Phase 13) ------------------------------ -->
+        <section class="settings__section">
+          <h3 class="settings__heading">Emulators &amp; launching</h3>
+          <p class="settings__hint">
+            How the <strong>Play</strong> action runs a game. Managed RetroArch is downloaded and
+            configured for you; a custom emulator is one already on your computer.
+          </p>
+
+          <div class="settings__options" role="radiogroup" aria-label="Default emulator">
             <button
               type="button"
               class="settings__option"
               role="radio"
-              [attr.aria-checked]="gamelistMode() === option.mode"
-              [class.settings__option--on]="gamelistMode() === option.mode"
-              (click)="chooseGamelistMode(option.mode)"
+              [attr.aria-checked]="defaultKind() === 'retroarch'"
+              [class.settings__option--on]="defaultKind() === 'retroarch'"
+              (click)="setDefaultKind('retroarch')"
             >
-              <span class="settings__option-name">{{ option.label }}</span>
-              <span class="settings__option-hint">{{ option.hint }}</span>
-              @if (option.mode === 'custom' && gamelistMode() === 'custom' && gamelistCustomPath(); as path) {
-                <span class="settings__option-path" [title]="path">{{ path }}</span>
-              }
+              <span class="settings__option-name">RetroArch (managed)</span>
+              <span class="settings__option-hint"
+                >Downloaded from the libretro buildbot on first use.</span
+              >
             </button>
+            <button
+              type="button"
+              class="settings__option"
+              role="radio"
+              [attr.aria-checked]="defaultKind() === 'custom'"
+              [class.settings__option--on]="defaultKind() === 'custom'"
+              (click)="setDefaultKind('custom')"
+            >
+              <span class="settings__option-name">A custom emulator</span>
+              <span class="settings__option-hint">Chosen per system when you first play it.</span>
+            </button>
+          </div>
+
+          <p class="settings__subheading">RetroArch folder</p>
+          @if (retroarchDir(); as dir) {
+            <p class="settings__path" [title]="dir">{{ dir }}</p>
+          } @else {
+            <p class="settings__path settings__path--muted">
+              Default — inside the app data folder.
+            </p>
           }
-        </div>
-      </section>
-
-      <!-- ScreenScraper account --------------------------------------------- -->
-      <section class="settings__section">
-        <h3 class="settings__heading">ScreenScraper</h3>
-        @if (!scraperConfigured()) {
-          <p class="settings__warn">
-            <i class="pi pi-exclamation-triangle"></i>
-            This build was compiled without a ScreenScraper developer key, so scraping is
-            unavailable. Everything else works normally.
-          </p>
-        } @else {
-          <p class="settings__hint">
-            Metadata and artwork come from <strong>ScreenScraper.fr</strong> via a built-in developer
-            key. Signing in with your own account is optional — it raises your daily quota and lets
-            more requests run at once.
-          </p>
-          <div class="settings__field">
-            <label class="settings__label" for="ss-id">Member id <em>(optional)</em></label>
-            <input
-              id="ss-id"
-              pInputText
-              [ngModel]="ssid()"
-              (ngModelChange)="ssid.set($event)"
-              autocomplete="off"
-            />
-          </div>
-          <div class="settings__field">
-            <label class="settings__label" for="ss-pw">Member password</label>
-            <input
-              id="ss-pw"
-              pInputText
-              type="password"
-              [ngModel]="sspassword()"
-              (ngModelChange)="sspassword.set($event)"
-              [placeholder]="scraperStatus().hasSsPassword ? '•••••••• (saved)' : ''"
-              autocomplete="new-password"
-            />
-            @if (memberError()) {
-              <small class="settings__error">{{ memberError() }}</small>
-            }
-          </div>
-
           <div class="settings__row settings__row--wrap">
-            <div class="settings__status">
-              @switch (scraperConnection().state) {
-                @case ('connected') {
-                  <p-tag severity="success" value="Connected" icon="pi pi-check" />
-                  @if (scraperAccount(); as account) {
-                    @if (account.maxRequestsPerDay > 0) {
-                      <span class="settings__muted">
-                        {{ account.id }} · {{ account.requestsToday }}/{{ account.maxRequestsPerDay }}
-                        today · {{ account.maxThreads }} thread{{ account.maxThreads === 1 ? '' : 's' }}
-                      </span>
-                    } @else {
-                      <span class="settings__muted">{{ account.id }} — add a member account for a higher quota</span>
-                    }
-                  }
-                }
-                @case ('error') {
-                  <p-tag severity="danger" value="Not connected" icon="pi pi-times" />
-                  <span class="settings__muted">{{ scraperConnectionError() }}</span>
-                }
-                @case ('testing') {
-                  <p-tag severity="info" value="Testing…" />
-                }
-                @case ('untested') {
-                  <p-tag severity="secondary" value="Ready — not tested" />
-                }
-                @default {
-                  <p-tag severity="secondary" value="No developer key" />
-                }
-              }
-            </div>
-            <span class="settings__spacer"></span>
-            <p-button
-              label="Sign out"
-              icon="pi pi-trash"
-              [text]="true"
-              severity="danger"
-              size="small"
-              [disabled]="savingScraper() || !scraperStatus().hasSsPassword"
-              (onClick)="clearScraper()"
-            />
-            <p-button
-              label="Test connection"
-              icon="pi pi-bolt"
-              [text]="true"
-              severity="secondary"
-              size="small"
-              [loading]="scraperTesting()"
-              [disabled]="savingScraper()"
-              (onClick)="testScraper()"
-            />
-            <p-button
-              label="Save"
-              icon="pi pi-check"
-              size="small"
-              [disabled]="!canSaveScraper() || savingScraper()"
-              [loading]="savingScraper()"
-              (onClick)="saveScraper()"
-            />
-          </div>
-        }
-      </section>
-
-      <!-- Default scrape media ---------------------------------------------- -->
-      <section class="settings__section">
-        <h3 class="settings__heading">Default media to download</h3>
-        <p class="settings__hint">
-          The media types a scrape selects to begin with. A per-system choice still overrides this.
-        </p>
-        <div class="settings__chips">
-          @for (type of allMediaTypes; track type) {
-            <button
-              type="button"
-              class="settings__chip"
-              role="checkbox"
-              [attr.aria-checked]="isDefaultMedia(type)"
-              [class.settings__chip--on]="isDefaultMedia(type)"
-              (click)="toggleDefaultMedia(type)"
-            >
-              {{ mediaLabelFor(type) }}
+            <button hlmBtn size="sm" variant="outline" (click)="chooseRetroArchDir()">
+              <ng-icon name="lucideFolderOpen" />Change folder…
             </button>
-          }
-        </div>
-      </section>
-
-      <!-- Region preference -------------------------------------------------- -->
-      <section class="settings__section">
-        <h3 class="settings__heading">Region preference</h3>
-        <p class="settings__hint">
-          Preferred regions for scraped art and release dates, after a ROM's own filename tags.
-          Leave empty to use the USA-first default.
-        </p>
-        <div class="settings__chips">
-          @for (region of regions; track region.code) {
-            <button
-              type="button"
-              class="settings__chip"
-              role="checkbox"
-              [attr.aria-checked]="isRegionSelected(region.code)"
-              [class.settings__chip--on]="isRegionSelected(region.code)"
-              (click)="toggleRegion(region.code)"
-            >
-              {{ region.label }}
-            </button>
-          }
-        </div>
-      </section>
-
-      <!-- BIOS folder -------------------------------------------------------- -->
-      <section class="settings__section">
-        <h3 class="settings__heading">BIOS folder</h3>
-        <p class="settings__hint">
-          Where the app looks for BIOS/firmware images to inventory and verify. The default is a
-          <code>BIOS</code> folder in your library root; point it elsewhere to share one set across
-          libraries.
-        </p>
-        @if (biosPath(); as path) {
-          <p class="settings__path" [title]="path">{{ path }}</p>
-        } @else {
-          <p class="settings__path settings__path--muted">Default — the BIOS folder in your library root.</p>
-        }
-        <div class="settings__row settings__row--wrap">
-          <p-button
-            label="Change folder…"
-            icon="pi pi-folder-open"
-            size="small"
-            [outlined]="true"
-            (onClick)="chooseBiosDir()"
-          />
-          @if (biosPath()) {
-            <p-button
-              label="Use default"
-              icon="pi pi-undo"
-              size="small"
-              [text]="true"
-              severity="secondary"
-              (onClick)="useDefaultBiosDir()"
-            />
-          }
-        </div>
-      </section>
-
-      <!-- Emulators & launching (§11, Phase 13) ------------------------------ -->
-      <section class="settings__section">
-        <h3 class="settings__heading">Emulators &amp; launching</h3>
-        <p class="settings__hint">
-          How the <strong>Play</strong> action runs a game. Managed RetroArch is downloaded and
-          configured for you; a custom emulator is one already on your computer.
-        </p>
-
-        <div class="settings__options" role="radiogroup" aria-label="Default emulator">
-          <button
-            type="button"
-            class="settings__option"
-            role="radio"
-            [attr.aria-checked]="defaultKind() === 'retroarch'"
-            [class.settings__option--on]="defaultKind() === 'retroarch'"
-            (click)="setDefaultKind('retroarch')"
-          >
-            <span class="settings__option-name">RetroArch (managed)</span>
-            <span class="settings__option-hint">Downloaded from the libretro buildbot on first use.</span>
-          </button>
-          <button
-            type="button"
-            class="settings__option"
-            role="radio"
-            [attr.aria-checked]="defaultKind() === 'custom'"
-            [class.settings__option--on]="defaultKind() === 'custom'"
-            (click)="setDefaultKind('custom')"
-          >
-            <span class="settings__option-name">A custom emulator</span>
-            <span class="settings__option-hint">Chosen per system when you first play it.</span>
-          </button>
-        </div>
-
-        <p class="settings__subheading">RetroArch folder</p>
-        @if (retroarchDir(); as dir) {
-          <p class="settings__path" [title]="dir">{{ dir }}</p>
-        } @else {
-          <p class="settings__path settings__path--muted">Default — inside the app data folder.</p>
-        }
-        <div class="settings__row settings__row--wrap">
-          <p-button
-            label="Change folder…"
-            icon="pi pi-folder-open"
-            size="small"
-            [outlined]="true"
-            (onClick)="chooseRetroArchDir()"
-          />
-          @if (retroarchDir()) {
-            <p-button
-              label="Use default"
-              icon="pi pi-undo"
-              size="small"
-              [text]="true"
-              severity="secondary"
-              (onClick)="useDefaultRetroArchDir()"
-            />
-          }
-          <p-button
-            label="Prepare launching"
-            icon="pi pi-download"
-            size="small"
-            severity="secondary"
-            [loading]="preparing()"
-            [disabled]="preparing() || presentSystems().length === 0"
-            (onClick)="prepareLaunching()"
-          />
-        </div>
-        <small class="settings__hint">
-          <em>Prepare launching</em> downloads RetroArch and the recommended core for every system in
-          your library now, so the first Play is instant.
-        </small>
-
-        @if (emulatorOverrides().length > 0) {
-          <p class="settings__subheading">Per-system emulators</p>
-          <ul class="settings__list">
-            @for (emulator of emulatorOverrides(); track emulator.system) {
-              <li class="settings__list-row">
-                <strong>{{ emulator.system }}</strong>
-                <span class="settings__list-detail">
-                  @if (emulator.kind === 'custom') {
-                    <span [title]="emulator.executablePath">Custom emulator</span>
-                  } @else {
-                    RetroArch{{ emulator.core ? ' · ' + emulator.core : '' }}
-                  }
-                </span>
-                <p-button
-                  label="Reset"
-                  icon="pi pi-times"
-                  size="small"
-                  [text]="true"
-                  severity="secondary"
-                  (onClick)="forgetEmulator(emulator.system)"
-                />
-              </li>
+            @if (retroarchDir()) {
+              <button hlmBtn size="sm" variant="ghost" (click)="useDefaultRetroArchDir()">
+                <ng-icon name="lucideUndo2" />Use default
+              </button>
             }
-          </ul>
-        }
-      </section>
+            <button
+              hlmBtn
+              size="sm"
+              variant="secondary"
+              [disabled]="preparing() || presentSystems().length === 0"
+              (click)="prepareLaunching()"
+            >
+              <ng-icon
+                [name]="preparing() ? 'lucideLoaderCircle' : 'lucideDownload'"
+                [class.animate-spin]="preparing()"
+              />
+              Prepare launching
+            </button>
+          </div>
+          <small class="settings__hint">
+            <em>Prepare launching</em> downloads RetroArch and the recommended core for every system
+            in your library now, so the first Play is instant.
+          </small>
 
-      <!-- Thumbnails --------------------------------------------------------- -->
-      <section class="settings__section">
-        <h3 class="settings__heading">Thumbnail cache</h3>
-        <p class="settings__hint">
-          Resized grid art, kept outside your library so it never travels with an export.
-        </p>
-        @if (thumbnailLocation(); as location) {
-          <p class="settings__path" [title]="location">{{ location }}</p>
-        }
-        <div class="settings__row settings__row--wrap">
-          <p-button
-            label="Change folder…"
-            icon="pi pi-folder-open"
-            size="small"
-            [outlined]="true"
-            (onClick)="chooseThumbnailDir()"
-          />
-          @if (thumbnailDir()) {
-            <p-button
-              label="Use default"
-              icon="pi pi-undo"
-              size="small"
-              [text]="true"
-              severity="secondary"
-              (onClick)="useDefaultThumbnailDir()"
-            />
+          @if (emulatorOverrides().length > 0) {
+            <p class="settings__subheading">Per-system emulators</p>
+            <ul class="settings__list">
+              @for (emulator of emulatorOverrides(); track emulator.system) {
+                <li class="settings__list-row">
+                  <strong>{{ emulator.system }}</strong>
+                  <span class="settings__list-detail">
+                    @if (emulator.kind === 'custom') {
+                      <span [title]="emulator.executablePath">Custom emulator</span>
+                    } @else {
+                      RetroArch{{ emulator.core ? ' · ' + emulator.core : '' }}
+                    }
+                  </span>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="ghost"
+                    (click)="forgetEmulator(emulator.system)"
+                  >
+                    <ng-icon name="lucideX" />Reset
+                  </button>
+                </li>
+              }
+            </ul>
           }
-          <span class="settings__spacer"></span>
-          <p-button
-            label="Clear cache"
-            icon="pi pi-trash"
-            size="small"
-            [text]="true"
-            severity="secondary"
-            [loading]="clearing()"
-            (onClick)="clearCache()"
-          />
-        </div>
-      </section>
-    </div>
+        </section>
 
-    <ng-template #footer>
-      <p-button label="Done" icon="pi pi-check" (onClick)="onVisible(false)" />
-    </ng-template>
-  </p-dialog>
+        <!-- Thumbnails --------------------------------------------------------- -->
+        <section class="settings__section">
+          <h3 class="settings__heading">Thumbnail cache</h3>
+          <p class="settings__hint">
+            Resized grid art, kept outside your library so it never travels with an export.
+          </p>
+          @if (thumbnailLocation(); as location) {
+            <p class="settings__path" [title]="location">{{ location }}</p>
+          }
+          <div class="settings__row settings__row--wrap">
+            <button hlmBtn size="sm" variant="outline" (click)="chooseThumbnailDir()">
+              <ng-icon name="lucideFolderOpen" />Change folder…
+            </button>
+            @if (thumbnailDir()) {
+              <button hlmBtn size="sm" variant="ghost" (click)="useDefaultThumbnailDir()">
+                <ng-icon name="lucideUndo2" />Use default
+              </button>
+            }
+            <span class="settings__spacer"></span>
+            <button hlmBtn size="sm" variant="ghost" [disabled]="clearing()" (click)="clearCache()">
+              <ng-icon
+                [name]="clearing() ? 'lucideLoaderCircle' : 'lucideTrash2'"
+                [class.animate-spin]="clearing()"
+              />
+              Clear cache
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <hlm-dialog-footer>
+        <button hlmBtn (click)="onVisible(false)"><ng-icon name="lucideCheck" />Done</button>
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
 }

@@ -3,8 +3,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--p-content-background);
-  border-left: 1px solid var(--p-content-border-color);
+  background: var(--card);
+  border-left: 1px solid var(--border);
 }
 
 .details {
@@ -22,14 +22,14 @@
   justify-content: center;
   height: 15rem;
   padding: 0.85rem;
-  background: var(--p-surface-900, rgb(0 0 0 / 30%));
+  background: var(--background, rgb(0 0 0 / 30%));
 }
 
 .details__media {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: var(--p-border-radius-sm, 6px);
+  border-radius: calc(var(--radius) - 2px);
 }
 
 .details__noart,
@@ -38,10 +38,10 @@
   flex-direction: column;
   align-items: center;
   gap: 0.4rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   opacity: 0.6;
 
-  i {
+  ng-icon {
     font-size: 2.5rem;
   }
 }
@@ -52,18 +52,18 @@
   align-items: center;
   gap: 0.5rem;
   padding: 1.5rem 2rem;
-  border: 1px dashed var(--p-content-border-color);
-  border-radius: var(--p-border-radius-md, 8px);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
   background: transparent;
-  color: var(--p-text-color);
+  color: var(--foreground);
   cursor: pointer;
 
   &:hover {
-    border-color: var(--p-primary-color);
-    color: var(--p-primary-color);
+    border-color: var(--primary);
+    color: var(--primary);
   }
 
-  i {
+  ng-icon {
     font-size: 2rem;
   }
 }
@@ -74,7 +74,7 @@
   gap: 0.4rem;
   padding: 0.5rem 0.6rem;
   overflow-x: auto;
-  border-bottom: 1px solid var(--p-content-border-color);
+  border-bottom: 1px solid var(--border);
 }
 
 .details__thumb {
@@ -85,10 +85,10 @@
   width: 3rem;
   height: 3rem;
   padding: 0;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: var(--p-surface-900, rgb(0 0 0 / 25%));
-  color: var(--p-text-muted-color);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--background, rgb(0 0 0 / 25%));
+  color: var(--muted-foreground);
   cursor: pointer;
   overflow: hidden;
 
@@ -99,13 +99,13 @@
   }
 
   &:hover {
-    border-color: var(--p-primary-color);
+    border-color: var(--primary);
   }
 }
 
 .details__thumb--active {
-  border-color: var(--p-primary-color);
-  outline: 1px solid var(--p-primary-color);
+  border-color: var(--primary);
+  outline: 1px solid var(--primary);
 }
 
 /* The artwork-management row (§8.3, tasks 6.5–6.6) and the flags row (6.3). */
@@ -119,7 +119,7 @@
 
 .details__media-actions {
   padding: 0.4rem 0.6rem;
-  border-bottom: 1px solid var(--p-content-border-color);
+  border-bottom: 1px solid var(--border);
 }
 
 .details__add-media {
@@ -140,9 +140,9 @@
   gap: 0.5rem;
   margin-bottom: 0.75rem;
   padding: 0.3rem 0.35rem 0.3rem 0.6rem;
-  border: 1px solid color-mix(in srgb, var(--p-primary-color) 40%, transparent);
-  border-radius: var(--p-border-radius-sm, 6px);
-  background: color-mix(in srgb, var(--p-primary-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+  border-radius: calc(var(--radius) - 2px);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
   font-size: 0.82rem;
 }
 
@@ -163,8 +163,9 @@
   min-width: 0;
 }
 
-/** The Normalize-name action, kept compact beside the title (§8.6, task 17.4). */
-.details__normalize {
+/** The Normalize-name and Manage actions, kept compact beside the title. */
+.details__normalize,
+.details__manage-btn {
   flex: 0 0 auto;
   margin-top: 0.15rem;
 }
@@ -179,7 +180,7 @@
 
 .details__subtitle {
   margin: 0.35rem 0 0;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.85rem;
 }
 
@@ -188,8 +189,12 @@
   align-items: center;
   gap: 0.15rem;
   margin-top: 0.5rem;
-  color: var(--p-yellow-400, #facc15);
+  color: var(--color-yellow-400, #facc15);
   font-size: 0.9rem;
+
+  ng-icon {
+    font-size: 1rem;
+  }
 }
 
 .details__star,
@@ -212,11 +217,11 @@
 
 .details__star-clear {
   margin-left: 0.35rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   font-size: 0.75rem;
 
   &:hover {
-    color: var(--p-text-color);
+    color: var(--foreground);
   }
 }
 
@@ -228,7 +233,42 @@
     font-size: 0.72rem;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
+  }
+}
+
+/* A collapsible section heading: the whole row is the toggle, with a chevron that
+   points down when open and right when hidden (task: collapse the description). */
+.details__section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+
+  h3 {
+    margin: 0;
+  }
+
+  .details__section-chevron {
+    font-size: 0.6rem;
+    color: var(--muted-foreground);
+    transition: color 0.15s;
+  }
+
+  &:hover .details__section-chevron {
+    color: var(--foreground);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--primary);
+    outline-offset: 2px;
+    border-radius: calc(var(--radius) - 2px);
   }
 }
 
@@ -239,7 +279,7 @@
   margin: 0;
 
   dt {
-    color: var(--p-text-muted-color);
+    color: var(--muted-foreground);
     font-size: 0.8rem;
   }
 
@@ -251,8 +291,14 @@
 }
 
 .details__mono {
-  font-family: var(--p-font-family-mono, ui-monospace, 'Cascadia Code', 'Consolas', monospace);
+  font-family: ui-monospace, 'Cascadia Code', 'Consolas', monospace;
   font-size: 0.76rem;
+}
+
+/* The Scrape action sits below the metadata sections and needs the same breathing
+   room they give each other, or its button crowds the row above it. */
+.details__scrape {
+  margin-top: 1.25rem;
 }
 
 .details__empty {
@@ -263,10 +309,10 @@
   justify-content: center;
   gap: 0.6rem;
   padding: 2rem;
-  color: var(--p-text-muted-color);
+  color: var(--muted-foreground);
   text-align: center;
 
-  i {
+  ng-icon {
     font-size: 1.8rem;
     opacity: 0.5;
   }

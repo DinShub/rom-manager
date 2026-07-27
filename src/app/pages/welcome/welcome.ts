@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { ButtonModule } from 'primeng/button';
-import { CardModule } from 'primeng/card';
-import { ProgressBarModule } from 'primeng/progressbar';
-import { TagModule } from 'primeng/tag';
+import { NgIcon } from '@ng-icons/core';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
+import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmCardImports } from '@spartan-ng/helm/card';
+import { HlmProgressImports } from '@spartan-ng/helm/progress';
 
 import type { AppInfo } from '../../../shared/ipc/contract';
 import { IpcCallError } from '../../../shared/ipc/errors';
@@ -14,7 +15,14 @@ import { LibraryPanel } from './library-panel/library-panel';
 
 @Component({
   selector: 'app-welcome',
-  imports: [ButtonModule, CardModule, LibraryPanel, ProgressBarModule, TagModule],
+  imports: [
+    HlmBadgeImports,
+    HlmButtonImports,
+    HlmCardImports,
+    HlmProgressImports,
+    LibraryPanel,
+    NgIcon,
+  ],
   templateUrl: './welcome.html',
   styleUrl: './welcome.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

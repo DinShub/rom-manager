@@ -1,9 +1,11 @@
 <div class="grid__toolbar">
-  <p-iconfield class="grid__search">
-    <p-inputicon class="pi pi-search" />
+  <hlm-input-group class="grid__search">
+    <hlm-input-group-addon>
+      <ng-icon name="lucideSearch" />
+    </hlm-input-group-addon>
     <input
       #searchInput
-      pInputText
+      hlmInputGroupInput
       type="search"
       placeholder="Search name or file…"
       aria-label="Search games"
@@ -11,40 +13,51 @@
       (input)="search.set($any($event.target).value)"
       (keydown.escape)="search.set('')"
     />
-  </p-iconfield>
+  </hlm-input-group>
 
-  <p-select
+  <hlm-select
     class="grid__select"
-    [options]="artOptions"
     [ngModel]="artType()"
     (ngModelChange)="setArtType($event)"
-    optionLabel="label"
-    optionValue="value"
-    appendTo="body"
-    ariaLabel="Artwork shown on tiles"
-  />
+    aria-label="Artwork shown on tiles"
+  >
+    <hlm-select-trigger class="w-full">
+      <hlm-select-value placeholder="Artwork" />
+    </hlm-select-trigger>
+    <hlm-select-content *hlmSelectPortal>
+      @for (option of artOptions; track option.value) {
+        <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+      }
+    </hlm-select-content>
+  </hlm-select>
 
-  <p-select
+  <hlm-select
     class="grid__select"
-    [options]="sortOptions"
     [ngModel]="sort()"
     (ngModelChange)="setSort($event)"
-    optionLabel="label"
-    optionValue="value"
-    appendTo="body"
-    ariaLabel="Sort order"
-  />
+    aria-label="Sort order"
+  >
+    <hlm-select-trigger class="w-full">
+      <hlm-select-value placeholder="Sort" />
+    </hlm-select-trigger>
+    <hlm-select-content *hlmSelectPortal>
+      @for (option of sortOptions; track option.value) {
+        <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+      }
+    </hlm-select-content>
+  </hlm-select>
 
   <div class="grid__filters" role="group" aria-label="Filters">
     @for (option of filterOptions; track option.value) {
-      <p-button
-        size="small"
-        severity="secondary"
-        [label]="option.label"
-        [outlined]="!isFilterActive(option.value)"
+      <button
+        hlmBtn
+        size="sm"
+        [variant]="isFilterActive(option.value) ? 'secondary' : 'outline'"
         [attr.aria-pressed]="isFilterActive(option.value)"
-        (onClick)="toggleFilter(option.value)"
-      />
+        (click)="toggleFilter(option.value)"
+      >
+        {{ option.label }}
+      </button>
     }
   </div>
 
@@ -73,19 +86,19 @@
 >
   @if (system() === undefined) {
     <div class="grid__empty">
-      <i class="pi pi-th-large"></i>
+      <ng-icon name="lucideLayoutGrid" />
       <p>Pick a system on the left to see its games.</p>
     </div>
   } @else if (allGames().length === 0) {
     <div class="grid__empty">
-      <i class="pi pi-inbox"></i>
+      <ng-icon name="lucideInbox" />
       <p>{{ system()!.displayName }} has no ROMs the app can see.</p>
     </div>
   } @else if (games().length === 0) {
     <div class="grid__empty">
-      <i class="pi pi-filter-slash"></i>
+      <ng-icon name="lucideFilterX" />
       <p>No games match the search and filters.</p>
-      <p-button label="Clear" size="small" [text]="true" (onClick)="clearQuery()" />
+      <button hlmBtn size="sm" variant="ghost" (click)="clearQuery()">Clear</button>
     </div>
   } @else {
     <!-- The spacer carries the full height so the scrollbar tells the truth;
