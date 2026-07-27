@@ -43,13 +43,28 @@ export interface LaunchResolution {
   readonly bios: BiosLaunchGate;
 }
 
-/** Why a spawn was refused, when it was (§11.5). */
+/** Why a spawn was refused, when it was (§11.5, §17.4). */
 export type LaunchRefusal =
   | 'needs-first-launch'
   | 'needs-preparation'
   | 'bios-blocked'
   | 'no-core'
-  | 'not-configured';
+  | 'not-configured'
+  | 'emulator-path-invalid';
+
+/**
+ * A configured emulator path that no longer exists (§17.4) — a custom emulator's
+ * `.exe`, or a user-chosen external RetroArch folder with no `retroarch.exe`. The
+ * renderer names it in the recovery dialog and offers to re-point or switch to
+ * managed RetroArch. Distinct from `needs-preparation`, which means the *managed*
+ * RetroArch simply has not been downloaded yet (the normal, portable path).
+ */
+export interface EmulatorPathProblem {
+  readonly system: string;
+  readonly kind: EmulatorKind;
+  /** The missing path, when one was configured (a custom `.exe`, or the dead RA folder). */
+  readonly path?: string;
+}
 
 /** The outcome of a `launch:play` attempt (§11.5). */
 export interface LaunchResult {
@@ -58,6 +73,8 @@ export interface LaunchResult {
   readonly reason?: LaunchRefusal;
   /** The gate, when refused for a missing required BIOS. */
   readonly bios?: BiosLaunchGate;
+  /** The broken emulator, when refused for `emulator-path-invalid` (§17.4). */
+  readonly emulator?: EmulatorPathProblem;
   /** The running-game handle, when launched. */
   readonly running?: RunningGame;
 }

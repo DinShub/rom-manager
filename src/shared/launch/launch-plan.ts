@@ -124,6 +124,43 @@ export function findSystemCoverage(
   return coverages.find((coverage) => coverage.system.toLowerCase() === key);
 }
 
+/**
+ * Whether a launch is blocked by an emulator path that no longer exists (§17.4,
+ * task 15.4). Pure so the branch is unit-tested; the caller supplies the four
+ * filesystem facts (does the custom `.exe` exist, was RetroArch's exe found, was
+ * the RetroArch folder user-set-and-broken) and this decides the outcome:
+ *
+ * - `custom-missing` — a custom emulator whose `.exe` is gone → recovery dialog.
+ * - `user-retroarch-missing` — the user pointed at an external RetroArch folder
+ *   that has no `retroarch.exe` → recovery dialog.
+ * - `needs-preparation` — the *managed* RetroArch simply is not downloaded yet;
+ *   the normal, portable download path, kept distinct from the two above.
+ * - `ok` — the path is healthy; proceed.
+ */
+export type EmulatorPathOutcome = 'ok' | 'custom-missing' | 'user-retroarch-missing' | 'needs-preparation';
+
+export interface EmulatorPathFacts {
+  readonly kind: EmulatorKind;
+  /** `custom`: whether the configured executable exists on disk. */
+  readonly customExecutableExists?: boolean;
+  /** `retroarch`: whether a `retroarch.exe` was found (managed or user folder). */
+  readonly retroarchExeFound?: boolean;
+  /** `retroarch`: whether the user set an external folder that has no `retroarch.exe`. */
+  readonly userRetroarchDirBroken?: boolean;
+}
+
+export function emulatorPathOutcome(facts: EmulatorPathFacts): EmulatorPathOutcome {
+  if (facts.kind === 'custom') {
+    return facts.customExecutableExists === true ? 'ok' : 'custom-missing';
+  }
+  if (facts.retroarchExeFound === true) {
+    return 'ok';
+  }
+  // Not found: a dead *user-set* folder is a broken path to recover from; the
+  // managed default just needs downloading (`needs-preparation`).
+  return facts.userRetroarchDirBroken === true ? 'user-retroarch-missing' : 'needs-preparation';
+}
+
 /** One system's managed-RetroArch download target for the "Prepare launching" batch. */
 export interface PrepareTarget {
   readonly system: string;

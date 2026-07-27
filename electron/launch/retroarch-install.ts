@@ -80,6 +80,21 @@ export class RetroArchInstaller {
     return (await this.exePath()) !== undefined;
   }
 
+  /**
+   * True when the user pointed `retroarchDir` at a folder that has no
+   * `retroarch.exe` (§17.4) — a broken *user-set* path to recover from, kept
+   * distinct from the managed default simply not being downloaded yet. When no
+   * `retroarchDir` is set (the managed default), this is never a broken user
+   * path, so it returns false.
+   */
+  async hasBrokenUserDir(): Promise<boolean> {
+    const dir = (await this.#settings.read()).launch.retroarchDir;
+    if (dir === undefined || dir.trim() === '') {
+      return false;
+    }
+    return this.#findExe(dir) === undefined;
+  }
+
   /** Absolute path a core's `.dll` has (or would have) under the install root. */
   async coreDllPath(core: string): Promise<string | undefined> {
     const root = await this.installRoot();

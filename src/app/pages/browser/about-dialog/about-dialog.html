@@ -30,6 +30,8 @@
         <dd>{{ info.platform }} / {{ info.arch }}</dd>
         <dt>Build</dt>
         <dd>{{ info.packaged ? 'Packaged' : 'Development' }}</dd>
+        <dt>Mode</dt>
+        <dd>{{ portableLabel(info.portable) }}</dd>
         <dt>Data folder</dt>
         <dd class="about__path" [title]="info.userDataPath">{{ info.userDataPath }}</dd>
         <dt>Log file</dt>

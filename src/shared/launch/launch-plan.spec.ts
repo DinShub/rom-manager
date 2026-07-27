@@ -4,6 +4,7 @@ import {
   biosLaunchGate,
   defaultEmulatorConfig,
   distinctCores,
+  emulatorPathOutcome,
   findSystemCoverage,
   prepareTargets,
   resolveEmulator,
@@ -132,6 +133,32 @@ describe('launch plan (§11.5, task 13.7)', () => {
         { system: 'psx', core: 'pcsx_rearmed' },
       ]);
       expect(distinctCores(targets)).toEqual(['genesis_plus_gx', 'pcsx_rearmed']);
+    });
+  });
+
+  describe('emulatorPathOutcome (§17.4, task 15.4)', () => {
+    it('passes a custom emulator whose executable exists', () => {
+      expect(emulatorPathOutcome({ kind: 'custom', customExecutableExists: true })).toBe('ok');
+    });
+
+    it('flags a custom emulator whose executable is gone', () => {
+      expect(emulatorPathOutcome({ kind: 'custom', customExecutableExists: false })).toBe('custom-missing');
+    });
+
+    it('passes RetroArch when its exe was found (managed or user folder)', () => {
+      expect(emulatorPathOutcome({ kind: 'retroarch', retroarchExeFound: true })).toBe('ok');
+    });
+
+    it('flags a user-set RetroArch folder that has no retroarch.exe', () => {
+      expect(
+        emulatorPathOutcome({ kind: 'retroarch', retroarchExeFound: false, userRetroarchDirBroken: true }),
+      ).toBe('user-retroarch-missing');
+    });
+
+    it('asks for preparation when managed RetroArch is simply not downloaded', () => {
+      expect(
+        emulatorPathOutcome({ kind: 'retroarch', retroarchExeFound: false, userRetroarchDirBroken: false }),
+      ).toBe('needs-preparation');
     });
   });
 

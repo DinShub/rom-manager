@@ -1,4 +1,5 @@
 import type { IpcError } from './errors';
+import type { PortableMode } from '../app/portable';
 import type { BiosInventory } from '../bios/bios-inventory';
 import type { BiosRequirement } from '../bios/bios-table';
 import type {
@@ -44,10 +45,16 @@ export interface AppInfo {
   readonly platform: string;
   readonly arch: string;
   readonly packaged: boolean;
-  /** Absolute path of the Electron `userData` directory. */
+  /** Absolute path of the Electron `userData` directory (portable-aware, §17). */
   readonly userDataPath: string;
   /** Absolute path of the main-process log file. */
   readonly logFilePath: string;
+  /**
+   * How the data location was chosen (§17.6): `portable` (beside the exe),
+   * `installed` (%APPDATA%), or `portable-fallback` (a portable build whose exe
+   * folder was not writable, so it fell back to %APPDATA%).
+   */
+  readonly portable: PortableMode;
 }
 
 /** Result of the native folder picker; `path` is absent when cancelled. */

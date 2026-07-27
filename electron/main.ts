@@ -1,7 +1,9 @@
 import { app, BrowserWindow, net, shell } from 'electron';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { PORTABLE_DATA_DIRNAME, resolveUserDataDir } from '../src/shared/app/portable';
+import type { ResolvedUserData } from '../src/shared/app/portable';
 import { toIpcError } from '../src/shared/ipc/errors';
 import type { LibraryDiff } from '../src/shared/library/diff';
 import { biosDirectoryFor } from '../src/shared/library/layout';
@@ -166,6 +168,9 @@ function bootstrap(): void {
     packaged: app.isPackaged,
     development: isDevelopment,
     logFile: logger.filePath,
+    // Where all app data lives, and how that was decided (§17.6, task 15.3).
+    dataMode: portableLocation.mode,
+    userData: app.getPath('userData'),
   });
 
   const userDataPath = app.getPath('userData');
@@ -252,6 +257,7 @@ function bootstrap(): void {
     scrape,
     thumbnails,
     userDataPath,
+    portable: portableLocation.mode,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
     onWatchSettingChanged: () => void reevaluateWatch(settings),
   });
@@ -263,6 +269,62 @@ function bootstrap(): void {
     }
   });
 }
+
+/**
+ * The exe's real directory when this is a portable build, or a folder that opts
+ * in via a `portable.dat` marker (§17.1, task 15.6); `undefined` otherwise.
+ *
+ * electron-builder's portable target sets `PORTABLE_EXECUTABLE_DIR` to the true
+ * launch directory (the exe self-extracts to `%TEMP%`, so `__dirname` cannot be
+ * used — §17.1). The optional marker beside `process.execPath` makes an
+ * installed/unpacked build portable too, for power users; off by default.
+ */
+function portableDirCandidate(): string | undefined {
+  const fromEnv = process.env['PORTABLE_EXECUTABLE_DIR'];
+  if (fromEnv !== undefined && fromEnv.trim() !== '') {
+    return fromEnv;
+  }
+  const exeDir = path.dirname(process.execPath);
+  return existsSync(path.join(exeDir, 'portable.dat')) ? exeDir : undefined;
+}
+
+/** The real writability probe (§17.2): create the folder, write and delete a probe file. */
+function probeWritableDir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, '.write-probe');
+    writeFileSync(probe, '');
+    rmSync(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves where all app data lives and points Electron's `userData` at it — the
+ * single seam every store inherits (§5.1, §17). Run at the very top of the module
+ * so the logger, the media scheme, the single-instance lock and every store all
+ * resolve through the chosen root (task 15.2).
+ */
+function resolvePortableLocation(): ResolvedUserData {
+  const defaultUserData = app.getPath('userData');
+  const portableDir = portableDirCandidate();
+  const resolved = resolveUserDataDir({
+    ...(portableDir === undefined ? {} : { portableDir }),
+    defaultUserData,
+    dataDirName: PORTABLE_DATA_DIRNAME,
+    probeWritable: probeWritableDir,
+  });
+  // A no-op for `installed`/`portable-fallback` (dir === default); only a writable
+  // portable build redirects userData beside the exe.
+  if (resolved.dir !== defaultUserData) {
+    app.setPath('userData', resolved.dir);
+  }
+  return resolved;
+}
+
+const portableLocation = resolvePortableLocation();
 
 // Privileged schemes have to be declared before the app is ready, so this runs
 // at import time rather than in `bootstrap`.

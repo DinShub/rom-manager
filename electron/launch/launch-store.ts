@@ -13,7 +13,7 @@ import { fileNameOf } from '../../src/shared/library/paths';
 import { resolveCore } from '../../src/shared/launch/core-table';
 import { buildCustomArgs, buildRetroArchArgs } from '../../src/shared/launch/launch-command';
 import type { LaunchRequest, LaunchResolution, LaunchResult, RunningGame } from '../../src/shared/launch/launch-ipc';
-import { biosLaunchGate, prepareTargets, resolveEmulator, distinctCores } from '../../src/shared/launch/launch-plan';
+import { biosLaunchGate, emulatorPathOutcome, prepareTargets, resolveEmulator, distinctCores } from '../../src/shared/launch/launch-plan';
 import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launch-settings';
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
 import { OVERRIDE_CONFIG_NAME } from '../../src/shared/launch/retroarch';
@@ -170,7 +170,7 @@ export class LaunchStore {
     const running =
       config.kind === 'custom'
         ? await this.#playCustom(request, game.basename, config)
-        : await this.#playRetroArch(request, game.basename, config, settings.biosPath);
+        : await this.#playRetroArch(request, game.basename, config, settings.biosPath, settings.launch.retroarchDir);
     return running;
   }
 
@@ -201,8 +201,20 @@ export class LaunchStore {
     config: EmulatorConfig,
   ): Promise<LaunchResult> {
     const executablePath = config.executablePath;
+    // A configured custom emulator whose `.exe` is gone is recoverable, not a
+    // hard error (§17.4): return the refusal (the `custom-missing` verdict of
+    // `emulatorPathOutcome`) so the renderer can offer to re-point it or switch
+    // to managed RetroArch.
     if (executablePath === undefined || !existsSync(executablePath)) {
-      throw fail('not-found', 'The configured emulator executable was not found. Set it again in Settings.');
+      return {
+        launched: false,
+        reason: 'emulator-path-invalid',
+        emulator: {
+          system: request.system,
+          kind: 'custom',
+          ...(executablePath === undefined ? {} : { path: executablePath }),
+        },
+      };
     }
     const args = buildCustomArgs({
       argsTemplate: config.argsTemplate ?? '%ROM%',
@@ -217,6 +229,7 @@ export class LaunchStore {
     basename: string,
     config: EmulatorConfig,
     biosPathSetting: string | undefined,
+    retroarchDir: string | undefined,
   ): Promise<LaunchResult> {
     const core = resolveCore(request.system, config.core);
     if (core === undefined) {
@@ -230,7 +243,28 @@ export class LaunchStore {
     if (gate.blocked) {
       return { launched: false, reason: 'bios-blocked', bios: gate };
     }
-    if (!(await this.#deps.installer.isRetroArchPresent()) || !(await this.#deps.installer.isCorePresent(core))) {
+    if (!(await this.#deps.installer.isRetroArchPresent())) {
+      // A user-set RetroArch folder with no `retroarch.exe` is a broken path to
+      // recover from (§17.4); the managed default simply needs downloading.
+      const outcome = emulatorPathOutcome({
+        kind: 'retroarch',
+        retroarchExeFound: false,
+        userRetroarchDirBroken: await this.#deps.installer.hasBrokenUserDir(),
+      });
+      if (outcome === 'user-retroarch-missing') {
+        return {
+          launched: false,
+          reason: 'emulator-path-invalid',
+          emulator: {
+            system: request.system,
+            kind: 'retroarch',
+            ...(retroarchDir === undefined || retroarchDir.trim() === '' ? {} : { path: retroarchDir }),
+          },
+        };
+      }
+      return { launched: false, reason: 'needs-preparation' };
+    }
+    if (!(await this.#deps.installer.isCorePresent(core))) {
       return { launched: false, reason: 'needs-preparation' };
     }
 

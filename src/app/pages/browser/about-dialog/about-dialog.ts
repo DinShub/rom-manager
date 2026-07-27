@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { ButtonModule } from 'primeng/button';
 import { DialogModule } from 'primeng/dialog';
 
+import type { PortableMode } from '../../../../shared/app/portable';
 import type { AppInfo } from '../../../../shared/ipc/contract';
 import { IpcService } from '../../../core/ipc/ipc.service';
 
@@ -41,6 +42,18 @@ export class AboutDialog {
   onVisible(visible: boolean): void {
     if (!visible) {
       this.open.set(false);
+    }
+  }
+
+  /** How the app resolved where its data lives (§17.6, task 15.3). */
+  portableLabel(mode: PortableMode): string {
+    switch (mode) {
+      case 'portable':
+        return 'Portable — data beside the app';
+      case 'portable-fallback':
+        return 'Portable — fell back to %APPDATA%';
+      case 'installed':
+        return 'Installed';
     }
   }
 }

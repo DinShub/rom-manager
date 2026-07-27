@@ -9,6 +9,7 @@ import type {
   IpcRequest,
   IpcResponse,
 } from '../src/shared/ipc/contract';
+import type { PortableMode } from '../src/shared/app/portable';
 import { ipcFail, ipcOk, toIpcError } from '../src/shared/ipc/errors';
 import type { IpcError, IpcResult } from '../src/shared/ipc/errors';
 import { isTaskKind } from '../src/shared/ipc/tasks';
@@ -158,6 +159,8 @@ export interface IpcDependencies {
   readonly thumbnails: ThumbnailCache;
   /** The default thumbnail-cache base folder, when the setting names no other (10.1). */
   readonly userDataPath: string;
+  /** How the data location was resolved, for `app:info` (§17.6, task 15.3). */
+  readonly portable: PortableMode;
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
   /** Re-applies the `watchLibrary` setting to the open root after a change (10.1). */
@@ -179,6 +182,7 @@ export function registerIpcHandlers({
   scrape,
   thumbnails,
   userDataPath,
+  portable,
   onRootOpened,
   onWatchSettingChanged,
 }: IpcDependencies): void {
@@ -193,6 +197,7 @@ export function registerIpcHandlers({
     packaged: app.isPackaged,
     userDataPath: app.getPath('userData'),
     logFilePath: logger.filePath,
+    portable,
   }));
 
   handle(logger, 'task:start', (request) => {

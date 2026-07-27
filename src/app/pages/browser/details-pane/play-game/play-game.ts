@@ -7,7 +7,7 @@ import { ProgressBarModule } from 'primeng/progressbar';
 import { TagModule } from 'primeng/tag';
 import { TooltipModule } from 'primeng/tooltip';
 
-import type { LaunchResolution } from '../../../../../shared/launch/launch-ipc';
+import type { EmulatorPathProblem, LaunchResolution } from '../../../../../shared/launch/launch-ipc';
 import type { EmulatorConfig, EmulatorKind } from '../../../../../shared/launch/launch-settings';
 import { ROM_PLACEHOLDER } from '../../../../../shared/launch/launch-settings';
 import type { IndexedGame } from '../../../../../shared/library/library-index';
@@ -16,7 +16,7 @@ import { LibraryStore } from '../../../../core/library/library-store';
 import { NotificationService } from '../../../../core/ui/notification.service';
 import type { TaskRun } from '../../../../core/ipc/task.service';
 
-type Phase = 'first-launch' | 'preparing' | 'blocked';
+type Phase = 'first-launch' | 'preparing' | 'blocked' | 'emulator-invalid';
 
 /**
  * The Play action for a game (§11.5, task 13.9).
@@ -54,6 +54,12 @@ export class PlayGame {
   readonly busy = signal(false);
   readonly resolution = signal<LaunchResolution | undefined>(undefined);
 
+  // Broken-emulator recovery state (§17.4).
+  readonly emulatorProblem = signal<EmulatorPathProblem | undefined>(undefined);
+  readonly emulatorKindLabel = computed(() =>
+    this.emulatorProblem()?.kind === 'retroarch' ? 'RetroArch folder' : 'emulator',
+  );
+
   // First-launch prompt state.
   readonly chosenKind = signal<EmulatorKind>('retroarch');
   readonly executablePath = signal('');
@@ -72,6 +78,8 @@ export class PlayGame {
         return 'Preparing RetroArch';
       case 'blocked':
         return 'A required BIOS is missing';
+      case 'emulator-invalid':
+        return 'That emulator could not be found';
     }
   });
 
@@ -264,8 +272,51 @@ export class PlayGame {
       case 'needs-preparation':
         this.#notify.info('Preparation needed', 'RetroArch or the core still needs downloading.');
         break;
+      case 'emulator-path-invalid':
+        if (result.emulator !== undefined) {
+          this.emulatorProblem.set(result.emulator);
+          this.phase.set('emulator-invalid');
+          this.open.set(true);
+        }
+        break;
       default:
         break;
     }
+  }
+
+  /** §17.4 recovery — switch the broken emulator to managed RetroArch, then retry. */
+  useManagedEmulator(): Promise<void> {
+    return this.#recover((problem) => this.#launch.useManagedRetroArch(problem));
+  }
+
+  /** §17.4 recovery — re-point the broken emulator path, then retry. */
+  repointEmulator(): Promise<void> {
+    return this.#recover((problem) => this.#launch.repointEmulator(problem));
+  }
+
+  /** Applies a recovery fix and, if it took, re-resolves and continues the launch. */
+  async #recover(fix: (problem: EmulatorPathProblem) => Promise<boolean>): Promise<void> {
+    const problem = this.emulatorProblem();
+    const game = this.game();
+    if (problem === undefined || game === undefined || this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    const ok = await fix(problem);
+    this.busy.set(false);
+    if (!ok) {
+      return; // cancelled or failed — leave the dialog for another try
+    }
+    this.open.set(false);
+    await this.#retry(game);
+  }
+
+  async #retry(game: IndexedGame): Promise<void> {
+    const resolution = await this.#launch.resolve(game);
+    if (resolution === undefined) {
+      return;
+    }
+    this.resolution.set(resolution);
+    await this.#continue(game, resolution);
   }
 }

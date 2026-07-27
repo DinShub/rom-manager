@@ -167,6 +167,24 @@
           <small class="play__hint">Import it from the BIOS panel, then try again.</small>
         </div>
       }
+
+      @case ('emulator-invalid') {
+        <div class="play__body">
+          <div class="play__center play__error">
+            <i class="pi pi-exclamation-triangle"></i>
+            <span>
+              The {{ emulatorKindLabel() }} set for <strong>{{ game.system }}</strong> could not be
+              found. It may have been moved, or the drive letter changed.
+            </span>
+          </div>
+          @if (emulatorProblem()?.path; as path) {
+            <p class="play__missing-path" [title]="path"><code>{{ path }}</code></p>
+          }
+          <small class="play__hint">
+            Switch this system to managed RetroArch, or point it at the new location.
+          </small>
+        </div>
+      }
     }
 
     <ng-template #footer>
@@ -186,6 +204,23 @@
         }
         @case ('blocked') {
           <p-button label="Close" (onClick)="dismiss()" />
+        }
+        @case ('emulator-invalid') {
+          <p-button label="Cancel" [text]="true" severity="secondary" (onClick)="dismiss()" />
+          <p-button
+            label="Choose a new path…"
+            icon="pi pi-folder-open"
+            [outlined]="true"
+            [disabled]="busy()"
+            (onClick)="repointEmulator()"
+          />
+          <p-button
+            label="Use RetroArch (managed)"
+            icon="pi pi-download"
+            [disabled]="busy()"
+            [loading]="busy()"
+            (onClick)="useManagedEmulator()"
+          />
         }
       }
     </ng-template>

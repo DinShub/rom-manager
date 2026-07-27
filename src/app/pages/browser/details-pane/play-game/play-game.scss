@@ -125,6 +125,17 @@
   font-size: 0.75rem;
 }
 
+.play__missing-path {
+  margin: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+
+  code {
+    font-size: 0.78rem;
+    color: var(--p-text-muted-color);
+  }
+}
+
 .play__missing {
   list-style: none;
   margin: 0;
