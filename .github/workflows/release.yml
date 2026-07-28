@@ -1,0 +1,144 @@
+name: Release
+
+# Packages the Windows builds (NSIS installer + portable exe) and publishes them
+# to a GitHub Release.
+#
+# Runs when:
+#   • a tag like `v1.2.3` is pushed  → builds AND publishes a Release for that tag
+#   • triggered manually (Actions ▸ Release ▸ Run workflow):
+#       - with a `tag` input   → builds AND publishes a Release for that tag
+#       - with no `tag` input   → builds only, uploading the exes as run artifacts
+#
+# Every run uploads the exes as workflow artifacts, so you can smoke-test the
+# pipeline without cutting a Release.
+#
+# Repository configuration required — see the two secrets below (both OPTIONAL):
+#   Settings ▸ Secrets and variables ▸ Actions ▸ New repository secret
+#     • SCREENSCRAPER_DEVID       — ScreenScraper developer id
+#     • SCREENSCRAPER_DEVPASSWORD — ScreenScraper developer password
+#   Without them the build still succeeds; the released app just ships with the
+#   scraper disabled (every other feature works). GITHUB_TOKEN is provided
+#   automatically — no setup needed. No code-signing secrets are used (the build
+#   is unsigned; users get a one-time SmartScreen prompt).
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0). Leave blank to only build artifacts.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write        # required to create the Release and upload assets
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest        # Windows: electron-builder emits the .exe targets
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Tag/version gate. On a tag (pushed or supplied) the package.json version is
+      # aligned to it so the artifact filenames read e.g. "ROM Manager-1.2.3-x64-setup.exe".
+      - name: Resolve release tag & version
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          if [ -n "$TAG" ]; then
+            VERSION="${TAG#v}"
+          else
+            VERSION="0.0.0-dev.${{ github.run_number }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag='$TAG', version='$VERSION'"
+
+      - name: Apply version to package.json
+        shell: bash
+        run: npm pkg set version="${{ steps.meta.outputs.version }}"   # in-place, no git interaction
+
+      # The bundled 7-Zip console is gitignored (redistributable but large), so CI
+      # supplies it from the runner's pre-installed 7-Zip. electron-builder's
+      # `extraResources` filter then ships resources/7-Zip/{7z.exe,7z.dll}. Enables
+      # .7z/.rar import and unpacking the managed RetroArch .7z at runtime.
+      - name: Stage bundled 7-Zip console
+        shell: pwsh
+        run: |
+          $dest = "resources/7-Zip"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $src = "C:\Program Files\7-Zip"
+          if (-not (Test-Path "$src\7z.exe")) {
+            $cmd = Get-Command 7z -ErrorAction SilentlyContinue
+            if ($cmd) { $src = Split-Path $cmd.Source }
+          }
+          if (-not (Test-Path "$src\7z.exe") -or -not (Test-Path "$src\7z.dll")) {
+            Write-Error "Could not find 7z.exe and 7z.dll on the runner (looked in '$src')."
+            exit 1
+          }
+          Copy-Item "$src\7z.exe" "$dest/7z.exe" -Force
+          Copy-Item "$src\7z.dll" "$dest/7z.dll" -Force
+          Write-Host "Staged 7-Zip from $src"
+
+      - name: Type-check (Electron main/preload)
+        run: npm run typecheck:electron
+
+      - name: Unit tests
+        run: npm test        # @angular/build:unit-test (Vitest); runs once — watch is off in CI
+
+      # Bundles the renderer + main/preload and embeds the ScreenScraper developer
+      # key (esbuild `define`). Missing secrets → a keyless build with the scraper off.
+      - name: Build
+        env:
+          SCREENSCRAPER_DEVID: ${{ secrets.SCREENSCRAPER_DEVID }}
+          SCREENSCRAPER_DEVPASSWORD: ${{ secrets.SCREENSCRAPER_DEVPASSWORD }}
+        run: npm run build
+
+      - name: Package (Windows installer + portable)
+        run: npx --no-install electron-builder --win --publish never
+
+      - name: List packaged artifacts
+        shell: bash
+        run: ls -la release/*.exe
+
+      # Always available, for both tag and no-tag runs.
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rom-manager-windows-${{ steps.meta.outputs.version }}
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      # Publishes only when a tag was resolved. action-gh-release creates the tag at
+      # the current commit if it does not exist yet (e.g. a manual run with a `tag`).
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ROM Manager ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release/*.exe
