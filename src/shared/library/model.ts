@@ -68,6 +68,17 @@ export interface GameMetadata {
   lastplayed?: string;
   /** Field names the user edited by hand, protected from re-scrapes (§8.1). */
   manualFields?: string[];
+  /**
+   * User-named sets this game belongs to (§22.7, task 25.1) — *"Beat these"*,
+   * *"Co-op night"*. Stored in the gamelist on the `manualFields` precedent, so
+   * they travel with the library, survive a rebuild, and stay invisible to
+   * ES-DE, which keeps writing its own `collections/` untouched (Q2).
+   *
+   * A game may sit in any number, order is the user's, and the names are theirs
+   * verbatim — including a comma, which the storage format escapes rather than
+   * strips.
+   */
+  collections?: string[];
 }
 
 export type ScrapeState = 'unscraped' | 'scraped' | 'partial' | 'unmatched' | 'error';

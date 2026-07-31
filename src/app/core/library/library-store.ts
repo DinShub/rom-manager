@@ -1,5 +1,9 @@
 import { Injectable, computed, signal } from '@angular/core';
 
+import {
+  deriveCollections,
+  gamesInCollection as collectionGames,
+} from '../../../shared/library/collections';
 import { applyDiff } from '../../../shared/library/diff';
 import type { LibraryDiff } from '../../../shared/library/diff';
 import { gameKey, patchIndex } from '../../../shared/library/library-index';
@@ -44,12 +48,50 @@ export class LibraryStore {
   /** The BIOS folder inventory (§10.5), or undefined until a BIOS scan has run. */
   readonly bios = computed(() => this.#index()?.bios);
 
+  /**
+   * The custom collections in this library (§22.7), derived from the games
+   * themselves — there is no separate list to fall out of step, so a collection
+   * exists exactly as long as a game says it is in one.
+   */
+  readonly collections = computed(() =>
+    deriveCollections(Object.values(this.#index()?.games ?? {}).flat()),
+  );
+
+  /** The games in one collection, across every system it draws from (§22.7). */
+  gamesInCollection(name: string): readonly IndexedGame[] {
+    return collectionGames(Object.values(this.#index()?.games ?? {}).flat(), name);
+  }
+
+  /**
+   * The collection the browser is filtered by — view state, like the selected
+   * system, which is why it lives here rather than in `CollectionsService`.
+   */
+  readonly #activeCollection = signal<string | undefined>(undefined);
+  readonly activeCollection = this.#activeCollection.asReadonly();
+
+  selectCollection(name: string | undefined): void {
+    this.#activeCollection.set(name);
+    // The previously selected game may not be in the new view.
+    this.#selectedGame.set(undefined);
+    this.#selectedGames.set(new Set<string>());
+  }
+
   readonly selectedSystemKey = this.#selectedSystem.asReadonly();
   readonly selectedSystem = computed(() =>
     this.systems().find((system) => system.key === this.#selectedSystem()),
   );
-  /** The games of the selected system — the centre pane's list (§4.2). */
+  /**
+   * The centre pane's list (§4.2): the selected system's games, or — when a
+   * collection is the active filter (§22.7) — that collection's games across
+   * every system it draws from. One or the other, never both: a game may be in
+   * any number of collections, so an intersection would mean nothing in
+   * particular and the grid must always show one clear thing.
+   */
   readonly games = computed<readonly IndexedGame[]>(() => {
+    const collection = this.#activeCollection();
+    if (collection !== undefined) {
+      return this.gamesInCollection(collection);
+    }
     const key = this.#selectedSystem();
     return key === undefined ? [] : this.gamesFor(key);
   });
@@ -151,7 +193,12 @@ export class LibraryStore {
   }
 
   selectSystem(systemKey: string | undefined): void {
-    if (systemKey !== this.#selectedSystem()) {
+    // Picking a system leaves a collection view (§22.7) — see `games` above.
+    const leavingCollection = this.#activeCollection() !== undefined;
+    if (leavingCollection) {
+      this.#activeCollection.set(undefined);
+    }
+    if (systemKey !== this.#selectedSystem() || leavingCollection) {
       this.#selectedSystem.set(systemKey);
       this.#selectedGame.set(undefined);
       this.#selectedGames.set(new Set<string>());

@@ -12,6 +12,7 @@ import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 
 import type { IndexedGame } from '../../../../shared/library/library-index';
 import type { SystemEntry } from '../../../../shared/library/model';
+import { CollectionsService } from '../../../core/library/collections.service';
 import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 
@@ -33,6 +34,7 @@ import { LibraryStore } from '../../../core/library/library-store';
 export class SystemList {
   readonly #store = inject(LibraryStore);
   readonly #library = inject(LibraryService);
+  readonly #collections = inject(CollectionsService);
 
   /** Arrow-right off the list hands focus to the grid (task 5.17). */
   readonly exitRight = output<void>();
@@ -42,6 +44,22 @@ export class SystemList {
   readonly rowRefs = viewChildren<ElementRef<HTMLElement>>('row');
 
   readonly systems = this.#store.systems;
+
+  /**
+   * §22.7 (task 25.2): the collections, listed beside the systems. Selecting one
+   * filters the grid; selecting a system clears it, because a game can be in any
+   * number of collections and "both at once" would mean nothing in particular.
+   */
+  readonly collections = this.#collections.all;
+
+  isActive(name: string): boolean {
+    const active = this.#collections.active();
+    return active !== undefined && active.toLowerCase() === name.toLowerCase();
+  }
+
+  selectCollection(name: string): void {
+    this.#collections.select(this.isActive(name) ? undefined : name);
+  }
   readonly selectedKey = this.#store.selectedSystemKey;
   readonly totalGames = this.#store.gameCount;
 
@@ -76,6 +94,10 @@ export class SystemList {
   }
 
   select(system: SystemEntry): void {
+    // Picking a system clears a collection filter: a game may be in any number
+    // of collections, so "this system *and* that collection" would mean nothing
+    // in particular, and the grid must always show one clear thing.
+    this.#collections.select(undefined);
     this.#store.selectSystem(system.key);
   }
 

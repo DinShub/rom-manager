@@ -3,6 +3,7 @@ import type { SystemEntry } from '../library/model';
 import type { MediaType } from '../library/media';
 import type { ExportDocument, ExportFile, ExportPlan, ExportScope } from '../library/export-plan';
 import { planBiosFiles, posix, resolveExportGames } from '../library/export-plan';
+import { normaliseCollections } from '../library/collections';
 import { extensionOf, fileNameOf } from '../library/paths';
 import type { MuosBios, MuosSystem } from './muos-systems';
 import { resolveMuosSystem } from './muos-systems';
@@ -59,6 +60,13 @@ export interface MuosExportOptions {
   readonly displayNames?: boolean;
   /** Write the `favorite` games into a muOS `Favourites` collection. Default off (§18.5). */
   readonly favourites?: boolean;
+  /**
+   * Also write each custom collection (§22.7, task 25.3) as its own muOS
+   * collection — the same `.cfg` document as favourites, under the collection's
+   * own name. Native, because a muOS collection is exactly this and nothing
+   * more; on ES-DE a collection only scopes what is exported (Q2).
+   */
+  readonly customCollections?: boolean;
   /** Which slot the card mounts in — only matters with `favourites`. Default SD1. */
   readonly sdSlot?: MuosSdSlot;
   /** Carry the BIOS the exported systems need to `MUOS/bios/` (§18.6). */
@@ -193,6 +201,21 @@ export interface MuosPreflight {
 
 /** Characters (and trailing dot/space) FAT32/exFAT cannot store in a name (§18.7). */
 const FAT32_ILLEGAL = /[<>:"/\\|?*]|[. ]$/;
+
+/**
+ * A collection name as a folder on the card (§22.7 over §18.7).
+ *
+ * Unlike a ROM basename — which is *skipped* when FAT32 cannot store it, because
+ * renaming somebody's file is not this app's business — a collection name is the
+ * app's own label, so it is sanitised rather than dropped: the games in it
+ * matter more than the punctuation in its name.
+ */
+function sanitiseMuosName(name: string): string {
+  return name
+    .replace(/[<>:"/\\|?*]/g, '-')
+    .replace(/[. ]+$/, '')
+    .trim();
+}
 
 interface FolderGroup {
   readonly resolved: ResolvedMuosSystem;
@@ -363,20 +386,32 @@ export function planMuosExport(
       }
 
       // Favourites collection (§18.5) — one .cfg per flagged game, its name hashed
-      // from the absolute on-device path so a device-side re-add dedupes.
-      if (withFavourites && game.metadata.favorite === true) {
+      // from the absolute on-device path so a device-side re-add dedupes. A
+      // custom collection (§22.7, task 25.3) is the same document under its own
+      // name, which is the whole reason it can export natively here.
+      const custom =
+        options.customCollections === true ? normaliseCollections(game.metadata.collections) : [];
+      const isFavourite = withFavourites && game.metadata.favorite === true;
+      if (isFavourite || custom.length > 0) {
         const onDevicePath = `${mount}/${MUOS_ROMS_DIRECTORY}/${resolved.folder}/${romFileName}`;
         const hash = fnv1a32Hex(onDevicePath);
         const displayName = game.metadata.name?.trim() || game.basename;
-        collectionEntries.push({
-          path: posix(
-            MUOS_COLLECTION_DIRECTORY,
-            FAVOURITES_COLLECTION,
-            `${game.basename}-${hash}.cfg`,
-          ),
-          content: `${onDevicePath}\n${resolved.folder}\n${displayName}`,
-        });
-        favouriteCount++;
+        const content = `${onDevicePath}\n${resolved.folder}\n${displayName}`;
+        // A collection name becomes a folder on the card, so it is sanitised the
+        // way §18.7 sanitises every muOS path.
+        const names = [
+          ...(isFavourite ? [FAVOURITES_COLLECTION] : []),
+          ...custom.map((name) => sanitiseMuosName(name)).filter((name) => name !== ''),
+        ];
+        for (const collection of names) {
+          collectionEntries.push({
+            path: posix(MUOS_COLLECTION_DIRECTORY, collection, `${game.basename}-${hash}.cfg`),
+            content,
+          });
+        }
+        if (isFavourite) {
+          favouriteCount++;
+        }
         collectionSample ??= onDevicePath;
       }
     }

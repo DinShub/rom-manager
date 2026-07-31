@@ -53,3 +53,37 @@
     </div>
   }
 </div>
+
+<!-- Collections (§22.7, task 25.2) — beside the systems, because a collection
+     is a way of looking at the library, not a place games live. -->
+@if (collections().length > 0) {
+  <div class="systems__header systems__header--secondary">
+    <span class="systems__title">Collections</span>
+    <span class="systems__total">{{ collections().length }}</span>
+  </div>
+
+  <div class="systems__list" role="listbox" aria-label="Collections">
+    @for (collection of collections(); track collection.key) {
+      <div
+        class="systems__row"
+        role="option"
+        tabindex="0"
+        [class.systems__row--selected]="isActive(collection.name)"
+        [attr.aria-selected]="isActive(collection.name)"
+        (click)="selectCollection(collection.name)"
+        (keydown.enter)="selectCollection(collection.name)"
+        (keydown.space)="selectCollection(collection.name)"
+      >
+        <div class="systems__row-main">
+          <span class="systems__name" [title]="collection.name">{{ collection.name }}</span>
+          <span class="systems__meta">
+            {{ collection.gameCount }} {{ collection.gameCount === 1 ? 'game' : 'games' }}
+            @if (collection.systems.length > 1) {
+              · {{ collection.systems.length }} systems
+            }
+          </span>
+        </div>
+      </div>
+    }
+  </div>
+}

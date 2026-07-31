@@ -108,6 +108,8 @@ export interface MuosExportPayloadOptions {
   readonly descriptions?: boolean;
   readonly displayNames?: boolean;
   readonly favourites?: boolean;
+  /** §22.7 (task 25.3): write each custom collection as a muOS collection too. */
+  readonly customCollections?: boolean;
   readonly sdSlot?: MuosSdSlot;
 }
 

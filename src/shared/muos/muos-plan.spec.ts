@@ -19,6 +19,18 @@ async function buildIndex(): Promise<LibraryIndex> {
   return mergeScan(undefined, scan, { revision: 'r1' });
 }
 
+/** The fixture index with each game's metadata rewritten — for collections (§22.7). */
+async function indexWith(
+  edit: (game: IndexedGame) => GameMetadata,
+): Promise<LibraryIndex> {
+  const index = await buildIndex();
+  const games: Record<string, IndexedGame[]> = {};
+  for (const [system, list] of Object.entries(index.games)) {
+    games[system] = list.map((game) => ({ ...game, metadata: edit(game) }));
+  }
+  return { ...index, games };
+}
+
 function fileAt(files: readonly ExportFile[], path: string): ExportFile | undefined {
   return files.find((file) => file.path === path);
 }
@@ -351,3 +363,35 @@ function makeIndex(systems: { entry: SystemEntry; games: IndexedGame[] }[]): Lib
     warnings: [],
   };
 }
+
+describe('custom collections on muOS (§22.7, task 25.3)', () => {
+  it('writes each collection as its own muOS collection, natively', async () => {
+    // A muOS collection *is* the favourites document under another name, which
+    // is the whole reason this can export natively rather than being scoped away.
+    const index = await indexWith((game) =>
+      game.basename === 'Golden Sun (USA, Europe)'
+        ? { ...game.metadata, collections: ['Beat these', 'Co-op night'] }
+        : game.metadata,
+    );
+    const plan = planMuosExport(index, { kind: 'library' }, { customCollections: true });
+    const paths = plan.documents.map((document) => document.path);
+    expect(paths.some((path) => path.includes('MUOS/info/collection/Beat these/'))).toBe(true);
+    expect(paths.some((path) => path.includes('MUOS/info/collection/Co-op night/'))).toBe(true);
+  });
+
+  it('writes none of them when the option is off', async () => {
+    const index = await indexWith((game) => ({ ...game.metadata, collections: ['Beat these'] }));
+    const plan = planMuosExport(index, { kind: 'library' }, {});
+    expect(plan.documents.every((document) => !document.path.includes('Beat these'))).toBe(true);
+  });
+
+  it('sanitises a name FAT32 cannot store, rather than dropping the collection', async () => {
+    // Unlike a ROM basename — which is skipped, because renaming somebody's file
+    // is not this app's business — the name here is the app's own label.
+    const index = await indexWith((game) => ({ ...game.metadata, collections: ['Co-op: night?'] }));
+    const plan = planMuosExport(index, { kind: 'library' }, { customCollections: true });
+    expect(
+      plan.documents.some((document) => document.path.includes('MUOS/info/collection/Co-op- night-/')),
+    ).toBe(true);
+  });
+});

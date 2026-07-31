@@ -1,0 +1,73 @@
+@if (available() && selectionCount() > 0) {
+  <button hlmBtn size="sm" variant="ghost" (click)="show()">
+    <ng-icon name="lucideLayers" />Collections
+  </button>
+
+  <hlm-dialog [state]="open() ? 'open' : 'closed'" (closed)="onVisible(false)">
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+      <hlm-dialog-header>
+        <h2 hlmDialogTitle>Collections</h2>
+        <p hlmDialogDescription>
+          {{ selectionCount() }} {{ selectionCount() === 1 ? 'game' : 'games' }} selected. A game may
+          be in any number of collections.
+        </p>
+      </hlm-dialog-header>
+
+      <div class="collections">
+        @for (row of membership(); track row.collection.key) {
+          <div class="collections__row">
+            <span class="collections__name" [title]="row.collection.name">
+              {{ row.collection.name }}
+            </span>
+            <span hlmBadge variant="secondary">
+              {{ row.inSet }} of {{ selectionCount() }}
+            </span>
+            <span class="collections__actions">
+              <button
+                hlmBtn
+                size="sm"
+                variant="outline"
+                [disabled]="busy() || row.inSet === selectionCount()"
+                (click)="add(row.collection.name)"
+              >
+                <ng-icon name="lucidePlus" />Add
+              </button>
+              <button
+                hlmBtn
+                size="sm"
+                variant="ghost"
+                [disabled]="busy() || row.inSet === 0"
+                (click)="remove(row.collection.name)"
+              >
+                <ng-icon name="lucideX" />Remove
+              </button>
+            </span>
+          </div>
+        } @empty {
+          <p class="collections__empty">
+            No collections yet. Name one below and the selected games start it.
+          </p>
+        }
+
+        <div class="collections__new">
+          <input
+            class="collections__input"
+            type="text"
+            placeholder="New collection"
+            aria-label="New collection name"
+            [value]="draft()"
+            (input)="setDraft($any($event.target).value)"
+            (keydown.enter)="create()"
+          />
+          <button hlmBtn size="sm" [disabled]="busy() || !canCreate()" (click)="create()">
+            <ng-icon name="lucidePlus" />Create and add
+          </button>
+        </div>
+      </div>
+
+      <hlm-dialog-footer>
+        <button hlmBtn variant="ghost" (click)="onVisible(false)">Done</button>
+      </hlm-dialog-footer>
+    </hlm-dialog-content>
+  </hlm-dialog>
+}

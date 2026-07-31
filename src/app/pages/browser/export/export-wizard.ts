@@ -20,6 +20,7 @@ import type { ScanExportTargetResult } from '../../../../shared/ipc/contract';
 import type { ExportFormat, ExportScope } from '../../../../shared/library/export-plan';
 import { applyTargetProfile } from '../../../../shared/library/target-scan';
 import type { MuosArtwork, MuosExportOptions, MuosSdSlot } from '../../../../shared/muos/muos-plan';
+import { sameCollection } from '../../../../shared/library/collections';
 import { fileNameOf } from '../../../../shared/library/paths';
 import { formatFileSize } from '../../../core/library/game-details';
 import type { TaskRun } from '../../../core/ipc/task.service';
@@ -74,6 +75,8 @@ export class ExportWizard {
   /** ES-DE's tree (§9) or muOS's (§18) — the choice that swaps the option block. */
   readonly format = signal<ExportFormat>('es-de');
   readonly scopeKind = signal<ScopeKind>('library');
+  /** §22.7 (task 25.3): the collection to export, when the scope is one. */
+  readonly collectionName = signal<string | undefined>(undefined);
   readonly targetKind = signal<TargetKind>('folder');
   readonly destination = signal<string | undefined>(undefined);
   readonly overwrite = signal(false);
@@ -92,6 +95,8 @@ export class ExportWizard {
   readonly descriptions = signal(true);
   readonly displayNames = signal(true);
   readonly favourites = signal(false);
+  /** §22.7 (task 25.3): write each custom collection natively on the card too. */
+  readonly customCollections = signal(false);
   readonly sdSlot = signal<MuosSdSlot>('sd1');
 
   /**
@@ -144,7 +149,27 @@ export class ExportWizard {
     if (this.selectionCount() > 0) {
       options.push({ label: `Selected games — ${this.selectionCount()} chosen`, value: 'games' });
     }
+    // §22.7 (task 25.3): a collection is a scope beside the other three, and it
+    // crosses systems, which is the point of having one.
+    if (this.collections().length > 0) {
+      const active = this.activeCollection();
+      options.push({
+        label:
+          active === undefined
+            ? 'Collection…'
+            : `${active.name} — ${active.gameCount} ${active.gameCount === 1 ? 'game' : 'games'}`,
+        value: 'collection',
+      });
+    }
     return options;
+  });
+
+  /** The collection the scope currently names, when it names one that exists. */
+  readonly activeCollection = computed(() => {
+    const name = this.collectionName();
+    return name === undefined
+      ? this.collections()[0]
+      : this.collections().find((entry) => sameCollection(entry.name, name));
   });
 
   /** BIOS can be carried only when the folder holds some (§10.7). */
@@ -188,8 +213,15 @@ export class ExportWizard {
               })),
             };
       }
+      case 'collection': {
+        const name = this.collectionName();
+        return name === undefined || name.trim() === '' ? undefined : { kind: 'collection', name };
+      }
     }
   });
+
+  /** Every collection in the library, for the scope selector (§22.7). */
+  readonly collections = this.#store.collections;
 
   /** The scope after the muOS "deselect unsupported" refinement (§18.2, step 3). */
   readonly effectiveScope = computed<ExportScope | undefined>(() => {
@@ -209,6 +241,15 @@ export class ExportWizard {
       const systems = base.systems.filter((key) => !excluded.has(key));
       return systems.length === 0 ? undefined : { kind: 'systems', systems };
     }
+    if (base.kind === 'collection') {
+      // §18.2's "deselect unsupported" drops whole systems; a collection is
+      // resolved to its games first so the same exclusion can apply to it.
+      const games = this.#store
+        .gamesInCollection(base.name)
+        .filter((game) => !excluded.has(game.system))
+        .map((game) => ({ system: game.system, basename: game.basename, romPath: game.romPath }));
+      return games.length === 0 ? undefined : { kind: 'games', games };
+    }
     const games = base.games.filter((game) => !excluded.has(game.system));
     return games.length === 0 ? undefined : { kind: 'games', games };
   });
@@ -219,6 +260,7 @@ export class ExportWizard {
     descriptions: this.descriptions(),
     displayNames: this.displayNames(),
     favourites: this.favourites(),
+    customCollections: this.customCollections(),
     sdSlot: this.sdSlot(),
     includeBios: this.includeBios(),
   }));
@@ -229,6 +271,7 @@ export class ExportWizard {
     descriptions: this.descriptions(),
     displayNames: this.displayNames(),
     favourites: this.favourites(),
+    customCollections: this.customCollections(),
     sdSlot: this.sdSlot(),
   }));
 
@@ -400,6 +443,10 @@ export class ExportWizard {
         return `${this.selectedSystem()?.key ?? 'system'}.zip`;
       case 'games':
         return 'selection.zip';
+      case 'collection':
+        // §22.7: a collection crosses systems, so its own name is the only
+        // sensible file name — sanitised, since this becomes a real file.
+        return `${(this.collectionName() ?? 'collection').replace(/[<>:"/\\|?*]/g, '-')}.zip`;
       case 'library':
         return 'rom-library.zip';
     }
@@ -456,6 +503,10 @@ export class ExportWizard {
 
   setScopeKind(kind: ScopeKind): void {
     this.scopeKind.set(kind);
+    if (kind === 'collection' && this.collectionName() === undefined) {
+      // Default to the collection the browser is filtered by, else the first.
+      this.collectionName.set(this.#store.activeCollection() ?? this.collections()[0]?.name);
+    }
     // The excluded set names systems in the old scope; it no longer applies.
     this.excluded.set(new Set<string>());
     this.#reset();
@@ -490,6 +541,18 @@ export class ExportWizard {
 
   setFavourites(value: boolean): void {
     this.favourites.set(value);
+    this.#reset();
+  }
+
+  /** §22.7 (task 25.3): also write each custom collection as a muOS collection. */
+  setCustomCollections(value: boolean): void {
+    this.customCollections.set(value);
+    this.#reset();
+  }
+
+  /** Which collection the `collection` scope names. */
+  setCollectionName(name: string): void {
+    this.collectionName.set(name);
     this.#reset();
   }
 

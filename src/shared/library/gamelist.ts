@@ -1,3 +1,4 @@
+import { parseCollections, serialiseCollections } from './collections';
 import type { GameMetadata } from './model';
 import { pathKey, stemOf } from './paths';
 import {
@@ -39,7 +40,15 @@ const GAMELIST_PATH_ELEMENT = 'path';
  */
 const GAMELIST_MANUAL_ELEMENT = 'rommanager-manual';
 
-type MetadataField = keyof Omit<GameMetadata, 'manualFields'>;
+/**
+ * Where custom collections live (§22.7, task 25.1) — the same reasoning as the
+ * manual-field list above, one element along: an element rather than a comment,
+ * prefixed so it can never collide with an ES-DE field, and therefore carried
+ * through untouched by ES-DE itself.
+ */
+const GAMELIST_COLLECTIONS_ELEMENT = 'rommanager-collections';
+
+type MetadataField = keyof Omit<GameMetadata, 'manualFields' | 'collections'>;
 
 /**
  * How each field is written and read back. `text` covers everything ES-DE
@@ -85,6 +94,7 @@ const MANAGED_ELEMENTS = new Set<string>([
   GAMELIST_PATH_ELEMENT,
   ...METADATA_FIELDS,
   GAMELIST_MANUAL_ELEMENT,
+  GAMELIST_COLLECTIONS_ELEMENT,
 ]);
 
 /** One `<game>` from the file, joined to a ROM by `basename` (§2.2). */
@@ -258,6 +268,13 @@ function readMetadata(game: XmlElement): GameMetadata {
   const manualFields = manual === undefined ? [] : knownFields(textOf(manual).split(','));
   if (manualFields.length > 0) {
     metadata['manualFields'] = manualFields;
+  }
+
+  const collectionsElement = firstChildElement(game, GAMELIST_COLLECTIONS_ELEMENT);
+  const collections =
+    collectionsElement === undefined ? [] : parseCollections(textOf(collectionsElement));
+  if (collections.length > 0) {
+    metadata['collections'] = collections;
   }
 
   return metadata as GameMetadata;
@@ -514,6 +531,10 @@ function writeGameElement(existing: XmlElement | undefined, write: GamelistWrite
   const manual = knownFields(write.metadata.manualFields ?? []);
   if (manual.length > 0) {
     values.set(GAMELIST_MANUAL_ELEMENT, manual.join(','));
+  }
+  const collections = serialiseCollections(write.metadata.collections);
+  if (collections !== '') {
+    values.set(GAMELIST_COLLECTIONS_ELEMENT, collections);
   }
 
   const children: XmlNode[] = [];

@@ -322,3 +322,25 @@
     max-width: 16rem;
   }
 }
+
+/* Collections (§22.7) — the inline "add" input and its one-click suggestions. */
+.details__collection-input {
+  height: 1.75rem;
+  min-width: 9rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.8rem;
+
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+  }
+}
+
+.details__collection-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}

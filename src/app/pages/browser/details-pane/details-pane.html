@@ -215,6 +215,56 @@
         </div>
       }
 
+      <!-- Collections (§22.7, task 25.2) — a game may sit in any number -->
+      @if (writable() || collections().length > 0) {
+        <div class="details__flags" role="group" aria-label="Collections">
+          @for (name of collections(); track name) {
+            @if (writable()) {
+              <button
+                hlmBtn
+                size="sm"
+                variant="accent-magenta"
+                [title]="'Remove from ' + name"
+                (click)="toggleCollection(name)"
+              >
+                <ng-icon name="lucideLayers" />{{ name }}
+              </button>
+            } @else {
+              <span hlmBadge variant="info"><ng-icon name="lucideLayers" />{{ name }}</span>
+            }
+          }
+          @if (writable()) {
+            @if (addingCollection()) {
+              <input
+                class="details__collection-input"
+                type="text"
+                placeholder="Collection name"
+                aria-label="Collection name"
+                [value]="collectionDraft()"
+                (input)="collectionDraft.set($any($event.target).value)"
+                (keydown.enter)="commitCollection()"
+                (keydown.escape)="cancelCollection()"
+                (blur)="commitCollection()"
+                autofocus
+              />
+              @if (collectionSuggestions().length > 0) {
+                <span class="details__collection-suggestions">
+                  @for (name of collectionSuggestions(); track name) {
+                    <button hlmBtn size="sm" variant="ghost" (click)="pickCollection(name)">
+                      {{ name }}
+                    </button>
+                  }
+                </span>
+              }
+            } @else {
+              <button hlmBtn size="sm" variant="outline" (click)="startCollection()">
+                <ng-icon name="lucidePlus" />Collection
+              </button>
+            }
+          }
+        </div>
+      }
+
       @if (subtitle(); as line) {
         <p class="details__subtitle">{{ line }}</p>
       }

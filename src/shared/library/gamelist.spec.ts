@@ -513,3 +513,78 @@ describe('gamelistPathValue', () => {
     expect(gamelistPathValue('Disc 1\\game.chd')).toBe('./Disc 1/game.chd');
   });
 });
+
+describe('collections in the gamelist (§22.7, task 25.1)', () => {
+  const lines = (...body: string[]): string =>
+    ['<?xml version="1.0"?>', '<gameList>', ...body, '</gameList>', ''].join('\n');
+
+  it('reads the element back as names', () => {
+    const source = lines(
+      '\t<game>',
+      '\t\t<path>./Golden Sun.gba</path>',
+      '\t\t<rommanager-collections>Beat these,Co-op night</rommanager-collections>',
+      '\t</game>',
+    );
+    const parsed = parseGamelist(source);
+    expect(parsed.entries[0]?.metadata.collections).toEqual(['Beat these', 'Co-op night']);
+  });
+
+  it('leaves a game with no element without the field at all', () => {
+    const parsed = parseGamelist(lines('\t<game>', '\t\t<path>./A.gba</path>', '\t</game>'));
+    expect(parsed.entries[0]?.metadata.collections).toBeUndefined();
+  });
+
+  it('writes the element, and omits it when the last collection is removed (§6)', () => {
+    const write = (collections?: string[]): string =>
+      serializeGamelist(
+        applyGamelistChanges(parseGamelist(lines()).document, {
+          writes: [
+            {
+              fileName: 'Golden Sun.gba',
+              metadata: collections === undefined ? {} : { collections },
+            },
+          ],
+        }),
+        detectGamelistStyle(lines()),
+      );
+    expect(write(['Beat these'])).toContain(
+      '<rommanager-collections>Beat these</rommanager-collections>',
+    );
+    expect(write([])).not.toContain('rommanager-collections');
+    expect(write()).not.toContain('rommanager-collections');
+  });
+
+  it('round-trips a gamelist that already had the element, byte for byte', () => {
+    // The [[gamelist-quote-roundtrip]] standard: reading and re-writing a file
+    // nobody edited must reproduce it exactly, new element included.
+    const source = lines(
+      '\t<game>',
+      '\t\t<path>./Golden Sun.gba</path>',
+      '\t\t<name>Golden Sun</name>',
+      '\t\t<rommanager-collections>Beat these\\, someday,Co-op night</rommanager-collections>',
+      '\t\t<rommanager-manual>name</rommanager-manual>',
+      '\t</game>',
+    );
+    const parsed = parseGamelist(source);
+    expect(parsed.entries[0]?.metadata.collections).toEqual(['Beat these, someday', 'Co-op night']);
+    expect(serializeGamelist(parsed.document, detectGamelistStyle(source))).toBe(source);
+  });
+
+  it('leaves another game’s collections alone when one game is edited', () => {
+    const source = lines(
+      '\t<game>',
+      '\t\t<path>./A.gba</path>',
+      '\t\t<rommanager-collections>Keep me</rommanager-collections>',
+      '\t</game>',
+      '\t<game>',
+      '\t\t<path>./B.gba</path>',
+      '\t</game>',
+    );
+    const document = applyGamelistChanges(parseGamelist(source).document, {
+      writes: [{ fileName: 'B.gba', metadata: { collections: ['Added'] } }],
+    });
+    const written = serializeGamelist(document, detectGamelistStyle(source));
+    expect(written).toContain('<rommanager-collections>Keep me</rommanager-collections>');
+    expect(written).toContain('<rommanager-collections>Added</rommanager-collections>');
+  });
+});

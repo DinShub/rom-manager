@@ -11,6 +11,7 @@ import { samePath } from '../src/shared/library/paths';
 import { broadcast, notifyError, registerIpcHandlers } from './ipc';
 import { BiosStore } from './bios/bios-store';
 import { LaunchStore } from './launch/launch-store';
+import { PlayHistoryStore } from './launch/play-history-store';
 import { RetroArchInstaller } from './launch/retroarch-install';
 import { GamelistStore } from './library/gamelist-store';
 import { ImportStore } from './library/import-store';
@@ -203,6 +204,9 @@ function bootstrap(): void {
     userDataPath,
     logger,
   });
+  // §22.8: the session history rides beside settings.json in userData, and only
+  // ever hears about managed launches (task 25.5).
+  const playHistory = new PlayHistoryStore(userDataPath, logger);
   const launch = new LaunchStore({
     fs: nodeLibraryFs,
     indexes,
@@ -210,6 +214,7 @@ function bootstrap(): void {
     gamelists,
     installer: retroarchInstaller,
     userDataPath,
+    history: playHistory,
     logger,
     onRunningChanged: (running) => broadcast('launch:running-changed', { running }),
   });

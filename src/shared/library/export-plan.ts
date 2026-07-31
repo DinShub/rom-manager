@@ -1,4 +1,5 @@
 import { identifyInventory } from '../bios/bios-inventory';
+import { collectionKey } from './collections';
 import { gameKey } from './library-index';
 import type { GameRef, IndexedGame, LibraryIndex } from './library-index';
 import { MEDIA_TYPES } from './media';
@@ -43,7 +44,16 @@ export type ExportFormat = 'es-de' | 'muos';
 export type ExportScope =
   | { readonly kind: 'library' }
   | { readonly kind: 'systems'; readonly systems: readonly string[] }
-  | { readonly kind: 'games'; readonly games: readonly GameRef[] };
+  | { readonly kind: 'games'; readonly games: readonly GameRef[] }
+  /**
+   * One custom collection (§22.7, task 25.3) — beside "whole library" and
+   * "these systems", and crossing systems freely, since a collection does. On
+   * muOS it also exports **natively** (§18.4's favourites document with a
+   * different name); on ES-DE it only scopes what is written, because ES-DE
+   * regenerates its own `collections/` and two writers of one file can only
+   * disagree (Q2).
+   */
+  | { readonly kind: 'collection'; readonly name: string };
 
 /** Where an export is written (task 9.4–9.5; §19 adds `sync`). */
 export type ExportTarget =
@@ -176,6 +186,15 @@ export function resolveExportGames(index: LibraryIndex, scope: ExportScope): Ind
   if (scope.kind === 'games') {
     for (const ref of scope.games) {
       wanted.add(gameKey(ref));
+    }
+  } else if (scope.kind === 'collection') {
+    const key = collectionKey(scope.name);
+    for (const system of index.systems) {
+      for (const game of index.games[system.key] ?? []) {
+        if ((game.metadata.collections ?? []).some((entry) => collectionKey(entry) === key)) {
+          wanted.add(gameKey(game));
+        }
+      }
     }
   } else if (scope.kind === 'systems') {
     const keys = new Set(scope.systems.map((key) => key.toLowerCase()));

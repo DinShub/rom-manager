@@ -30,6 +30,7 @@ import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launc
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
 import { OVERRIDE_CONFIG_NAME, RETROARCH_CORES_DIRNAME } from '../../src/shared/launch/retroarch';
 import { buildOverrideConfig } from '../../src/shared/launch/override-config';
+import type { PlayHistoryStore } from './play-history-store';
 import { moveCoresElevated } from './elevated-move';
 import type { ElevatedMoveOutcome } from './elevated-move';
 import { writeFileAtomic } from '../fs-atomic';
@@ -58,6 +59,8 @@ export interface LaunchStoreDeps {
   readonly gamelists: GamelistStore;
   readonly installer: RetroArchInstaller;
   readonly userDataPath: string;
+  /** §22.8 (task 25.4): where finished managed sessions are appended. */
+  readonly history?: PlayHistoryStore;
   readonly logger: Logger;
   /** Broadcasts the running-games set whenever it changes (a spawn or an exit). */
   readonly onRunningChanged: (running: readonly RunningGame[]) => void;
@@ -534,7 +537,33 @@ export class LaunchStore {
       void this.#recordPlay(entry.game).catch((cause) =>
         this.#deps.logger.warn('Could not record play stats', { cause: String(cause) }),
       );
+      // §22.8 (task 25.5): the session history records **managed launches only**,
+      // for the same reason — a custom emulator is spawned and forgotten, so
+      // timing it would be a number the app made up.
+      void this.#recordSession(entry.game).catch((cause) =>
+        this.#deps.logger.warn('Could not record the play session', { cause: String(cause) }),
+      );
     }
+  }
+
+  /** Appends the finished session; the pure policy decides if it counts (§22.8). */
+  async #recordSession(game: RunningGame): Promise<void> {
+    const history = this.#deps.history;
+    if (history === undefined) {
+      return;
+    }
+    const startedAt = Date.parse(game.startedAt);
+    if (!Number.isFinite(startedAt)) {
+      return;
+    }
+    await history.append({
+      rootPath: game.rootPath,
+      system: game.system,
+      romPath: game.romPath,
+      basename: game.basename,
+      startedAt: game.startedAt,
+      durationMs: Date.now() - startedAt,
+    });
   }
 
   async #recordPlay(game: RunningGame): Promise<void> {

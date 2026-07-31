@@ -59,6 +59,31 @@
             </hlm-select-content>
           </hlm-select>
         </label>
+
+        <!-- §22.7 (task 25.3): which collection, when a collection is the scope -->
+        @if (scopeKind() === 'collection' && collections().length > 0) {
+          <label class="export__field">
+            <span class="export__field-label">Which collection</span>
+            <hlm-select
+              class="export__select"
+              [ngModel]="activeCollection()?.name"
+              (ngModelChange)="setCollectionName($event)"
+              [disabled]="running()"
+            >
+              <hlm-select-trigger class="w-full">
+                <hlm-select-value />
+              </hlm-select-trigger>
+              <hlm-select-content *hlmSelectPortal>
+                @for (collection of collections(); track collection.key) {
+                  <hlm-select-item [value]="collection.name">
+                    {{ collection.name }} — {{ collection.gameCount }}
+                    {{ collection.gameCount === 1 ? 'game' : 'games' }}
+                  </hlm-select-item>
+                }
+              </hlm-select-content>
+            </hlm-select>
+          </label>
+        }
       </section>
 
       <!-- Target (tasks 9.4–9.5; §19 adds sync) -->
@@ -166,7 +191,22 @@
             </span>
           </label>
 
-          @if (favourites()) {
+          @if (collections().length > 0) {
+            <label class="export__option export__option--inline" for="muos-collections">
+              <hlm-checkbox
+                inputId="muos-collections"
+                [ngModel]="customCollections()"
+                (ngModelChange)="setCustomCollections($event)"
+                [disabled]="running()"
+              />
+              <span class="export__option-label">
+                Your collections
+                <small>each one as a muOS collection of its own — {{ collections().length }} to write</small>
+              </span>
+            </label>
+          }
+
+          @if (favourites() || customCollections()) {
             <label class="export__field">
               <span class="export__field-label">Card goes in</span>
               <hlm-select

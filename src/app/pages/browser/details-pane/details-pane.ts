@@ -38,6 +38,7 @@ import {
   toggleFlag,
 } from '../../../core/library/metadata-edit';
 import type { EditableField, EditableValue, FlagField } from '../../../core/library/metadata-edit';
+import { CollectionsService } from '../../../core/library/collections.service';
 import { MediaService } from '../../../core/media/media.service';
 import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-slots';
 import type { MediaSlot } from '../../../core/media/media-slots';
@@ -79,6 +80,7 @@ import { ScrapeGame } from './scrape-game/scrape-game';
 })
 export class DetailsPane {
   readonly #store = inject(LibraryStore);
+  readonly #collections = inject(CollectionsService);
   readonly #media = inject(MediaService);
   readonly #library = inject(LibraryService);
   readonly #confirmService = inject(ConfirmService);
@@ -297,6 +299,60 @@ export class DetailsPane {
     const game = this.game();
     if (game !== undefined) {
       void this.#save(toggleFlag(game.metadata, flag));
+    }
+  }
+
+  // --- collections (§22.7, task 25.2) ----------------------------------------
+
+  /** The collections this game is in, as the user spelled them. */
+  readonly collections = computed(() => this.#collections.namesFor(this.game()));
+
+  readonly addingCollection = signal(false);
+  readonly collectionDraft = signal('');
+
+  /** Existing collections this game is *not* in — one click instead of typing. */
+  readonly collectionSuggestions = computed(() => {
+    const game = this.game();
+    return this.#collections
+      .all()
+      .map((entry) => entry.name)
+      .filter((name) => !this.#collections.contains(game, name))
+      .slice(0, 6);
+  });
+
+  startCollection(): void {
+    this.collectionDraft.set('');
+    this.addingCollection.set(true);
+  }
+
+  cancelCollection(): void {
+    this.addingCollection.set(false);
+    this.collectionDraft.set('');
+  }
+
+  /** Adds or removes this game — the chips are toggles, so a click undoes one. */
+  async toggleCollection(name: string): Promise<void> {
+    const game = this.game();
+    if (game !== undefined) {
+      await this.#collections.toggle(game, name);
+    }
+  }
+
+  /** Commits the typed name; an empty one simply closes the input. */
+  async commitCollection(): Promise<void> {
+    const name = this.collectionDraft().trim();
+    this.cancelCollection();
+    const game = this.game();
+    if (name !== '' && game !== undefined) {
+      await this.#collections.add([game], name);
+    }
+  }
+
+  async pickCollection(name: string): Promise<void> {
+    this.cancelCollection();
+    const game = this.game();
+    if (game !== undefined) {
+      await this.#collections.add([game], name);
     }
   }
 

@@ -267,3 +267,48 @@ describe('BIOS subfolders are an input, never an output (§22.6, task 24.4)', ()
     expect(files.map((file) => file.path)).toEqual(['BIOS/mystery.bin']);
   });
 });
+
+describe('a collection as an export scope (§22.7, task 25.3)', () => {
+  async function withCollections(): Promise<LibraryIndex> {
+    const index = await buildIndex();
+    // Put one game from each of two systems into "Beat these".
+    const games = { ...index.games };
+    let tagged = 0;
+    for (const [system, list] of Object.entries(games)) {
+      if (list.length === 0 || tagged >= 2) {
+        continue;
+      }
+      games[system] = list.map((game, position) =>
+        position === 0 ? { ...game, metadata: { ...game.metadata, collections: ['Beat these'] } } : game,
+      );
+      tagged += 1;
+    }
+    return { ...index, games };
+  }
+
+  it('resolves to the collection’s games, across systems', async () => {
+    const index = await withCollections();
+    const games = resolveExportGames(index, { kind: 'collection', name: 'Beat these' });
+    expect(games).toHaveLength(2);
+    expect(new Set(games.map((game) => game.system)).size).toBe(2);
+  });
+
+  it('matches the name case-insensitively, as everything else does', async () => {
+    const index = await withCollections();
+    expect(resolveExportGames(index, { kind: 'collection', name: 'BEAT THESE' })).toHaveLength(2);
+  });
+
+  it('resolves an unknown collection to nothing, rather than everything', async () => {
+    // The dangerous failure would be a scope that silently widens to the whole
+    // library; an empty scope is refused upstream, which is the safe direction.
+    const index = await withCollections();
+    expect(resolveExportGames(index, { kind: 'collection', name: 'Nothing here' })).toEqual([]);
+  });
+
+  it('plans a real export from a collection', async () => {
+    const index = await withCollections();
+    const plan = planExport(index, { kind: 'collection', name: 'Beat these' });
+    expect(plan.games).toBe(2);
+    expect(plan.files.length).toBeGreaterThan(0);
+  });
+});
