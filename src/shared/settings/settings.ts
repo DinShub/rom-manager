@@ -14,6 +14,12 @@ import { DEFAULT_GAMELIST_LOCATION, normaliseGamelistLocation } from '../library
 import type { GamelistLocation } from '../library/layout';
 import { isAbsolutePath, pathKey, samePath } from '../library/paths';
 import { normaliseRegionChain } from '../scrape/region';
+import {
+  applySyncPatch,
+  defaultSyncSettings,
+  normaliseSyncSettings,
+} from '../sync/sync-settings';
+import type { SyncSettings, SyncSettingsPatch } from '../sync/sync-settings';
 
 /**
  * Persisted user settings (§5.1) — `userData/settings.json`.
@@ -74,6 +80,13 @@ export interface AppSettings {
    * older `settings.json`, exactly as `launch` did.
    */
   readonly updates: UpdateSettings;
+  /**
+   * Save syncing (§23.14, task 27.3): the shared saves folder, the Syncthing
+   * folder id, and three switches. No schema bump — an added block normalises to
+   * its defaults on an older `settings.json`, exactly as `launch` and `updates`
+   * did. The API key is **not** here and never will be (§23.10).
+   */
+  readonly sync: SyncSettings;
 }
 
 /** The subset of settings the settings UI edits directly (task 10.1). */
@@ -86,6 +99,8 @@ export interface SettingsPatch {
   readonly biosPath?: string;
   /** The §20 update block — the automatic-check switch, a dismissed version. */
   readonly updates?: UpdateSettingsPatch;
+  /** The §23 sync block — the shared saves folder and its three switches. */
+  readonly sync?: SyncSettingsPatch;
 }
 
 export function defaultSettings(): AppSettings {
@@ -97,6 +112,7 @@ export function defaultSettings(): AppSettings {
     scraperRegionChain: [],
     launch: defaultLaunchSettings(),
     updates: defaultUpdateSettings(),
+    sync: defaultSyncSettings(),
   };
 }
 
@@ -125,6 +141,7 @@ export function normaliseSettings(value: unknown): AppSettings {
     ...(biosPath === undefined ? {} : { biosPath }),
     launch: normaliseLaunchSettings(raw['launch']),
     updates: normaliseUpdateSettings(raw['updates']),
+    sync: normaliseSyncSettings(raw['sync']),
   };
 }
 
@@ -174,6 +191,9 @@ export function applySettingsPatch(settings: AppSettings, patch: SettingsPatch):
     ...(patch.updates === undefined
       ? {}
       : { updates: applyUpdatePatch(settings.updates, patch.updates) }),
+    // Likewise nested, and likewise merged through its own reducer (§23.14) —
+    // a patch that only flips `scanAfterPlay` must not drop the folder id.
+    ...(patch.sync === undefined ? {} : { sync: applySyncPatch(settings.sync, patch.sync) }),
   });
 }
 

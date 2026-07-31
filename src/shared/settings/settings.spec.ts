@@ -1,6 +1,7 @@
 import { defaultUpdateSettings } from '../app/update';
 import { defaultLaunchSettings } from '../launch/launch-settings';
 import { DEFAULT_GAMELIST_LOCATION } from '../library/layout';
+import { defaultSyncSettings } from '../sync/sync-settings';
 import {
   MAX_RECENT_ROOTS,
   SETTINGS_SCHEMA_VERSION,
@@ -35,6 +36,7 @@ describe('normaliseSettings', () => {
       scraperRegionChain: [],
       launch: defaultLaunchSettings(),
       updates: defaultUpdateSettings(),
+      sync: defaultSyncSettings(),
     });
   });
 
@@ -47,6 +49,7 @@ describe('normaliseSettings', () => {
       scraperRegionChain: [],
       launch: defaultLaunchSettings(),
       updates: defaultUpdateSettings(),
+      sync: defaultSyncSettings(),
     });
   });
 
@@ -227,6 +230,7 @@ describe('rememberRoot', () => {
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
         updates: defaultUpdateSettings(),
+        sync: defaultSyncSettings(),
       },
       'D:\\B',
     );
@@ -245,6 +249,7 @@ describe('rememberRoot', () => {
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
         updates: defaultUpdateSettings(),
+        sync: defaultSyncSettings(),
       },
       'd:\\emulators stuff\\',
     );
@@ -278,6 +283,7 @@ describe('forgetRoot', () => {
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
         updates: defaultUpdateSettings(),
+        sync: defaultSyncSettings(),
       },
       'D:\\B',
     );
@@ -297,6 +303,7 @@ describe('forgetRoot', () => {
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
         updates: defaultUpdateSettings(),
+        sync: defaultSyncSettings(),
       },
       'd:\\a\\',
     );

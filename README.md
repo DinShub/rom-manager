@@ -23,6 +23,7 @@ target.
 - [Installing (from GitHub Releases)](#installing-from-github-releases)
 - [First run — a quick start](#first-run--a-quick-start)
 - [The library layout it expects](#the-library-layout-it-expects)
+- [Syncing saves with a handheld](#syncing-saves-with-a-handheld)
 - [Settings & configuration](#settings--configuration)
 - [Building from source](#building-from-source)
 - [Developing](#developing)
@@ -168,6 +169,17 @@ resolves where each kind of file already lives, shows a `181 of 512 games are ne
 confirmation, and writes **only the difference** into the card's own folders — no blind
 re-copy, no clobbering. Works for both ES-DE and muOS layouts.
 
+### Saves that follow you between PC and handheld
+Managed launches write save files and savestates in **muOS's exact layout**, so
+[Syncthing](https://syncthing.net/) can keep them identical to your handheld's over WiFi — beat a
+boss at the desk, carry on from the train. muOS ships Syncthing built in, so there's nothing to
+install on the handheld. **Settings → Saves & sync** finds Syncthing, sets the shared folder up
+the right way (both directions, old copies kept), pairs the handheld from its SD card, and pushes
+your save the moment you quit a game instead of up to an hour later. It also catches the failure
+nobody notices: two devices saving under **different core names**, which syncs perfectly and never
+meets. See [**Syncing saves with a handheld**](#syncing-saves-with-a-handheld) — which works by
+hand too, if you'd rather.
+
 ### Portable mode
 Run the `…-portable.exe` and the app keeps **all of its data beside the executable**
 (`ROM Manager Data/`) — index, settings, encrypted scraper account, thumbnail cache, and
@@ -292,6 +304,254 @@ so anything it writes stays directly consumable by ES-DE:
   when it's missing the app falls back to a built-in system table.
 - The gamelist location is configurable — it can sit in `gamelists/`, beside the ROMs, in
   `Data/`, or a custom folder.
+
+---
+
+## Syncing saves with a handheld
+
+Beat a boss on the PC, pick up the handheld on the train, and your save is on the wrong machine.
+[Syncthing](https://syncthing.net/) fixes that: it keeps a folder on your PC identical to a folder
+on the handheld, continuously, over your own WiFi. No server, no account, no cloud.
+
+**Settings → Saves & sync** does most of this for you: it finds Syncthing, creates the shared
+folder set up the right way, and pairs the handheld from its SD card. What follows is the same
+thing by hand — worth reading anyway, because the one step everyone gets wrong is explained here,
+and because the guide works whether or not you let the app do any of it. About fifteen minutes
+once.
+
+> **Why this is easy on muOS specifically:** muOS ships Syncthing **built in**. There is nothing
+> to install on the handheld — you turn it on in a menu.
+
+**Scope:** this guide is about **save files and savestates**, not ROMs. For ROMs, use
+[Export → Sync to card](#sync-into-an-existing-card) with the card in a reader — a one-way bulk
+copy is exactly the case where a card reader is least annoying. Saves are the opposite: small,
+changing every session, and needed in *both* directions.
+
+### The part that actually matters
+
+Two RetroArch installs put saves in different places, and if they disagree, Syncthing happily
+keeps two unrelated trees in sync and **nothing ever meets** — no error, just two separate save
+histories you discover a month later.
+
+muOS pins its layout in its shipped RetroArch config:
+
+```
+savefile_directory     = "/run/muos/storage/save/file"
+savestate_directory    = "/run/muos/storage/save/state"
+sort_savefiles_enable  = "true"      ← a subfolder per core
+sort_savestates_enable = "true"
+```
+
+With that sorting on, RetroArch writes `<save directory>/<core name>/<rom name>.srm`, where the
+core name is the **short** name the core reports — `mGBA`, `Snes9x`, `Genesis Plus GX` — not the
+long "Nintendo - Game Boy Advance (mGBA)" label the core list shows. So the card holds:
+
+```
+MUOS/save/file/mGBA/Golden Sun.srm
+MUOS/save/state/mGBA/Golden Sun.state
+```
+
+Three things have to line up, and **all three**, or the saves never meet:
+
+| | What must match | If it doesn't |
+| --- | --- | --- |
+| **The folders** | Both sides sorted into per-core subfolders | Two trees, one flat and one nested — nothing matches |
+| **The core name** | The subfolder is the core's short name (`mGBA`, not the long label) | Play GBA on `mGBA` here and `gpSP` there → two save sets, silently |
+| **The ROM filename** | Saves are named after the content file | A differently named ROM on the handheld has a differently named save |
+
+If you exported to the handheld with this app, the third one is already handled — the muOS export
+writes exact basenames. The first two are what you're setting up below, and the app now handles
+both of them for its own launches: it writes muOS's exact layout, sorting flags included.
+
+**Saves & sync also checks all three for you.** It lists any game whose save sits under a core
+folder the PC would not use — the silent one — plus saves with no game in your library, and any
+conflict copies. That check is the most useful thing on the panel; it costs nothing to look.
+
+### 1. Install Syncthing on the PC
+
+Download it from [syncthing.net/downloads](https://syncthing.net/downloads/). On Windows most
+people use **[SyncTrayzor](https://github.com/canton7/SyncTrayzor/releases)**, which runs it in
+the tray and opens the UI for you. Plain Syncthing is identical — its web UI is at
+<http://127.0.0.1:8384>. Leave it running; nothing transfers otherwise.
+
+### 2. Know where the saves are
+
+**Launching through this app already produces muOS's layout.** A managed launch — managed
+RetroArch *or* your own install — is handed the save folders *and* the sorting flags for that one
+run, so it writes:
+
+```
+<your library>\Saves\file\mGBA\Golden Sun (USA).srm
+<your library>\Saves\state\mGBA\Golden Sun (USA).state
+```
+
+`<your library>\Saves` is the folder you'll share below; **Settings → Saves & sync** shows the
+exact path and lets you move it. Nothing is written to your `retroarch.cfg` — the settings are
+passed per launch — so RetroArch on its own keeps using whatever you have set there.
+
+> **If you also start games from RetroArch itself**, those launches use *its* settings, not the
+> ones above. In **RetroArch → Settings → Saving**, confirm **Sort Saves Into Folders By Core
+> Name** and **Sort Save States Into Folders By Core Name** are **ON**, both *Write … to Content
+> Directory* are **OFF**, and its save directories point at the two folders above. This is the
+> step people skip, and it's the reason saves "don't sync" when everything else looks right.
+>
+> **Upgrading from an earlier version?** Saves used to live inside the app's own data folder
+> (`%APPDATA%\rom-manager\retroarch-saves`). Saves & sync notices those and offers to move them,
+> showing exactly what would move first. Nothing moves unless you say so, and a save already at
+> the destination is left alone rather than overwritten.
+>
+> Games launched with a **custom emulator** command aren't covered — the app spawns those and
+> doesn't know where they keep saves. Share those folders yourself if you want them synced.
+
+### 3. Turn Syncthing on on the handheld
+
+On muOS: **Main Menu → Configuration → Web Services → Syncthing**, toggle it **Enabled**. Connect
+to WiFi (**Configuration → Connectivity**) and note the IP.
+
+Then open `http://<device-ip>:7070` **in your PC's browser**. Configuring Syncthing from a real
+keyboard beats doing it with a d-pad, and everything below assumes you're doing that.
+
+### 4. Pair the two devices
+
+Each side needs the other's **device ID** — a 63-character string like
+`P56IOI7-MZJNU2Y-IQGDREY-DM2MGTI-MGL3BXN-PQ6W5BM-TBBZ4TJ-XZWICQ2`. The way that avoids typing it
+twice:
+
+1. In the **handheld's** UI, **Actions → Show ID**, copy it.
+2. In the **PC's** UI, **Add Remote Device**, paste, name it `muOS handheld`, **Save**.
+3. Within a minute the handheld shows *"New Device — <your PC> wants to connect."* Accept it
+   there. No typing.
+
+### 5. Share the saves folder
+
+muOS keeps `file/` and `state/` under one `save/` parent, and so does this app — so this is **one
+folder pair**, and one ID to retype on the handheld.
+
+| | Folder ID | PC path | Handheld path |
+| --- | --- | --- | --- |
+| Saves | `rommanager-saves` | `<your library>\Saves` | `/run/muos/storage/save` |
+
+In the **PC's** Syncthing UI → **Add Folder** — or press **Set up the shared folder** in Saves &
+sync, which fills in exactly this:
+
+- **Folder ID:** as above — you'll retype it on the device, so keep it short.
+- **Folder Path:** as above.
+- **Sharing** tab: tick the handheld.
+- **File Versioning** tab: **Simple File Versioning**, keep **10** versions. ← *do not skip this*
+- **Advanced** tab: untick **Watch for Changes** if the handheld's card is exFAT (see
+  [troubleshooting](#saves-arent-appearing)).
+
+Accept the folder on the handheld, and set its path to the muOS path from the table.
+
+**Leave both sides as Send & Receive.** Unlike a ROM sync, there is no "source of truth" here —
+that's the whole point. A save made on the handheld has to reach the PC and vice versa.
+
+**Which makes versioning your safety net, not the folder type.** Set it on *both* sides. A `.srm`
+is a few kilobytes; ten copies cost nothing and are the difference between "my save is corrupted"
+and "let me take yesterday's."
+
+### 6. Check that it actually joined up
+
+After playing one game on each device, look at the two trees. You want the **same core folder
+name** on both:
+
+```
+PC:        Saves\file\mGBA\Golden Sun (USA).srm
+handheld:  save/file/mGBA/Golden Sun (USA).srm
+```
+
+If the core folders differ, you're running different cores for that system. Pick one and set it on
+both sides — in this app it's **Settings → Launching**, on muOS it's the per-system core
+assignment. **Saves & sync spots this for you** and names both folders, which is worth more than
+the check itself: it's the failure that otherwise leaves no trace at all.
+
+If one side is flat and the other is nested, step 2 didn't take.
+
+### Savestates travel badly — save files don't
+
+Worth knowing before you rely on it:
+
+- A **save file** (`.srm`) is the cartridge's battery-backed memory. It's portable across cores,
+  versions and architectures. Syncing it just works.
+- A **savestate** is a memory dump of one specific core build. It often **won't load** in a
+  different core, and can break between RetroArch versions or between a PC and an ARM handheld
+  build of the same core.
+
+Sync both if you like — many people run the same core on both and it's fine. But if a state
+refuses to load on the other device, that's the reason, and the save file will still be there.
+
+Also note muOS ships with **auto-save state on exit** and **auto-load on start** enabled, so the
+handheld writes a state file every session whether you asked it to or not.
+
+### Backing up saves without a handheld
+
+The same folder pair works with any second machine — another PC, a NAS, a laptop. Point the PC's
+folder at it with versioning on and you have a rolling backup of every save the app's managed
+RetroArch has ever written, without a handheld involved at all.
+
+---
+
+### Troubleshooting save sync
+
+#### Saves aren't appearing
+
+Two usual causes.
+
+**The layout doesn't line up.** Go back to *[Check that it actually joined up](#6-check-that-it-actually-joined-up)*.
+This is by far the most common one, and it looks exactly like "syncing is broken" because
+Syncthing reports both folders as fully in sync — they are; they just contain different things.
+
+**The filesystem watcher.** muOS's documentation notes that *Watch for Changes* only works on
+FAT32 — on exFAT it silently never fires, and Syncthing falls back to a periodic rescan that can
+be an hour apart. Untick **Watch for Changes**, lower **Full Rescan Interval**, or click
+**Rescan** on the folder after you finish playing.
+
+And the obvious one: is the handheld awake and on WiFi? A sleeping handheld isn't an error — it'll
+pull the changes when it next connects.
+
+#### `*.sync-conflict-*` files in my saves
+
+You played the same game in two places before the sync caught up. This is normal for saves, and
+Syncthing keeps **both** rather than picking one — which is the right call, because it can't know
+which is yours.
+
+To resolve: compare the timestamps, keep the one you want, delete the other. **Don't assume the
+bigger file is newer** — an `.srm` is usually a fixed size, and a later timestamp may just be
+muOS's auto-save-on-exit rather than actual progress.
+
+To avoid: let the sync finish before switching devices. Quitting the game (rather than sleeping
+the handheld) flushes the save, and clicking **Rescan** pushes it immediately.
+
+#### The savestate won't load on the other device
+
+Different core, or a different RetroArch version. See
+[Savestates travel badly](#savestates-travel-badly--save-files-dont) above. Your `.srm` save file
+will still load — start the game normally rather than resuming the state.
+
+#### My library has `*.sync-conflict-*` files in it
+
+If your **ROM library** (not your saves) also lives inside a Syncthing folder, be aware that
+conflict copies keep the original extension — `Sonic.sync-conflict-….gba` — and this app
+currently indexes them as separate games. Delete them, or add these ignore patterns to that
+folder (**Edit Folder → Ignore Patterns**):
+
+```
+(?d).stversions
+(?d)*.sync-conflict-*
+(?d)~syncthing~*.tmp
+(?d).syncthing.*.tmp
+```
+
+#### Saves & sync can't find Syncthing
+
+It looks in the usual places (`%LOCALAPPDATA%\Syncthing`, SyncTrayzor's own folder, `%APPDATA%`)
+and lists every path it tried. If yours is somewhere else, or it's running on another machine,
+nothing is lost: **none of this guide needs the app to talk to Syncthing at all.** The app writes
+saves to a folder; Syncthing syncs that folder. The panel is a shortcut, not a dependency.
+
+It also never installs, starts, stops or updates Syncthing — that's a background service with its
+own identity and its own update cycle, and adopting it would make this app responsible for
+something it can't see.
 
 ---
 

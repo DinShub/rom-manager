@@ -44,6 +44,14 @@
   color: var(--destructive, #f87171);
 }
 
+/**
+ * §23.5's outstanding-save notice. Amber rather than red on purpose: nothing is
+ * wrong, nothing is blocked, and *Play anyway* is a perfectly good answer.
+ */
+.play__warn {
+  color: var(--color-yellow-500, #eab308);
+}
+
 .play__options {
   display: flex;
   flex-direction: column;

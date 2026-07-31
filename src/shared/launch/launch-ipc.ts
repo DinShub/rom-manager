@@ -2,6 +2,7 @@ import type { AuditSystem, CoreAudit } from './core-inventory';
 import type { BiosLaunchGate } from './launch-plan';
 import type { EmulatorKind, RetroArchSource } from './launch-settings';
 import type { RetroArchVerdict } from './retroarch-probe';
+import type { PreLaunchSaveCheck } from '../sync/sync-status';
 
 /**
  * The launch feature's IPC data shapes (§11.5, tasks 13.8–13.10).
@@ -43,6 +44,16 @@ export interface LaunchResolution {
   readonly coreReady: boolean;
   /** The BIOS-coverage gate verdict (§11.4). */
   readonly bios: BiosLaunchGate;
+  /**
+   * §23.5's outstanding-save warning, present only when there is one — so a
+   * library with no save syncing set up carries exactly the Phase 13 payload.
+   *
+   * Advisory, never a gate (Q33, resolved **never block**): unlike `bios`, this
+   * has no `blocked` flag at all, because the shape is the policy. It stops
+   * someone losing a session to a conflict they could have waited ten seconds to
+   * avoid, and it never stops someone playing on a train.
+   */
+  readonly saves?: PreLaunchSaveCheck;
 }
 
 /** Why a spawn was refused, when it was (§11.5, §17.4). */

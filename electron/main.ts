@@ -28,6 +28,7 @@ import { ThumbnailCache } from './media/thumbnails';
 import { CredentialsStore } from './scrape/credentials-store';
 import { ScreenScraperClient } from './scrape/screenscraper-client';
 import { ScrapeStore } from './scrape/scrape-store';
+import { SyncStore } from './sync/sync-store';
 import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
 import { createUpdater, resolveUpdateAvailability } from './update/updater';
@@ -238,6 +239,25 @@ function bootstrap(): void {
     onPatched,
   });
 
+  // Save syncing (§23). It shares `net.fetch` with the scraper — the same reason,
+  // Electron's own network stack — but only ever reaches a daemon on this machine
+  // or on the LAN, and never installs, starts or stops it (§23.1).
+  const sync = new SyncStore({
+    settings,
+    indexes,
+    logger,
+    fetch: scraperFetch,
+    userDataPath,
+    installer: retroarchInstaller,
+  });
+  // §23.6: the kick when a managed session ends. Handed to the launch store as a
+  // callback rather than a dependency, so a launch never waits on Syncthing and
+  // the two can be built in either order.
+  launch.setSyncHooks({
+    onSessionEnded: (rootPath) => void sync.kickScan(rootPath),
+    checkBeforeLaunch: (rootPath, basename) => sync.checkBeforeLaunch(rootPath, basename),
+  });
+
   // Auto-update (§20). Real only on an installed, packaged build: a portable exe
   // gets the inert updater, which reports why and never fetches (§20.1).
   const availability = resolveUpdateAvailability(app.isPackaged, portableLocation.mode);
@@ -276,6 +296,7 @@ function bootstrap(): void {
     bios,
     launch,
     scrape,
+    sync,
     updater: appUpdater,
     thumbnails,
     userDataPath,

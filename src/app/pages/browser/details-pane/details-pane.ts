@@ -43,6 +43,7 @@ import { MediaService } from '../../../core/media/media.service';
 import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-slots';
 import type { MediaSlot } from '../../../core/media/media-slots';
 import { NotificationService } from '../../../core/ui/notification.service';
+import { SyncService } from '../../../core/sync/sync.service';
 import { EditableField as EditableFieldComponent } from './editable-field/editable-field';
 import { PlayGame } from './play-game/play-game';
 import { RomManage } from './rom-manage/rom-manage';
@@ -85,6 +86,7 @@ export class DetailsPane {
   readonly #library = inject(LibraryService);
   readonly #confirmService = inject(ConfirmService);
   readonly #notify = inject(NotificationService);
+  readonly #sync = inject(SyncService);
 
   readonly game = this.#store.selectedGame;
   /** Editing and artwork writes both go over IPC, so both need the desktop app. */
@@ -160,6 +162,14 @@ export class DetailsPane {
         label: 'Last played',
         value: formatReleaseDate(metadata.lastplayed) ?? metadata.lastplayed,
       });
+    }
+    // §23.9: what the shared saves folder holds for this game, joined by ROM
+    // basename. Absent — not "0 saves" — for a game that has never been played,
+    // and absent entirely until the saves folder has been scanned once.
+    const romPath = this.game()?.romPath;
+    const saves = romPath === undefined ? undefined : this.#sync.savesLineFor(romPath);
+    if (saves !== undefined) {
+      rows.push({ label: 'Saves', value: saves });
     }
     return rows;
   });

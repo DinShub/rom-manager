@@ -7,7 +7,14 @@
  * `system_directory`, pointed at the library's `BIOS/` folder (§10.2): the exact
  * files the coverage view validates (§10) are then what the emulator loads —
  * §10 and launching are two ends of one wire. Save-file and save-state folders
- * are set too so a managed launch keeps its saves in a known place (§16.11).
+ * are set too so a managed launch keeps its saves in a known place (§16.11), and
+ * §23.3 adds the sorting flags that make that place match muOS's exactly.
+ *
+ * Verified against RetroArch itself rather than assumed (task 27.3): run with
+ * `--appendconfig`, it logged `[Overrides]: Redirecting save file to
+ * ".../probe-saves/mGBA/Advance Wars (USA).srm"` and created the folder. So this
+ * file really does decide where a managed launch's saves land — the premise the
+ * whole of §23 rests on.
  *
  * Pure: paths in, cfg text out, so the format is unit-tested and only the file
  * write itself lives in the main process. RetroArch reads forward slashes on
@@ -21,6 +28,18 @@ export interface OverrideConfigInput {
   readonly saveDir?: string;
   /** Where save states land; omitted leaves RetroArch's own default. */
   readonly stateDir?: string;
+  /**
+   * §23.3 (task 27.3): pin muOS's sorting layout for this launch, so the PC
+   * writes `<dir>/<Core>/<basename>.srm` exactly as the handheld does.
+   *
+   * Inheriting these is not good enough. They are whatever the user's
+   * `retroarch.cfg` happens to say, they differ between installs, and the join
+   * the whole feature rests on depends on them — a PC with sorting off syncs a
+   * flat tree against the device's nested one, and *nothing ever meets*, with no
+   * error to notice. Absent leaves every flag alone, which is Phase 13's exact
+   * behaviour for anyone who never turns save sync on.
+   */
+  readonly sortByCore?: boolean;
 }
 
 /**
@@ -39,7 +58,25 @@ export function buildOverrideConfig(input: OverrideConfigInput): string {
   if (input.stateDir !== undefined && input.stateDir.trim() !== '') {
     lines.push(configLine('savestate_directory', input.stateDir));
   }
+  if (input.sortByCore === true) {
+    // All four, not just the two that are on: `by_content` and `in_content_dir`
+    // each *replace* the per-core layout with a different one, so leaving them
+    // to chance would break the join just as thoroughly as sorting being off.
+    lines.push(
+      boolLine('sort_savefiles_enable', true),
+      boolLine('sort_savestates_enable', true),
+      boolLine('sort_savefiles_by_content_enable', false),
+      boolLine('sort_savestates_by_content_enable', false),
+      boolLine('savefiles_in_content_dir', false),
+      boolLine('savestates_in_content_dir', false),
+    );
+  }
   return `${lines.join('\n')}\n`;
+}
+
+/** RetroArch writes booleans as quoted `"true"`/`"false"`, like every other value. */
+function boolLine(key: string, value: boolean): string {
+  return `${key} = "${value ? 'true' : 'false'}"`;
 }
 
 function configLine(key: string, value: string): string {

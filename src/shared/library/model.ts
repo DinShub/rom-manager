@@ -170,6 +170,10 @@ export const SCAN_WARNING_CODES = [
   'system-unreadable',
   'gamelist-unreadable',
   'gamelist-malformed',
+  // §23.13 (task 27.2): conflict copies were found and left out of the index.
+  // Excluding them is right; doing it silently is not — two devices disagreed
+  // about a file in the user's library, and only the user can say which wins.
+  'sync-conflicts',
 ] as const;
 
 export type ScanWarningCode = (typeof SCAN_WARNING_CODES)[number];

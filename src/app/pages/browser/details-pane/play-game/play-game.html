@@ -156,6 +156,26 @@
           </div>
         }
 
+        @case ('outstanding-saves') {
+          <div class="play__body">
+            <div class="play__center play__warn">
+              <ng-icon name="lucideTriangleAlert" />
+              <span>{{ outstandingSaves()?.message }}</span>
+            </div>
+            @if (outstandingSaves(); as saves) {
+              <ul class="play__missing">
+                @for (file of saves.files; track file) {
+                  <li><code>{{ file }}</code></li>
+                }
+              </ul>
+            }
+            <small class="play__hint">
+              Waiting a few seconds usually does it. Playing now keeps both saves — Syncthing never
+              deletes one — but you would have to pick between them afterwards.
+            </small>
+          </div>
+        }
+
         @case ('emulator-invalid') {
           <div class="play__body">
             <div class="play__center play__error">
@@ -193,6 +213,12 @@
           }
           @case ('blocked') {
             <button hlmBtn (click)="dismiss()">Close</button>
+          }
+          @case ('outstanding-saves') {
+            <button hlmBtn variant="ghost" (click)="playAnyway()">Play anyway</button>
+            <button hlmBtn (click)="waitForSaves()">
+              <ng-icon name="lucideRefreshCw" />Wait for it
+            </button>
           }
           @case ('emulator-invalid') {
             <button hlmBtn variant="ghost" (click)="dismiss()">Cancel</button>

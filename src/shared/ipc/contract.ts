@@ -37,6 +37,16 @@ import type {
   ScrapeSearchResult,
 } from '../scrape/scrape-flow';
 import type { AppSettings, SettingsPatch } from '../settings/settings';
+import type {
+  ConfigureFolderResult,
+  MigrateSavesResult,
+  PairRequest,
+  PairResult,
+  SaveScanResult,
+  SyncStatus,
+  WriteIgnoresResult,
+} from '../sync/sync-ipc';
+import type { SyncSettingsPatch } from '../sync/sync-settings';
 import type { MuosExportPayloadOptions, TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
 /**
@@ -460,6 +470,38 @@ export interface IpcContract {
   'update:download': { request: void; response: UpdateState };
   /** Installs and restarts, or refuses with the §20.4 reason. */
   'update:install': { request: void; response: UpdateInstallResult };
+  /**
+   * Everything Settings ▸ Saves & sync shows (§23.10, §23.11): whether Syncthing
+   * is there, what the saves folder looks like, who it is shared with, and any
+   * pre-§23.3 saves waiting to be moved.
+   *
+   * Bounded invokes rather than a task — the app is not performing the transfer,
+   * so there is nothing here to cancel (§23.11).
+   */
+  'sync:status': { request: { rootPath: string }; response: SyncStatus };
+  /** Creates the saves folder, or adopts the one already covering that path (§23.4). */
+  'sync:configure-folder': { request: { rootPath: string }; response: ConfigureFolderResult };
+  /** Writes the fenced `.stignore` block, preserving the user's own lines (§23.8). */
+  'sync:write-ignores': { request: { rootPath: string }; response: WriteIgnoresResult };
+  /** Adds the handheld and shares the folder — PC first, the only order that works (§23.11). */
+  'sync:pair': { request: PairRequest; response: PairResult };
+  /** The saves folder joined to the library: matched, orphans, mismatches, conflicts (§23.9). */
+  'sync:scan-saves': { request: { rootPath: string }; response: SaveScanResult };
+  /** Q31's migration, performed only when the user accepts the preview. */
+  'sync:migrate-saves': { request: { rootPath: string }; response: MigrateSavesResult };
+  /** Applies a change to the §23 settings block — the folder, the three switches. */
+  'sync:configure': { request: SyncSettingsPatch; response: AppSettings };
+  /** Native folder picker for the shared saves folder, or a muOS card (§23.12). */
+  'sync:choose-directory': { request: { purpose: 'saves' | 'card' }; response: ChosenPath };
+  /**
+   * Starts §23.11's `/rest/events` long poll while the panel is open, pushing
+   * `sync:changed` when something moves. A **subscription, not a task**: the app
+   * is not performing the transfer, so there is nothing to cancel and nothing to
+   * report as progress. Idempotent — a second call while watching does nothing.
+   */
+  'sync:watch': { request: { rootPath: string }; response: { watching: boolean } };
+  /** Stops the poll. Safe when nothing is watching. */
+  'sync:unwatch': { request: void; response: { watching: boolean } };
 }
 
 /** `error` is the shell's own explanation, worth showing rather than swallowing. */
@@ -531,6 +573,16 @@ export const IPC_CHANNELS = [
   'update:check',
   'update:download',
   'update:install',
+  'sync:status',
+  'sync:configure-folder',
+  'sync:write-ignores',
+  'sync:pair',
+  'sync:scan-saves',
+  'sync:migrate-saves',
+  'sync:configure',
+  'sync:choose-directory',
+  'sync:watch',
+  'sync:unwatch',
 ] as const satisfies readonly IpcChannel[];
 
 /**
@@ -582,6 +634,13 @@ export interface IpcEventContract {
   'launch:running-changed': RunningGamesNotice;
   /** The updater moved on — checking, available, downloading, ready, failed (§20.5). */
   'update:changed': UpdateState;
+  /**
+   * Syncthing's event stream said something changed (§23.11). Carries the whole
+   * re-read status rather than a delta, because a discontinuity in the event ids
+   * resolves to one full re-read — and a panel that patched a number it could
+   * not trust would be worse than one that blinked.
+   */
+  'sync:changed': SyncStatus;
 }
 
 export type IpcEventChannel = keyof IpcEventContract;
@@ -596,6 +655,7 @@ export const IPC_EVENT_CHANNELS = [
   'library:bios-changed',
   'launch:running-changed',
   'update:changed',
+  'sync:changed',
 ] as const satisfies readonly IpcEventChannel[];
 
 /**

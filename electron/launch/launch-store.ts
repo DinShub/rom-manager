@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import { coverageForSystem } from '../../src/shared/bios/bios-coverage';
@@ -30,6 +31,10 @@ import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launc
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
 import { OVERRIDE_CONFIG_NAME, RETROARCH_CORES_DIRNAME } from '../../src/shared/launch/retroarch';
 import { buildOverrideConfig } from '../../src/shared/launch/override-config';
+import { saveDirsFor } from '../../src/shared/sync/save-layout';
+import { sharedSavesPathFor } from '../../src/shared/sync/sync-settings';
+import type { PreLaunchSaveCheck } from '../../src/shared/sync/sync-status';
+import type { SyncSettings } from '../../src/shared/sync/sync-settings';
 import type { PlayHistoryStore } from './play-history-store';
 import { moveCoresElevated } from './elevated-move';
 import type { ElevatedMoveOutcome } from './elevated-move';
@@ -112,13 +117,33 @@ interface RunningEntry {
   readonly game: RunningGame;
 }
 
+/**
+ * §23.5 and §23.6, as two callbacks rather than a dependency.
+ *
+ * Handed in after construction so a launch never waits on Syncthing and the two
+ * stores can be built in either order — and so a build with save syncing switched
+ * off is exactly Phase 13's code path with two `undefined`s.
+ */
+export interface SyncHooks {
+  /** §23.6: a managed session ended, so ask Syncthing to look **now**. */
+  readonly onSessionEnded: (rootPath: string) => void;
+  /** §23.5: does the other device have changes for this game that haven't arrived? */
+  readonly checkBeforeLaunch: (rootPath: string, basename: string) => Promise<PreLaunchSaveCheck>;
+}
+
 export class LaunchStore {
   readonly #deps: LaunchStoreDeps;
   readonly #running = new Map<string, RunningEntry>();
+  #sync: SyncHooks | undefined;
   #nextId = 1;
 
   constructor(deps: LaunchStoreDeps) {
     this.#deps = deps;
+  }
+
+  /** Wires §23's two touch points into the lifecycle this store already observes. */
+  setSyncHooks(hooks: SyncHooks): void {
+    this.#sync = hooks;
   }
 
   /** What a Play action should do next, decided without spawning anything (§11.5). */
@@ -145,7 +170,33 @@ export class LaunchStore {
       retroarchReady,
       coreReady,
       bios: biosLaunchGate(system, kind, await this.#coverage(rootPath, system)),
+      // §23.5's softer second check, resolved here rather than at spawn time so
+      // the renderer can show it *before* the click that would cause the
+      // conflict. Advisory always (Q33): this is the only moment a conflict can
+      // still be avoided rather than resolved, and blocking would strand
+      // somebody whose handheld is simply not with them.
+      ...(await this.#outstandingSaves(request)),
     };
+  }
+
+  /** The §23.5 check, and never a reason a launch fails to resolve. */
+  async #outstandingSaves(request: LaunchRequest): Promise<{ saves?: PreLaunchSaveCheck }> {
+    const hooks = this.#sync;
+    if (hooks === undefined) {
+      return {};
+    }
+    try {
+      const index = await this.#deps.indexes.load(request.rootPath);
+      const game = index === undefined ? undefined : findGame(index, request.system, request.romPath);
+      if (game === undefined) {
+        return {};
+      }
+      const check = await hooks.checkBeforeLaunch(request.rootPath, game.basename);
+      return check.status === 'clear' ? {} : { saves: check };
+    } catch (cause) {
+      this.#deps.logger.debug('Could not check for outstanding saves', { cause: String(cause) });
+      return {};
+    }
   }
 
   /** Ensures RetroArch and the recommended cores for a set of systems (§11.5, task 13.10). */
@@ -355,7 +406,14 @@ export class LaunchStore {
     const running =
       config.kind === 'custom'
         ? await this.#playCustom(request, game.basename, config)
-        : await this.#playRetroArch(request, game.basename, config, settings.biosPath, settings.launch.retroarchDir);
+        : await this.#playRetroArch(
+            request,
+            game.basename,
+            config,
+            settings.biosPath,
+            settings.launch.retroarchDir,
+            settings.sync,
+          );
     return running;
   }
 
@@ -415,6 +473,7 @@ export class LaunchStore {
     config: EmulatorConfig,
     biosPathSetting: string | undefined,
     retroarchDir: string | undefined,
+    sync: SyncSettings,
   ): Promise<LaunchResult> {
     const core = resolveCore(request.system, config.core);
     if (core === undefined) {
@@ -459,7 +518,11 @@ export class LaunchStore {
       return { launched: false, reason: 'needs-preparation' };
     }
 
-    const appendConfigPath = await this.#writeOverrideConfig(request.rootPath, biosPathSetting);
+    const appendConfigPath = await this.#writeOverrideConfig(
+      request.rootPath,
+      biosPathSetting,
+      sync,
+    );
     const args = buildRetroArchArgs({
       corePath,
       appendConfigPath,
@@ -469,19 +532,58 @@ export class LaunchStore {
     return this.#spawn(request, basename, 'retroarch', exePath, args);
   }
 
-  /** Writes the `--appendconfig` override pointing system_directory at the library BIOS (§11.4). */
-  async #writeOverrideConfig(rootPath: string, biosPathSetting: string | undefined): Promise<string> {
+  /**
+   * Writes the `--appendconfig` override pointing `system_directory` at the
+   * library BIOS (§11.4) and the save folders at the shared saves tree (§23.3).
+   *
+   * The shared folder is `<library>/Saves` unless the user moved it: a folder
+   * another program synchronises has to be user-visible and stable, which
+   * `userData` is neither — portable mode relocates it (§17), and nothing else
+   * is expected to follow the app around. The directories are created here
+   * because RetroArch will not create a `savefile_directory` that does not
+   * exist; it silently falls back, which is the failure this whole section is
+   * about.
+   */
+  async #writeOverrideConfig(
+    rootPath: string,
+    biosPathSetting: string | undefined,
+    sync: SyncSettings,
+  ): Promise<string> {
     const biosDir = biosDirectoryFor(this.#deps.fs, rootPath, biosPathSetting);
+    const dirs = saveDirsFor(sharedSavesPathFor(sync, rootPath));
+    await Promise.all([
+      this.#ensureSaveDirectory(dirs.saveDir),
+      this.#ensureSaveDirectory(dirs.stateDir),
+    ]);
     const configPath = path.join(this.#deps.userDataPath, OVERRIDE_CONFIG_NAME);
     await writeFileAtomic(
       configPath,
       buildOverrideConfig({
         systemDir: biosDir,
-        saveDir: path.join(this.#deps.userDataPath, 'retroarch-saves'),
-        stateDir: path.join(this.#deps.userDataPath, 'retroarch-states'),
+        saveDir: dirs.saveDir,
+        stateDir: dirs.stateDir,
+        // §23.3: pinned, never inherited — the join depends on them.
+        sortByCore: true,
       }),
     );
     return configPath;
+  }
+
+  /**
+   * Creates a save directory, best-effort. A read-only library still launches:
+   * RetroArch falls back to its own folder, the save is not lost, and the sync
+   * simply has nothing to carry — a worse outcome than syncing, not a failure
+   * to play.
+   */
+  async #ensureSaveDirectory(directory: string): Promise<void> {
+    try {
+      await mkdir(directory, { recursive: true });
+    } catch (cause) {
+      this.#deps.logger.warn('Could not create the shared saves folder', {
+        directory,
+        cause: String(cause),
+      });
+    }
   }
 
   /** Spawns the child, tracks it, and wires its exit to play tracking + a broadcast. */
@@ -543,6 +645,15 @@ export class LaunchStore {
       void this.#recordSession(entry.game).catch((cause) =>
         this.#deps.logger.warn('Could not record the play session', { cause: String(cause) }),
       );
+    }
+
+    // §23.6's kick, on **every** managed exit — including a crash, because a
+    // crashed emulator has still written whatever it wrote. Best-effort: a
+    // failed kick is a log line inside the store, never a failed launch and
+    // never a dialog. Without it the save syncs on the next rescan interval,
+    // which may be an hour after the handheld was picked up.
+    if (entry.game.kind === 'retroarch') {
+      this.#sync?.onSessionEnded(entry.game.rootPath);
     }
   }
 

@@ -18,6 +18,12 @@ import type {
   SystemEntry,
 } from './model';
 import { compareNames, extensionOf, stemOf } from './paths';
+import {
+  describeSyncConflicts,
+  isSyncArtefactDirectory,
+  isSyncArtefactFile,
+  isSyncConflictFile,
+} from '../sync/sync-artefacts';
 import { NON_ROM_FILE_NAMES, describeSystem } from './system-table';
 import { SYSTEM_INFO_FILE_NAME, parseSystemInfo } from './systeminfo';
 import type { SystemInfo } from './systeminfo';
@@ -163,6 +169,21 @@ async function scanSystem(
 
   const entries = await fs.readDirectory(paths.romPath);
   const romNames = selectRomFiles(entries, descriptor.extensions);
+
+  // §23.13 (task 27.2): conflict copies are excluded above, then said out loud
+  // here. They are reported before the extension-mismatch warning below because
+  // a folder full of them is the likelier explanation for a surprising count.
+  const conflicts = entries
+    .filter((entry) => isFileLike(entry.kind) && isSyncConflictFile(entry.name))
+    .map((entry) => entry.name);
+  if (conflicts.length > 0) {
+    context.warnings.push({
+      code: 'sync-conflicts',
+      system: key,
+      message: describeSyncConflicts(conflicts),
+    });
+  }
+
   if (romNames.length === 0 && countCandidateFiles(entries) > 0) {
     context.warnings.push({
       code: 'no-matching-extensions',
@@ -395,6 +416,11 @@ async function listSystemDirectories(
     if (!isDirectoryLike(entry.kind) || scope?.has(entry.name.toLowerCase()) === false) {
       continue;
     }
+    // §23.13: `.stversions` holds every superseded copy the folder ever had.
+    // Read as a system it would resurrect deleted ROMs, permanently.
+    if (isSyncArtefactDirectory(entry.name)) {
+      continue;
+    }
     // A junctioned system folder is a directory once followed (§10 Portability).
     if (entry.kind === 'symlink') {
       const stats = await fs.stat(fs.join(layout.romsPath, entry.name));
@@ -425,6 +451,9 @@ async function findMediaOnlySystems(
       (entry) =>
         isDirectoryLike(entry.kind) &&
         !listed.has(entry.name.toLowerCase()) &&
+        // The same skip as the ROMs sweep (§23.13): a `.stversions` under
+        // `Data/` is not a system whose media has lost its ROMs.
+        !isSyncArtefactDirectory(entry.name) &&
         scope?.has(entry.name.toLowerCase()) !== false,
     )
     .map((entry) => entry.name)
@@ -465,8 +494,18 @@ function countCandidateFiles(entries: readonly DirectoryEntry[]): number {
   return entries.filter(isRomCandidate).length;
 }
 
+/**
+ * A file that could plausibly have been a ROM. Syncthing's artefacts are not —
+ * neither as index entries nor as evidence for the extension-mismatch warning
+ * (§23.13): a folder holding one real ROM and four `.stfolder`-ish files should
+ * not read as a system whose extensions are wrong.
+ */
 function isRomCandidate(entry: DirectoryEntry): boolean {
-  return isFileLike(entry.kind) && !NON_ROM_FILE_NAMES.has(entry.name.toLowerCase());
+  return (
+    isFileLike(entry.kind) &&
+    !NON_ROM_FILE_NAMES.has(entry.name.toLowerCase()) &&
+    !isSyncArtefactFile(entry.name)
+  );
 }
 
 function describeCause(cause: unknown): string {

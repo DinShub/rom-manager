@@ -19,7 +19,18 @@ import { LibraryStore } from '../../../../core/library/library-store';
 import { NotificationService } from '../../../../core/ui/notification.service';
 import type { TaskRun } from '../../../../core/ipc/task.service';
 
-type Phase = 'first-launch' | 'preparing' | 'blocked' | 'emulator-invalid';
+type Phase =
+  | 'first-launch'
+  | 'preparing'
+  | 'blocked'
+  /**
+   * §23.5: the other device has changes for this game that have not arrived.
+   * Deliberately **not** a variant of `blocked` — it is a warning with two real
+   * choices, and Q33 resolved that it must never stop a launch (someone whose
+   * handheld is not with them still gets to play).
+   */
+  | 'outstanding-saves'
+  | 'emulator-invalid';
 
 /**
  * The Play action for a game (§11.5, task 13.9).
@@ -89,6 +100,8 @@ export class PlayGame {
         return 'Preparing RetroArch';
       case 'blocked':
         return 'A required BIOS is missing';
+      case 'outstanding-saves':
+        return 'A newer save may be on the way';
       case 'emulator-invalid':
         return 'That emulator could not be found';
     }
@@ -97,6 +110,11 @@ export class PlayGame {
   readonly standalonePreferred = computed(() => this.resolution()?.standalonePreferred === true);
   readonly recommendedCore = computed(() => this.resolution()?.recommendedCore);
   readonly missingBios = computed(() => this.resolution()?.bios.missing ?? []);
+  /** §23.5's warning, present only when there is one to show. */
+  readonly outstandingSaves = computed(() => {
+    const saves = this.resolution()?.saves;
+    return saves?.status === 'outstanding' ? saves : undefined;
+  });
   readonly biosChecked = computed(() => this.resolution()?.bios.checked === true);
 
   /** Play — resolve, then prompt / prepare / warn / spawn as the resolution says. */
@@ -221,6 +239,13 @@ export class PlayGame {
       this.open.set(true);
       return;
     }
+    // §23.5, and only once per Play: `playAnyway` re-enters through `#launchNow`,
+    // which skips this check rather than asking again.
+    if (resolution.saves?.status === 'outstanding') {
+      this.phase.set('outstanding-saves');
+      this.open.set(true);
+      return;
+    }
     const needsPrepare =
       resolution.kind === 'retroarch' && (!resolution.retroarchReady || !resolution.coreReady);
     if (needsPrepare) {
@@ -228,6 +253,26 @@ export class PlayGame {
       return;
     }
     await this.#doPlay(game);
+  }
+
+  /**
+   * *Play anyway* from the §23.5 warning. The user has been told what will most
+   * likely happen and chosen to go ahead, so this continues past the check —
+   * asking twice would be the blocking behaviour Q33 refuses, with extra steps.
+   */
+  async playAnyway(): Promise<void> {
+    const game = this.game();
+    const resolution = this.resolution();
+    if (game === undefined || resolution === undefined) {
+      return;
+    }
+    this.open.set(false);
+    await this.#continue(game, { ...resolution, saves: { status: 'clear' } });
+  }
+
+  /** *Wait* — close and leave the save to arrive. Nothing is launched. */
+  waitForSaves(): void {
+    this.open.set(false);
   }
 
   async #prepareThenPlay(game: IndexedGame): Promise<void> {

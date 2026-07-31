@@ -24,6 +24,7 @@ import type { IndexPatch, IndexedGame } from '../../src/shared/library/library-i
 import type { SystemEntry } from '../../src/shared/library/model';
 import { extensionOf, fileNameOf, pathKey, stemOf } from '../../src/shared/library/paths';
 import { describeSystem } from '../../src/shared/library/system-table';
+import { isSyncArtefact } from '../../src/shared/sync/sync-artefacts';
 import { listArchive } from '../archive/archive-reader';
 import { extractArchive } from '../archive/seven-zip';
 import { extractZip } from '../archive/zip-extract';
@@ -379,6 +380,14 @@ export class ImportStore {
       if (stats.kind === 'directory') {
         if (depth <= MAX_RECURSION_DEPTH) {
           for (const entry of await this.#fs.readDirectory(target)) {
+            // §23.13 (task 27.2): Syncthing's own files are skipped while
+            // *descending* — importing a conflict copy or a half-transferred
+            // `.tmp` is never what the user meant by picking the folder above
+            // it. A path they named themselves is still honoured whatever it
+            // is, which is why this filter is here and not in `visit`.
+            if (isSyncArtefact(entry.name)) {
+              continue;
+            }
             if (isFileLike(entry.kind) || isDirectoryLike(entry.kind)) {
               await visit(this.#fs.join(target, entry.name), depth + 1);
             }

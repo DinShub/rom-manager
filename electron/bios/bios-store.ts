@@ -15,6 +15,7 @@ import { isFileLike } from '../../src/shared/library/fs';
 import { biosDirectoryFor } from '../../src/shared/library/layout';
 import type { IpcError } from '../../src/shared/ipc/errors';
 import { compareNames, directoryOf, fileNameOf, pathKey, samePath } from '../../src/shared/library/paths';
+import { isSyncArtefactDirectory, isSyncArtefactFile } from '../../src/shared/sync/sync-artefacts';
 import { copyFileAtomic } from '../fs-atomic';
 import { hashFileMd5 } from './bios-hasher';
 import type { Logger } from '../logger';
@@ -120,20 +121,26 @@ export class BiosStore {
   ): Promise<{ files: BiosFile[]; hashed: number; reused: number }> {
     const cached = new Map((previous?.files ?? []).map((file) => [pathKey(file.path), file]));
     const entries = await this.#fs.readDirectory(biosPath);
+    // §23.13 (task 27.2): a BIOS folder inside a synced tree would otherwise
+    // hash every conflict copy and every `.stversions` copy of `scph5501.bin`
+    // as its own file — phantom duplicates of an image the user has exactly one
+    // of, reported by `duplicateBiosFiles` as if something were wrong.
     const names = entries
-      .filter((entry) => isFileLike(entry.kind))
+      .filter((entry) => isFileLike(entry.kind) && !isSyncArtefactFile(entry.name))
       .map((entry) => entry.name)
       .sort(compareNames);
     // Subfolders come after the flat files, each folder's contents in name
     // order, so the inventory reads the way the folder looks.
     const subfolders = entries
-      .filter((entry) => entry.kind === 'directory')
+      .filter((entry) => entry.kind === 'directory' && !isSyncArtefactDirectory(entry.name))
       .map((entry) => entry.name)
       .sort(compareNames);
     for (const folder of subfolders) {
       const dir = this.#fs.join(biosPath, folder);
       const inner = await this.#fs.readDirectory(dir).catch(() => []);
-      for (const entry of inner.filter((child) => isFileLike(child.kind)).sort((a, b) => compareNames(a.name, b.name))) {
+      for (const entry of inner
+        .filter((child) => isFileLike(child.kind) && !isSyncArtefactFile(child.name))
+        .sort((a, b) => compareNames(a.name, b.name))) {
         names.push(this.#fs.join(folder, entry.name));
       }
     }

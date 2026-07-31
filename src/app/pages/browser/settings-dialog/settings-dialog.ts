@@ -27,9 +27,11 @@ import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { LaunchService } from '../../../core/play/launch.service';
 import { ScraperService } from '../../../core/scrape/scraper.service';
+import { SyncService } from '../../../core/sync/sync.service';
 import { NotificationService } from '../../../core/ui/notification.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
 import { RetroArchSetup } from '../retroarch-setup/retroarch-setup';
+import { SavesSync } from '../saves-sync/saves-sync';
 import type { TaskRun } from '../../../core/ipc/task.service';
 
 interface GamelistOption {
@@ -75,6 +77,7 @@ const GAMELIST_OPTIONS: readonly GamelistOption[] = [
     HlmInputImports,
     NgIcon,
     RetroArchSetup,
+    SavesSync,
   ],
   templateUrl: './settings-dialog.html',
   styleUrl: './settings-dialog.scss',
@@ -90,6 +93,7 @@ export class SettingsDialog {
   readonly #store = inject(LibraryStore);
   readonly #ipc = inject(IpcService);
   readonly #notify = inject(NotificationService);
+  readonly #sync = inject(SyncService);
 
   readonly available = this.#ipc.available;
   readonly open = signal(false);
@@ -198,6 +202,12 @@ export class SettingsDialog {
     this.ssid.set(this.scraperStatus().ssid);
     this.sspassword.set('');
     this.open.set(true);
+    // §23: probing means filesystem reads and an HTTP call, so it happens when
+    // the panel that shows it is opened — never on every start.
+    void this.#sync.refresh();
+    void this.#sync.scanSaves();
+    // Live while the panel is open, and only while it is open (§23.11).
+    void this.#sync.startWatching();
     if (this.appInfo() === undefined && this.available()) {
       try {
         this.appInfo.set(await this.#ipc.appInfo());
@@ -209,6 +219,7 @@ export class SettingsDialog {
 
   onVisible(visible: boolean): void {
     if (!visible) {
+      void this.#sync.stopWatching();
       this.open.set(false);
     }
   }

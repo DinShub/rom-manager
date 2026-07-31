@@ -32,8 +32,15 @@ import { compareNames, pathKey } from './paths';
  *
  * **3** adds the `bios` section (§10.5, task 12.4): a bump invalidates every
  * stored index, so the next start rebuilds and picks the new shape up.
+ *
+ * **4** is §23.13's artefact exclusion (task 27.2). Nothing about the *shape*
+ * changed — what changed is which files belong in it, and a library that was
+ * indexed inside a Syncthing folder is carrying conflict copies as games right
+ * now. Those only leave on a rescan, so the bump is the rescan: discarding the
+ * stored index is the cheapest way to be sure nobody keeps a phantom game
+ * because their library happened to be scanned by the previous version.
  */
-export const INDEX_SCHEMA_VERSION = 3;
+export const INDEX_SCHEMA_VERSION = 4;
 
 /** Sub-directory of `userData` holding one index per library root (§5.1). */
 export const INDEX_DIRECTORY_NAME = 'indexes';

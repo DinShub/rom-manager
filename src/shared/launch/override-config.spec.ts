@@ -37,4 +37,29 @@ describe('override config (§11.4, task 13.5)', () => {
   it('drops a stray quote that would break the config line', () => {
     expect(toConfigPath('C:\\we"ird')).toBe('C:/weird');
   });
+
+  describe('the sorting flags (§23.3, task 27.3)', () => {
+    it('pins all six, so the layout cannot be half-inherited', () => {
+      const cfg = buildOverrideConfig({
+        systemDir: 'D:\\BIOS',
+        saveDir: 'D:\\Saves\\file',
+        stateDir: 'D:\\Saves\\state',
+        sortByCore: true,
+      });
+      expect(cfg).toContain('sort_savefiles_enable = "true"');
+      expect(cfg).toContain('sort_savestates_enable = "true"');
+      // These two each *replace* the per-core layout with a different one, so
+      // leaving them to the user's own cfg would break the join just as surely.
+      expect(cfg).toContain('sort_savefiles_by_content_enable = "false"');
+      expect(cfg).toContain('sort_savestates_by_content_enable = "false"');
+      expect(cfg).toContain('savefiles_in_content_dir = "false"');
+      expect(cfg).toContain('savestates_in_content_dir = "false"');
+    });
+
+    it('leaves every flag alone for anyone who never turns save sync on', () => {
+      const cfg = buildOverrideConfig({ systemDir: 'D:\\BIOS', saveDir: 'D:\\saves' });
+      expect(cfg).not.toContain('sort_savefiles_enable');
+      expect(cfg).not.toContain('savefiles_in_content_dir');
+    });
+  });
 });

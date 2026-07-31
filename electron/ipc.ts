@@ -46,6 +46,7 @@ import { isInsideMediaRoot } from './media/protocol';
 import type { ThumbnailCache } from './media/thumbnails';
 import type { Logger } from './logger';
 import type { ScrapeStore } from './scrape/scrape-store';
+import type { SyncStore } from './sync/sync-store';
 import type { SettingsStore } from './settings-store';
 import type { Updater } from './update/updater';
 
@@ -161,6 +162,8 @@ export interface IpcDependencies {
   readonly bios: BiosStore;
   readonly launch: LaunchStore;
   readonly scrape: ScrapeStore;
+  /** Save syncing (§23, task 27.4) — probe, folder, pairing, the scan kick. */
+  readonly sync: SyncStore;
   /** The auto-updater, real on an installed build and inert otherwise (§20.1). */
   readonly updater: Updater;
   readonly thumbnails: ThumbnailCache;
@@ -187,6 +190,7 @@ export function registerIpcHandlers({
   bios,
   launch,
   scrape,
+  sync,
   updater,
   thumbnails,
   userDataPath,
@@ -938,6 +942,79 @@ export function registerIpcHandlers({
     updater.install();
     return { installing: true };
   });
+
+  /* ---------------------------------------------------------------------- */
+  /* §23 — saves and savestates (task 27.5–27.8)                             */
+  /* ---------------------------------------------------------------------- */
+
+  handle(logger, 'sync:status', (request) => sync.status(rootOf(request, 'sync:status')));
+
+  handle(logger, 'sync:configure-folder', (request) =>
+    sync.configureFolder(rootOf(request, 'sync:configure-folder')),
+  );
+
+  handle(logger, 'sync:write-ignores', (request) =>
+    sync.writeIgnores(rootOf(request, 'sync:write-ignores')),
+  );
+
+  handle(logger, 'sync:pair', (request) => {
+    if (request === null || typeof request !== 'object' || typeof request.rootPath !== 'string') {
+      throw invalidRequest('sync:pair requires a library root.');
+    }
+    return sync.pair(request);
+  });
+
+  handle(logger, 'sync:scan-saves', (request) => sync.scanSaves(rootOf(request, 'sync:scan-saves')));
+
+  handle(logger, 'sync:migrate-saves', (request) =>
+    sync.migrateSaves(rootOf(request, 'sync:migrate-saves')),
+  );
+
+  handle(logger, 'sync:configure', async (request) => {
+    if (request === null || typeof request !== 'object') {
+      throw invalidRequest('sync:configure requires a sync-settings patch.');
+    }
+    // Through the block's own reducer, so an invalid folder id or a relative
+    // saves path is dropped here rather than trusted because it came over IPC.
+    return settings.update((current) => applySettingsPatch(current, { sync: request }));
+  });
+
+  handle(logger, 'sync:watch', (request) => {
+    // The push carries the whole status (§23.11): a discontinuity in the event
+    // ids means one full re-read, so there is no delta worth sending.
+    sync.watch(rootOf(request, 'sync:watch'), (status) => broadcast('sync:changed', status));
+    return { watching: true };
+  });
+
+  handle(logger, 'sync:unwatch', () => {
+    sync.unwatch();
+    return { watching: false };
+  });
+
+  handle(logger, 'sync:choose-directory', async (request, event) => {
+    const forCard = request !== null && typeof request === 'object' && request.purpose === 'card';
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: forCard ? 'Choose the muOS card' : 'Choose a folder for shared saves',
+      buttonLabel: 'Use this folder',
+      properties: ['openDirectory', ...(forCard ? [] : (['createDirectory'] as const))],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    return result.canceled || chosen === undefined ? {} : { path: chosen };
+  });
+}
+
+/** Every `sync:` channel names one library root; this is that one check. */
+function rootOf(request: unknown, channel: string): string {
+  const rootPath = (request as { rootPath?: unknown } | null)?.rootPath;
+  if (typeof rootPath !== 'string' || rootPath.trim() === '') {
+    throw invalidRequest(`${channel} requires a library root.`);
+  }
+  return rootPath;
 }
 
 /**
