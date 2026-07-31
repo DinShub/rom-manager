@@ -48,7 +48,16 @@ export interface UpdateAvailability {
 /** The union the three UI surfaces render (§20.5). */
 export type UpdateState =
   | { readonly status: 'unavailable'; readonly availability: UpdateAvailability }
-  | { readonly status: 'idle'; readonly lastCheckedAt?: string }
+  | {
+      readonly status: 'idle';
+      readonly lastCheckedAt?: string;
+      /**
+       * §22.1: an automatic check stood down rather than spending metered bytes.
+       * Only this reason is carried — "automatic is off" is a switch the UI
+       * already shows, and "not due yet" is the ordinary case, not an event.
+       */
+      readonly skipped?: 'metered';
+    }
   | { readonly status: 'checking' }
   | { readonly status: 'up-to-date'; readonly version: string; readonly lastCheckedAt: string }
   | {
@@ -69,10 +78,16 @@ export type UpdateState =
 
 export type UpdateStatus = UpdateState['status'];
 
-/** The persisted block (§20.5) — two fields and a switch, riding `settings.json`. */
+/** The persisted block (§20.5) — two fields and two switches, riding `settings.json`. */
 export interface UpdateSettings {
   /** §20.3's single switch. Off means only *Check now* works. */
   readonly automatic: boolean;
+  /**
+   * §22.1: hold automatic checks while the machine is on a metered connection.
+   * Default **on** — someone tethered to a phone did not ask to spend that data
+   * on a version check. *Check now* ignores it: the user asking is consent.
+   */
+  readonly skipOnMetered: boolean;
   /** ISO timestamp of the last completed check; drives `shouldCheck`. */
   readonly lastCheckedAt?: string;
   /** A dismissed banner does not come back for this version — a newer one does. */
@@ -82,13 +97,14 @@ export interface UpdateSettings {
 /** A targeted change to the update block, from the settings page or the updater. */
 export interface UpdateSettingsPatch {
   readonly automatic?: boolean;
+  readonly skipOnMetered?: boolean;
   readonly lastCheckedAt?: string;
   /** An empty string clears the skip, so a dismissed version is offered again. */
   readonly skippedVersion?: string;
 }
 
 export function defaultUpdateSettings(): UpdateSettings {
-  return { automatic: true };
+  return { automatic: true, skipOnMetered: true };
 }
 
 /**
@@ -106,6 +122,9 @@ export function normaliseUpdateSettings(value: unknown): UpdateSettings {
   return {
     // Default-on: only an explicit `false` turns automatic checking off.
     automatic: raw['automatic'] !== false,
+    // Likewise default-on (§22.1): an older `settings.json` written before this
+    // field existed opts in, which is the conservative direction for bandwidth.
+    skipOnMetered: raw['skipOnMetered'] !== false,
     ...(lastCheckedAt === undefined ? {} : { lastCheckedAt }),
     ...(skippedVersion === undefined ? {} : { skippedVersion }),
   };
@@ -119,6 +138,7 @@ export function applyUpdatePatch(
   return normaliseUpdateSettings({
     ...settings,
     ...(patch.automatic === undefined ? {} : { automatic: patch.automatic }),
+    ...(patch.skipOnMetered === undefined ? {} : { skipOnMetered: patch.skipOnMetered }),
     ...(patch.lastCheckedAt === undefined ? {} : { lastCheckedAt: patch.lastCheckedAt }),
     // An explicit empty string is how the UI un-skips a version; `normalise` drops
     // it, which is exactly the clear.
@@ -169,23 +189,62 @@ export function initialUpdateState(
 export interface CheckSchedule {
   /** §20.3's single switch; off means nothing is scheduled. */
   readonly automatic: boolean;
+  /** §22.1's second gate; absent means on, matching `normaliseUpdateSettings`. */
+  readonly skipOnMetered?: boolean;
   /** How long between checks; defaults to `UPDATE_CHECK_INTERVAL_MS`. */
   readonly intervalMs?: number;
 }
 
+/** Why an automatic check did not run — the three ways `shouldCheck` says no. */
+export type CheckSkipReason = 'automatic-off' | 'not-due' | 'metered';
+
+/** `shouldCheck` with its reasoning kept, so the UI can say what happened. */
+export type CheckDecision =
+  | { readonly check: true }
+  | { readonly check: false; readonly reason: CheckSkipReason };
+
 /**
- * Whether an automatic check is due (§20.3). A first run always checks; a stamp
- * from the future is not trusted (a clock moved backwards would otherwise wedge
- * checking off forever), and an unparseable one reads as "never checked".
+ * Whether an automatic check is due (§20.3), and if not, why (§22.1).
+ *
+ * A first run always checks; a stamp from the future is not trusted (a clock
+ * moved backwards would otherwise wedge checking off forever), and an
+ * unparseable one reads as "never checked".
+ *
+ * `metered` is what the machine's connection costs right now, or `undefined`
+ * when nobody asked — an unknown connection never suppresses a check, the same
+ * direction every failure mode in `network-cost.ts` fails. Being due is settled
+ * *before* the connection is considered, so a caller never has to pay for a
+ * probe to learn that no check was going to happen anyway.
  */
+export function resolveCheckDecision(
+  lastCheckedAt: string | undefined,
+  now: Date,
+  schedule: CheckSchedule,
+  metered?: boolean,
+): CheckDecision {
+  if (!schedule.automatic) {
+    return { check: false, reason: 'automatic-off' };
+  }
+  if (!isDue(lastCheckedAt, now, schedule)) {
+    return { check: false, reason: 'not-due' };
+  }
+  if (metered === true && schedule.skipOnMetered !== false) {
+    return { check: false, reason: 'metered' };
+  }
+  return { check: true };
+}
+
+/** The boolean form — every caller that does not need the reason (§20.3). */
 export function shouldCheck(
   lastCheckedAt: string | undefined,
   now: Date,
   schedule: CheckSchedule,
+  metered?: boolean,
 ): boolean {
-  if (!schedule.automatic) {
-    return false;
-  }
+  return resolveCheckDecision(lastCheckedAt, now, schedule, metered).check;
+}
+
+function isDue(lastCheckedAt: string | undefined, now: Date, schedule: CheckSchedule): boolean {
   const last = parseTime(lastCheckedAt);
   if (last === undefined) {
     return true;
@@ -272,7 +331,11 @@ export function describeUpdateState(state: UpdateState): string {
     case 'unavailable':
       return state.availability.reason;
     case 'idle':
-      return 'Ready to check for updates.';
+      // §22.1: a check that stood down says so. Going quiet here would look
+      // exactly like an app that had simply stopped looking.
+      return state.skipped === 'metered'
+        ? 'Automatic checks are paused on this metered connection — Check now still works.'
+        : 'Ready to check for updates.';
     case 'checking':
       return 'Checking for updates…';
     case 'up-to-date':

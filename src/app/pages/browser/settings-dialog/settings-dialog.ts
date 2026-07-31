@@ -380,6 +380,23 @@ export class SettingsDialog {
     }
   }
 
+  /**
+   * §22.1: hold automatic checks on a metered connection. Only the automatic
+   * ones — the toggle's hint says so, because a switch that looked like it
+   * turned updating off would be a worse lie than no switch at all.
+   */
+  async toggleMeteredSkip(): Promise<void> {
+    const next = !this.update.skipOnMetered();
+    if (await this.update.setSkipOnMetered(next)) {
+      this.#notify.success(
+        next
+          ? 'Automatic checks will wait for an unmetered connection'
+          : 'Automatic checks will run on any connection',
+        next ? 'Check now still works whenever you ask.' : undefined,
+      );
+    }
+  }
+
   // --- thumbnail actions -----------------------------------------------------
   async chooseThumbnailDir(): Promise<void> {
     const path = await this.library.chooseDirectory('Choose a folder for the thumbnail cache');

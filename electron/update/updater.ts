@@ -8,11 +8,17 @@ import {
   initialUpdateState,
   releaseUrl,
   resolveAvailability,
-  shouldCheck,
+  resolveCheckDecision,
 } from '../../src/shared/app/update';
-import type { UpdateAvailability, UpdateState } from '../../src/shared/app/update';
+import type {
+  CheckDecision,
+  UpdateAvailability,
+  UpdateSettings,
+  UpdateState,
+} from '../../src/shared/app/update';
 import { toIpcError } from '../../src/shared/ipc/errors';
 import type { Logger } from '../logger';
+import { isMetered } from '../net/metered';
 import type { SettingsStore } from '../settings-store';
 
 /**
@@ -68,6 +74,11 @@ export interface UpdaterDeps {
   readonly currentVersion: string;
   /** Broadcasts every state change on `update:changed` (§20.5). */
   readonly onChanged: (state: UpdateState) => void;
+  /**
+   * §22.1's connection probe; the real WinRT one unless a test injects another.
+   * Only ever consulted for an automatic check that is otherwise due.
+   */
+  readonly isMetered?: () => Promise<boolean>;
 }
 
 export interface Updater {
@@ -225,7 +236,11 @@ class ElectronUpdater implements Updater {
     }
     if (!manual) {
       const settings = await this.#deps.settings.read();
-      if (!shouldCheck(settings.updates.lastCheckedAt, new Date(), settings.updates)) {
+      const decision = await this.#automaticDecision(settings.updates);
+      if (!decision.check) {
+        if (decision.reason === 'metered') {
+          this.#noteMeteredSkip();
+        }
         return this.#state;
       }
     }
@@ -281,6 +296,51 @@ class ElectronUpdater implements Updater {
     } catch (cause) {
       this.#logger.debug('Scheduled update check failed', { cause: String(cause) });
     }
+  }
+
+  /**
+   * §20.3's "is it due" plus §22.1's "should it stand down", in that order.
+   *
+   * The order is the point: the connection is only probed for a check that was
+   * going to happen, so a restart an hour after the last check spawns nothing,
+   * and the gate costs one PowerShell run per six hours at worst.
+   */
+  async #automaticDecision(updates: UpdateSettings): Promise<CheckDecision> {
+    const now = new Date();
+    const due = resolveCheckDecision(updates.lastCheckedAt, now, updates);
+    if (!due.check || !updates.skipOnMetered) {
+      return due;
+    }
+    return resolveCheckDecision(updates.lastCheckedAt, now, updates, await this.#metered());
+  }
+
+  /** Never throws and never blocks the check: an unknown connection is not metered. */
+  async #metered(): Promise<boolean> {
+    try {
+      return await (this.#deps.isMetered ?? (() => isMetered({ logger: this.#logger })))();
+    } catch (cause) {
+      this.#logger.debug('Metered check failed; treating as unmetered', { cause: String(cause) });
+      return false;
+    }
+  }
+
+  /**
+   * Says that a check stood down, but only over an `idle` state: every other
+   * status already carries a truer sentence (an available update, a download, a
+   * failure), and a skipped *automatic* check does not supersede any of them.
+   */
+  #noteMeteredSkip(): void {
+    if (this.#state.status !== 'idle' || this.#state.skipped === 'metered') {
+      return;
+    }
+    this.#logger.debug('Automatic update check skipped on a metered connection');
+    this.#set({
+      status: 'idle',
+      ...(this.#state.lastCheckedAt === undefined
+        ? {}
+        : { lastCheckedAt: this.#state.lastCheckedAt }),
+      skipped: 'metered',
+    });
   }
 
   #set(state: UpdateState): void {

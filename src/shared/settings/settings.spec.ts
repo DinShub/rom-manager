@@ -181,15 +181,19 @@ describe('applySettingsPatch (task 10.1)', () => {
 
 describe('updates (§20.3, task 20.3)', () => {
   it('defaults to automatic checking, with nothing checked or skipped yet', () => {
-    expect(defaultSettings().updates).toEqual({ automatic: true });
+    expect(defaultSettings().updates).toEqual({ automatic: true, skipOnMetered: true });
   });
 
   it('absorbs an added block on an older settings.json without a schema bump', () => {
     // A file written before Phase 20 simply has no `updates` key at all.
     expect(normaliseSettings({ schemaVersion: SETTINGS_SCHEMA_VERSION }).updates).toEqual({
       automatic: true,
+      skipOnMetered: true,
     });
-    expect(normaliseSettings({ updates: 'nonsense' }).updates).toEqual({ automatic: true });
+    expect(normaliseSettings({ updates: 'nonsense' }).updates).toEqual({
+      automatic: true,
+      skipOnMetered: true,
+    });
   });
 
   it('merges a partial patch rather than replacing the whole block', () => {
@@ -199,6 +203,7 @@ describe('updates (§20.3, task 20.3)', () => {
     const after = applySettingsPatch(before, { updates: { automatic: false } });
     expect(after.updates).toEqual({
       automatic: false,
+      skipOnMetered: true,
       lastCheckedAt: '2026-07-31T09:00:00.000Z',
       skippedVersion: '1.3.0',
     });

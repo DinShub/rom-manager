@@ -54,7 +54,14 @@ export class UpdateService {
 
   readonly settings = computed(() => this.#library.settings().updates);
   readonly automatic = computed(() => this.settings().automatic);
+  /** §22.1's second gate — only meaningful while `automatic` is on. */
+  readonly skipOnMetered = computed(() => this.settings().skipOnMetered);
   readonly lastCheckedAt = computed(() => this.settings().lastCheckedAt);
+  /** True when the last automatic check stood down for the connection (§22.1). */
+  readonly meteredSkip = computed(() => {
+    const state = this.#state();
+    return state.status === 'idle' && state.skipped === 'metered';
+  });
 
   /** The one-line status every surface shares (§20.6). */
   readonly statusLine = computed(() => describeUpdateState(this.#state()));
@@ -151,6 +158,11 @@ export class UpdateService {
   /** §20.3's single switch. */
   async setAutomatic(automatic: boolean): Promise<boolean> {
     return this.#library.updateSettings({ updates: { automatic } });
+  }
+
+  /** §22.1's gate. *Check now* is unaffected either way — asking is consent. */
+  async setSkipOnMetered(skipOnMetered: boolean): Promise<boolean> {
+    return this.#library.updateSettings({ updates: { skipOnMetered } });
   }
 
   /**

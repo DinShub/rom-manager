@@ -10,6 +10,7 @@ import {
   normaliseUpdateSettings,
   releaseUrl,
   resolveAvailability,
+  resolveCheckDecision,
   shouldAnnounce,
   shouldCheck,
   updatePercent,
@@ -109,6 +110,68 @@ describe('auto-update policy (§20, task 20.1)', () => {
       expect(shouldCheck('not a date', now, { automatic: true })).toBe(true);
       // A clock moved backwards must not wedge checking off forever.
       expect(shouldCheck('2030-01-01T00:00:00.000Z', now, { automatic: true })).toBe(true);
+    });
+  });
+
+  describe('the metered gate (§22.1, task 22.7)', () => {
+    const now = new Date('2026-07-31T12:00:00.000Z');
+    const due = { automatic: true } as const;
+    const notDue = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
+
+    it('stands a due automatic check down on a metered connection', () => {
+      expect(shouldCheck(undefined, now, due, true)).toBe(false);
+      expect(resolveCheckDecision(undefined, now, due, true)).toEqual({
+        check: false,
+        reason: 'metered',
+      });
+    });
+
+    it('checks on an unmetered connection, and when nobody asked', () => {
+      expect(shouldCheck(undefined, now, due, false)).toBe(true);
+      // `undefined` is "the connection was never probed" — never a reason to skip.
+      expect(shouldCheck(undefined, now, due, undefined)).toBe(true);
+      expect(resolveCheckDecision(undefined, now, due)).toEqual({ check: true });
+    });
+
+    it('ignores the connection when the gate is off', () => {
+      const off = { automatic: true, skipOnMetered: false } as const;
+      expect(shouldCheck(undefined, now, off, true)).toBe(true);
+      expect(resolveCheckDecision(undefined, now, off, true)).toEqual({ check: true });
+    });
+
+    it('defaults the gate on when the schedule does not say', () => {
+      // `CheckSchedule.skipOnMetered` absent must match the settings default, or
+      // the two halves of the policy would disagree about the same machine.
+      expect(shouldCheck(undefined, now, { automatic: true }, true)).toBe(false);
+    });
+
+    it('never lets the connection outrank the two older reasons', () => {
+      // Ordering matters: it is what stops a caller probing the connection for a
+      // check that was never going to run (a spawn per startup, for nothing).
+      expect(resolveCheckDecision(undefined, now, { automatic: false }, true)).toEqual({
+        check: false,
+        reason: 'automatic-off',
+      });
+      expect(resolveCheckDecision(notDue, now, due, true)).toEqual({
+        check: false,
+        reason: 'not-due',
+      });
+    });
+
+    it('says so in the status line rather than going quiet (§22.1)', () => {
+      expect(describeUpdateState({ status: 'idle' })).toBe('Ready to check for updates.');
+      const skipped = describeUpdateState({ status: 'idle', skipped: 'metered' });
+      expect(skipped).toContain('metered');
+      // And it must not read as "updates are off" — Check now still works.
+      expect(skipped).toContain('Check now');
+    });
+
+    it('leaves a manual check to the caller — the gate only guards automatic ones', () => {
+      // `resolveCheckDecision` is only ever consulted for an automatic check;
+      // this pins the contract the updater relies on: nothing here can refuse a
+      // check the user asked for, because the user asking is the consent.
+      expect(shouldCheck(undefined, now, { automatic: false }, false)).toBe(false);
+      expect(shouldCheck(undefined, now, { automatic: false }, true)).toBe(false);
     });
   });
 
@@ -227,9 +290,9 @@ describe('auto-update policy (§20, task 20.1)', () => {
 
   describe('normalising the settings block (§20.5)', () => {
     it('defaults automatic checking on', () => {
-      expect(normaliseUpdateSettings(undefined)).toEqual({ automatic: true });
-      expect(normaliseUpdateSettings({})).toEqual({ automatic: true });
-      expect(normaliseUpdateSettings('nonsense')).toEqual({ automatic: true });
+      expect(normaliseUpdateSettings(undefined)).toEqual({ automatic: true, skipOnMetered: true });
+      expect(normaliseUpdateSettings({})).toEqual({ automatic: true, skipOnMetered: true });
+      expect(normaliseUpdateSettings('nonsense')).toEqual({ automatic: true, skipOnMetered: true });
     });
 
     it('turns checking off only on an explicit false', () => {
@@ -237,10 +300,18 @@ describe('auto-update policy (§20, task 20.1)', () => {
       expect(normaliseUpdateSettings({ automatic: 'no' }).automatic).toBe(true);
     });
 
+    it('defaults the metered gate on, and off only on an explicit false (§22.1)', () => {
+      // The field lands after 1.0: every settings.json written before it exists
+      // has to opt *in*, which is the direction that spends nobody's data.
+      expect(normaliseUpdateSettings({ automatic: true }).skipOnMetered).toBe(true);
+      expect(normaliseUpdateSettings({ skipOnMetered: false }).skipOnMetered).toBe(false);
+      expect(normaliseUpdateSettings({ skipOnMetered: 'no' }).skipOnMetered).toBe(true);
+    });
+
     it('drops a hand-mangled timestamp and a blank skipped version', () => {
       expect(
         normaliseUpdateSettings({ lastCheckedAt: 'yesterday', skippedVersion: '  ' }),
-      ).toEqual({ automatic: true });
+      ).toEqual({ automatic: true, skipOnMetered: true });
     });
 
     it('keeps a usable timestamp and version', () => {
@@ -252,6 +323,7 @@ describe('auto-update policy (§20, task 20.1)', () => {
         }),
       ).toEqual({
         automatic: false,
+        skipOnMetered: true,
         lastCheckedAt: '2026-07-31T09:00:00.000Z',
         skippedVersion: '1.3.0',
       });
@@ -260,6 +332,9 @@ describe('auto-update policy (§20, task 20.1)', () => {
     it('applies a targeted patch, and clears a skip with an empty string', () => {
       const settings = normaliseUpdateSettings({ skippedVersion: '1.3.0' });
       expect(applyUpdatePatch(settings, { automatic: false }).skippedVersion).toBe('1.3.0');
+      expect(applyUpdatePatch(settings, { skipOnMetered: false }).skipOnMetered).toBe(false);
+      // One field at a time: turning the gate off leaves the switch alone.
+      expect(applyUpdatePatch(settings, { skipOnMetered: false }).automatic).toBe(true);
       expect(applyUpdatePatch(settings, { skippedVersion: '' }).skippedVersion).toBeUndefined();
       expect(
         applyUpdatePatch(settings, { lastCheckedAt: '2026-07-31T12:00:00.000Z' }).lastCheckedAt,

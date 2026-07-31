@@ -499,9 +499,23 @@
                   Check now
                 </button>
               </div>
+              <div class="settings__row settings__row--wrap">
+                <button
+                  type="button"
+                  class="settings__toggle"
+                  role="switch"
+                  [attr.aria-checked]="update.skipOnMetered()"
+                  [class.settings__toggle--on]="update.skipOnMetered()"
+                  [disabled]="!update.automatic()"
+                  (click)="toggleMeteredSkip()"
+                >
+                  <ng-icon [name]="update.skipOnMetered() ? 'lucideEye' : 'lucideEyeOff'" />
+                  Not on a metered connection
+                </button>
+              </div>
               <p class="settings__hint">
                 Updates are downloaded and installed only when you ask, and never over a running
-                task or a running game.
+                task or a running game. Check now always checks, metered or not.
               </p>
             }
           </section>
