@@ -100,7 +100,11 @@ export function identifyBiosFile(file: BiosFile): IdentifiedBiosFile {
   const named = file.md5 === undefined ? [] : biosRequirementsForName(name);
   const impersonated = pickImpersonated(named, file.size);
   if (impersonated !== undefined) {
-    return { file, name, state: 'bad', requirement: impersonated };
+    // §22.5 (task 24.1): calling a file `bad` needs a hash the app has actually
+    // seen. Against a `listed` row — a published hash nobody here held in hand —
+    // a mismatch says the *table* is unproven, not that the user's file is
+    // wrong, so it degrades to `unknown`. Only a `verified` row licenses `bad`.
+    return { file, name, state: stateForNameMismatch(named), requirement: impersonated };
   }
   return { file, name, state: 'unknown' };
 }
@@ -111,19 +115,37 @@ export function identifyInventory(inventory: BiosInventory | undefined): Identif
 }
 
 /**
+ * What a file wearing a known name, whose content matches nothing, actually is
+ * (§22.5, task 24.1).
+ *
+ * `bad` needs a hash the app has actually seen: if any row expecting this name
+ * is `verified`, the content really is wrong for that name. If every such row is
+ * `listed` — a published hash nobody here held in hand — then what is unproven
+ * is the **table**, and the honest answer is `unknown`. This one rule is what
+ * makes broadening the table safe, which is why it is stated on its own.
+ */
+export function stateForNameMismatch(named: readonly BiosRequirement[]): BiosFileState {
+  return named.some((requirement) => requirement.provenance === 'verified') ? 'bad' : 'unknown';
+}
+
+/**
  * Of the requirements that expect this name, the one a wrong file is best read
  * as impersonating — preferring one whose size also matches, so a corrupt image
  * is attributed to the BIOS it was standing in for rather than an unrelated
  * same-named entry.
  */
-function pickImpersonated(
+export function pickImpersonated(
   named: readonly BiosRequirement[],
   size: number,
 ): BiosRequirement | undefined {
   if (named.length === 0) {
     return undefined;
   }
-  return named.find((requirement) => requirement.size === size) ?? named[0];
+  const sameSize = named.filter((requirement) => requirement.size === size);
+  const pool = sameSize.length > 0 ? sameSize : named;
+  // A verified row is the better explanation of what a wrong file was standing
+  // in for, since it is the one whose contents the app actually knows.
+  return pool.find((requirement) => requirement.provenance === 'verified') ?? pool[0];
 }
 
 /** `undefined` for anything that is not a valid inventory (for the index parser). */

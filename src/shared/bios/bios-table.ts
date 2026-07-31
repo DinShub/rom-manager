@@ -36,7 +36,23 @@ export interface BiosRequirement {
   readonly group?: string;
   /** Human label, e.g. `Sony PlayStation (SCPH-5501, US)`. */
   readonly description?: string;
+  /**
+   * How much this row actually knows (§22.5, task 24.1) — and therefore what a
+   * hash mismatch against it is allowed to mean:
+   *
+   * - `verified` — a real file checked on disk. A mismatch says the **file** is
+   *   wrong: `bad`, exactly as today.
+   * - `listed` — a published hash list, never held in hand. A mismatch says the
+   *   **table** is unproven: `unknown`, never `bad`.
+   *
+   * This is the safeguard that makes breadth safe, and it exists *before* the
+   * data that needs it: telling someone their good BIOS is bad, on evidence the
+   * app does not have, is the one failure this table must never produce.
+   */
+  readonly provenance: BiosProvenance;
 }
+
+export type BiosProvenance = 'verified' | 'listed';
 
 /**
  * The table.
@@ -61,6 +77,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 524288,
     region: 'US',
     group: 'psx',
+    provenance: 'verified',
     description: 'Sony PlayStation (SCPH-5501, US)',
   },
   {
@@ -71,6 +88,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 524288,
     region: 'JP',
     group: 'psx',
+    provenance: 'verified',
     description: 'Sony PlayStation (SCPH-5500, JP)',
   },
   {
@@ -81,6 +99,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 524288,
     region: 'EU',
     group: 'psx',
+    provenance: 'verified',
     description: 'Sony PlayStation (SCPH-5502, EU)',
   },
   {
@@ -91,6 +110,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 524288,
     region: 'US',
     group: 'psx',
+    provenance: 'verified',
     description: 'Sony PlayStation (SCPH-1001, US)',
   },
 
@@ -101,6 +121,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     md5: 'dc69f0643a3030aaa4797501b483d6c4',
     size: 4194304,
     region: 'EU',
+    provenance: 'verified',
     description: 'Sony PlayStation 2 (EU)',
   },
 
@@ -110,6 +131,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     filename: 'dc_boot.bin',
     md5: 'e10c53c2f8b90bab96ead2d368858623',
     size: 2097152,
+    provenance: 'verified',
     description: 'Dreamcast boot ROM (pairs with dc_flash.bin)',
   },
   {
@@ -117,6 +139,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     filename: 'dc_flash.bin',
     md5: '0a93f7940c455905bea6e392dfde92a4',
     size: 131072,
+    provenance: 'verified',
     description: 'Dreamcast flash ROM (pairs with dc_boot.bin)',
   },
 
@@ -128,6 +151,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 131072,
     region: 'US',
     group: 'segacd',
+    provenance: 'verified',
     description: 'Sega CD (US)',
   },
   {
@@ -137,6 +161,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 131072,
     region: 'EU',
     group: 'segacd',
+    provenance: 'verified',
     description: 'Mega-CD (EU)',
   },
   {
@@ -146,6 +171,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 131072,
     region: 'JP',
     group: 'segacd',
+    provenance: 'verified',
     description: 'Mega-CD (JP)',
   },
   {
@@ -155,6 +181,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 524288,
     region: 'US',
     group: 'segacd',
+    provenance: 'verified',
     description: 'Sega CD model 2 (US, alt)',
   },
   {
@@ -164,6 +191,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     size: 524288,
     region: 'JP',
     group: 'segacd',
+    provenance: 'verified',
     description: 'Mega-CD model 1 (JP, alt)',
   },
 
@@ -174,6 +202,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     md5: 'a860e8c0b6d573d191e4ec7db1b1e4f6',
     size: 16384,
     optional: true,
+    provenance: 'verified',
     description: 'Game Boy Advance',
   },
   {
@@ -182,6 +211,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     md5: 'dbfce9db9deaa2567f6a84fde55f9680',
     size: 2304,
     optional: true,
+    provenance: 'verified',
     description: 'Game Boy Color boot ROM',
   },
   {
@@ -191,6 +221,7 @@ export const BIOS_TABLE: readonly BiosRequirement[] = [
     md5: '32fbbd84168d3482956eb3c5051637f5',
     size: 256,
     optional: true,
+    provenance: 'verified',
     description: 'Game Boy (DMG) boot ROM',
   },
 ];

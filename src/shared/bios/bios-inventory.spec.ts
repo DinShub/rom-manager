@@ -3,8 +3,12 @@ import {
   identifyBiosFile,
   identifyInventory,
   parseBiosInventory,
+  pickImpersonated,
+  stateForNameMismatch,
 } from './bios-inventory';
 import type { BiosFile, BiosInventory } from './bios-inventory';
+import { BIOS_TABLE } from './bios-table';
+import type { BiosRequirement } from './bios-table';
 
 /** The reference PlayStation (US) BIOS — verified on disk (§10.3). */
 const PSX_MD5 = '490f666e1afb15b7362b406ed1cea246';
@@ -106,5 +110,61 @@ describe('parseBiosInventory', () => {
     for (const junk of [undefined, null, 42, {}, { biosPath: 'x' }, { biosPath: 'x', scannedAt: 'y', files: 'no' }]) {
       expect(parseBiosInventory(junk)).toBeUndefined();
     }
+  });
+});
+
+describe('provenance — what a mismatch is allowed to mean (§22.5, task 24.1)', () => {
+  const requirement = (
+    provenance: 'verified' | 'listed',
+    extra: Partial<BiosRequirement> = {},
+  ): BiosRequirement => ({
+    system: 'psx',
+    filename: 'scph1001.bin',
+    md5: '0'.repeat(32),
+    size: 524_288,
+    provenance,
+    ...extra,
+  });
+
+  it('every shipped row is verified — the table has not been broadened yet', () => {
+    // 24.1 lands the safeguard *before* the data that needs it, so today this
+    // is the whole table. When 24.2 generates `listed` rows, this changes and
+    // the rule below is what keeps them safe.
+    expect(BIOS_TABLE.every((entry) => entry.provenance === 'verified')).toBe(true);
+    expect(BIOS_TABLE.length).toBeGreaterThan(10);
+  });
+
+  it('a mismatch against a verified row is bad — today’s behaviour, unchanged', () => {
+    expect(stateForNameMismatch([requirement('verified')])).toBe('bad');
+  });
+
+  it('a mismatch against a listed row is unknown, never bad', () => {
+    // The whole point: an unverified MD5 must never tell someone their good
+    // BIOS is wrong. What is unproven there is the table, not the file.
+    expect(stateForNameMismatch([requirement('listed')])).toBe('unknown');
+  });
+
+  it('one verified row among listed ones still licenses bad', () => {
+    expect(stateForNameMismatch([requirement('listed'), requirement('verified')])).toBe('bad');
+    expect(stateForNameMismatch([])).toBe('unknown');
+  });
+
+  it('attributes a wrong file to the row it was most likely standing in for', () => {
+    const sized = requirement('listed', { size: 512, filename: 'a.bin' });
+    const verified = requirement('verified', { size: 1024, filename: 'b.bin' });
+    // Size is the stronger signal for *which* row; provenance breaks a tie.
+    expect(pickImpersonated([verified, sized], 512)).toBe(sized);
+    expect(pickImpersonated([sized, verified], 1024)).toBe(verified);
+    expect(pickImpersonated([requirement('listed'), requirement('verified')], 999)?.provenance).toBe(
+      'verified',
+    );
+    expect(pickImpersonated([], 512)).toBeUndefined();
+  });
+
+  it('leaves the real verified path exactly as it was (§10.4)', () => {
+    // A regression guard for the 11 real files: a wrong scph5501.bin is still bad.
+    const wrong = identifyBiosFile(file('scph5501.bin', PSX_SIZE, 'f'.repeat(32)));
+    expect(wrong.state).toBe('bad');
+    expect(wrong.requirement?.provenance).toBe('verified');
   });
 });
