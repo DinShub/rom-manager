@@ -444,6 +444,39 @@ describe('detectGamelistStyle', () => {
     expect(detectGamelistStyle(undefined)).toEqual({ indent: '\t', newline: '\r\n' });
     expect(detectGamelistStyle('<gameList />')).toEqual({ indent: '\t', newline: '\n' });
   });
+
+  it('reads the line ending from structure, not from a description’s content', () => {
+    // A real defect this caught: a scraped <desc> carrying CRLFs of its own used
+    // to flip a whole LF file to CRLF on the next write — a hundred changed
+    // lines for a newline that was never a line ending (§6's byte-exactness).
+    const lines = [
+      '<?xml version="1.0"?>',
+      '<gameList>',
+      '\t<game>',
+      '\t\t<desc>One line.\r\nAnd another.\r\nAnd a third.</desc>',
+      '\t</game>',
+      '</gameList>',
+      '',
+    ];
+    expect(detectGamelistStyle(lines.join('\n'))).toEqual({ indent: '\t', newline: '\n' });
+    // And a genuinely CRLF file is still CRLF, whatever its descriptions hold.
+    expect(detectGamelistStyle(lines.join('\r\n')).newline).toBe('\r\n');
+  });
+
+  it('round-trips a file whose description holds CRLFs, byte for byte', () => {
+    const source = [
+      '<?xml version="1.0"?>',
+      '<gameList>',
+      '\t<game>',
+      '\t\t<path>./A.sfc</path>',
+      '\t\t<desc>First.\r\nSecond.</desc>',
+      '\t</game>',
+      '</gameList>',
+      '',
+    ].join('\n');
+    const parsed = parseGamelist(source);
+    expect(serializeGamelist(parsed.document, detectGamelistStyle(source))).toBe(source);
+  });
 });
 
 describe('manualFields (task 4.6)', () => {

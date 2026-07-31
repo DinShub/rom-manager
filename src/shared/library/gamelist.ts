@@ -143,8 +143,35 @@ export function detectGamelistStyle(text: string | undefined): GamelistStyle {
   const indent = /\n([ \t]+)</.exec(text)?.[1];
   return {
     indent: indent === undefined ? ES_DE_GAMELIST_STYLE.indent : indent,
-    newline: text.includes('\r\n') ? '\r\n' : '\n',
+    newline: detectNewline(text),
   };
+}
+
+/**
+ * The file's **structural** line ending — the one between elements.
+ *
+ * Deliberately not "does the text contain a CRLF anywhere": a scraped `<desc>`
+ * routinely carries embedded CRLFs of its own, and one of those used to flip the
+ * entire file to CRLF on the next write. That is a hundred changed lines in a
+ * file the app promises to reproduce byte for byte (§6), for a newline that was
+ * never a line ending at all. Only newlines followed by an element are counted,
+ * and the majority wins; content is ignored entirely.
+ */
+function detectNewline(text: string): '\r\n' | '\n' {
+  let crlf = 0;
+  let lf = 0;
+  for (const match of text.matchAll(/(\r?\n)[ \t]*</g)) {
+    if (match[1] === '\r\n') {
+      crlf += 1;
+    } else {
+      lf += 1;
+    }
+  }
+  // A one-line file has no structure to read; fall back to whatever is there.
+  if (crlf === 0 && lf === 0) {
+    return text.includes('\r\n') ? '\r\n' : '\n';
+  }
+  return crlf > lf ? '\r\n' : '\n';
 }
 
 /**
