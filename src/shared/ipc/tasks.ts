@@ -208,6 +208,12 @@ export interface LibraryPrepareLaunchPayload {
    * table; existing callers pass nothing and behave exactly as before.
    */
   readonly cores?: readonly CoreInstallChoice[];
+  /**
+   * §22.3 (task 23.4): install into a RetroArch the app cannot write to by
+   * elevating **only** the final batch move — one UAC prompt for the whole run.
+   * Set only by the picker's explicit *Install as administrator*.
+   */
+  readonly elevate?: boolean;
 }
 
 /** The end-of-run summary of a prepare-launch: what was fetched vs already present. */
@@ -220,7 +226,19 @@ export interface LibraryPrepareLaunchResult {
   readonly coresPresent: number;
   /** How many systems were in scope (managed, non-standalone). */
   readonly systems: number;
+  /**
+   * Present only on an elevated run (§22.3, task 23.4). A **declined** UAC
+   * prompt is a normal outcome, not a failed task: nothing was written, the
+   * downloads are kept, and the caller falls back to §21.4's managed install.
+   */
+  readonly elevated?: ElevatedInstallOutcome;
 }
+
+/** What the single elevated batch move did (§22.3). */
+export type ElevatedInstallOutcome =
+  | { readonly status: 'moved'; readonly moved: number }
+  | { readonly status: 'declined' }
+  | { readonly status: 'failed'; readonly moved: number; readonly detail: string };
 
 export type TaskKind = (typeof TASK_KINDS)[number];
 

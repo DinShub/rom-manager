@@ -7,6 +7,11 @@ import { HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmProgressImports } from '@spartan-ng/helm/progress';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
 
+import {
+  UAC_DECLINED_MESSAGE,
+  elevatedFailureMessage,
+} from '../../../../shared/launch/elevated-install';
+import { sameSystemDir } from '../../../../shared/launch/retroarch-config';
 import { plannedCoreDownloads } from '../../../../shared/launch/core-inventory';
 import type { CoreAuditRow, CoreDownloadRow } from '../../../../shared/launch/core-inventory';
 import type {
@@ -14,7 +19,9 @@ import type {
   CoreInstallChoice,
   RetroArchProbe,
 } from '../../../../shared/launch/launch-ipc';
+import type { LibraryPrepareLaunchResult } from '../../../../shared/ipc/tasks';
 import { formatFileSize } from '../../../core/library/game-details';
+import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { LaunchService } from '../../../core/play/launch.service';
 import { NotificationService } from '../../../core/ui/notification.service';
@@ -66,6 +73,7 @@ interface PickerRow {
 export class RetroArchSetup {
   readonly #launch = inject(LaunchService);
   readonly #store = inject(LibraryStore);
+  readonly #library = inject(LibraryService);
   readonly #notify = inject(NotificationService);
 
   readonly open = signal(false);
@@ -75,6 +83,8 @@ export class RetroArchSetup {
   readonly audit = signal<CoreAuditResult | undefined>(undefined);
   readonly run = signal<TaskRun | undefined>(undefined);
   readonly showCovered = signal(false);
+  /** §22.3: what the elevated attempt did, when it did not simply work. */
+  readonly elevatedNote = signal<string | undefined>(undefined);
 
   /** Per-system choices: the core, and whether the row is included. */
   readonly #chosen = signal<Record<string, string>>({});
@@ -162,6 +172,40 @@ export class RetroArchSetup {
   });
   readonly readOnly = computed(() => this.audit()?.canInstallCores === false);
   readonly external = computed(() => this.audit()?.source === 'external');
+
+  /**
+   * §22.4: the folder this install really keeps its cores in, shown only when it
+   * is *not* the assumed `<root>/cores`. Stated as a fact, never as a warning —
+   * a moved `libretro_directory` is a normal thing to have done.
+   */
+  readonly movedCoresDir = computed(() => {
+    const audit = this.audit();
+    if (audit?.coresMoved === true && audit.coresDir !== undefined) {
+      return audit.coresDir;
+    }
+    const probe = this.probe();
+    return probe?.coresMoved === true ? probe.coresDir : undefined;
+  });
+
+  /**
+   * §22.4 (task 23.2): RetroArch's own BIOS folder, offered when the library is
+   * not already pointed at it. An **offer** — §10.2 leaves this to the user.
+   */
+  readonly systemDirOffer = computed(() => {
+    const dir = this.audit()?.systemDir ?? this.probe()?.systemDir;
+    if (dir === undefined || this.#adoptedBios()) {
+      return undefined;
+    }
+    return sameSystemDir(dir, this.#library.settings().biosPath) ? undefined : dir;
+  });
+  readonly #adoptedBios = signal(false);
+
+  /** §22.2 (task 23.3): what RetroArch calls a core, with the basename beside it. */
+  coreLabel(core: string): string {
+    const labels = this.audit()?.coreLabels;
+    const label = labels?.[core];
+    return label === undefined || label === core ? core : `${label} (${core})`;
+  }
 
   /** Opens straight into the exe picker (*Use an existing install…*). */
   async showPicker(): Promise<void> {
@@ -260,6 +304,16 @@ export class RetroArchSetup {
   }
 
   /**
+   * §22.3 (task 23.4): the same download, with the final move elevated. Offered
+   * beside — never instead of — §21.4's steer to the managed install, because
+   * elevating is a real decision and the managed copy is the answer that needs
+   * no permission at all.
+   */
+  async installElevated(): Promise<void> {
+    await this.install({ elevate: true });
+  }
+
+  /**
    * Step 4 — store the per-system choices, then fetch the deduplicated set.
    *
    * The overrides matter as much as the download: a system covered by an
@@ -267,7 +321,7 @@ export class RetroArchSetup {
    * every included row whose choice differs from the table's recommendation is
    * written as a per-system override (§21.5 made those authoritative).
    */
-  async install(): Promise<void> {
+  async install(options: { elevate?: boolean } = {}): Promise<void> {
     if (this.busy() || this.running()) {
       return;
     }
@@ -297,13 +351,29 @@ export class RetroArchSetup {
       this.#notify.success('Nothing to download', 'Your install already covers those systems.');
       return;
     }
-    const run = this.#launch.installCores(selection);
+    const run = this.#launch.installCores(
+      selection,
+      options.elevate === true ? { elevate: true } : {},
+    );
     if (run === undefined) {
       return;
     }
+    this.elevatedNote.set(undefined);
     this.run.set(run);
     run.completion.then(
-      () => {
+      (result) => {
+        // §22.3: a declined UAC prompt is an outcome, not a failure — the task
+        // completed, nothing was written, and the downloads are kept.
+        const elevated = (result as LibraryPrepareLaunchResult | undefined)?.elevated;
+        if (elevated?.status === 'declined') {
+          this.elevatedNote.set(UAC_DECLINED_MESSAGE);
+          this.#notify.info('Nothing was installed', 'Windows did not grant permission.');
+          return;
+        }
+        if (elevated?.status === 'failed') {
+          this.elevatedNote.set(elevatedFailureMessage(elevated.moved, selection.length));
+          return;
+        }
         this.#notify.success(
           'Cores installed',
           `${this.plan().cores.length} downloaded into your RetroArch.`,
@@ -312,6 +382,31 @@ export class RetroArchSetup {
       },
       () => undefined,
     );
+  }
+
+  /**
+   * §22.4 (task 23.2): adopt RetroArch's `system_directory` as the library's
+   * BIOS folder, because the user said so. Nothing is adopted silently, and the
+   * launch override (§11.4) keeps pointing RetroArch at the library either way —
+   * so this only changes where the app *looks*, never what RetroArch is told.
+   */
+  async adoptSystemDir(): Promise<void> {
+    const dir = this.systemDirOffer();
+    if (dir === undefined || this.busy()) {
+      return;
+    }
+    this.busy.set(true);
+    const stored = await this.#library.updateSettings({ biosPath: dir });
+    this.busy.set(false);
+    if (stored) {
+      this.#adoptedBios.set(true);
+      this.#notify.success('Using RetroArch’s BIOS folder', dir);
+    }
+  }
+
+  /** Keeps the offer from coming back for this session, without changing anything. */
+  dismissSystemDir(): void {
+    this.#adoptedBios.set(true);
   }
 
   /** A read-only install cannot receive files — offer the managed one (§21.4). */
@@ -338,6 +433,7 @@ export class RetroArchSetup {
     this.audit.set(undefined);
     this.run.set(undefined);
     this.showCovered.set(false);
+    this.elevatedNote.set(undefined);
     this.#chosen.set({});
     this.#excluded.set({});
     this.#replace.set({});

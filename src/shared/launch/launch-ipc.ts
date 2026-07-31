@@ -108,6 +108,20 @@ export interface RetroArchProbe {
   readonly version?: string;
   /** How many `*_libretro.dll` files are already there. */
   readonly installedCores: number;
+  /**
+   * Where this install's cores really live (§22.4, task 23.1) — `<installDir>/
+   * cores` unless its own `retroarch.cfg` moved them. Sent always, so the UI can
+   * say *which* folder it counted and will write into.
+   */
+  readonly coresDir?: string;
+  /** True when that folder is not the assumed `<installDir>/cores`. */
+  readonly coresMoved?: boolean;
+  /**
+   * RetroArch's own `system_directory`, when it names a folder that exists
+   * (§22.4, task 23.2). **Offered**, never adopted — §10.2 leaves the library's
+   * BIOS folder to the user, and `--appendconfig` overrides it per launch anyway.
+   */
+  readonly systemDir?: string;
 }
 
 /**
@@ -135,6 +149,18 @@ export interface CoreAuditResult {
    * just cannot receive files — so the picker offers the managed install instead.
    */
   readonly canInstallCores: boolean;
+  /** The folder the cores were listed from and would be written into (§22.4). */
+  readonly coresDir?: string;
+  /** True when that is not `<installDir>/cores` — worth showing, never a warning. */
+  readonly coresMoved?: boolean;
+  /** RetroArch's own BIOS folder, when it has one that exists (§22.4, task 23.2). */
+  readonly systemDir?: string;
+  /**
+   * `core → display label`, read from the install's own `info/*.info` (§22.2,
+   * task 23.3). Absent, or missing an entry, means the picker shows the dll
+   * basename — which is exactly what it did before this existed.
+   */
+  readonly coreLabels?: Readonly<Record<string, string>>;
 }
 
 /** One picker row's outcome, handed to `library:prepare-launch` (§21.4, task 21.8). */

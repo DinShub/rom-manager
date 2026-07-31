@@ -39,6 +39,9 @@ export function createPrepareLaunchRunner(launch: LaunchStore): TaskRunner {
         rootPath,
         systems: systems.filter((system): system is string => typeof system === 'string'),
         ...(cores.length === 0 ? {} : { cores }),
+        // §22.3: only ever true because the user pressed *Install as
+        // administrator*; nothing infers it from a failed write.
+        ...(payload?.elevate === true ? { elevate: true } : {}),
       },
       {
         signal: context.signal,

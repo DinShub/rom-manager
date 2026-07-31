@@ -9,7 +9,10 @@ import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import { biosDirectoryFor } from '../../src/shared/library/layout';
 import { findGame } from '../../src/shared/library/library-index';
-import { fileNameOf } from '../../src/shared/library/paths';
+import { fileNameOf, samePath } from '../../src/shared/library/paths';
+import { labelFor } from '../../src/shared/launch/core-info';
+import { planElevatedInstall } from '../../src/shared/launch/elevated-install';
+import type { StagedCore } from '../../src/shared/launch/elevated-install';
 import { auditCores } from '../../src/shared/launch/core-inventory';
 import type { AuditSystem } from '../../src/shared/launch/core-inventory';
 import { resolveCore } from '../../src/shared/launch/core-table';
@@ -25,8 +28,10 @@ import type {
 import { biosLaunchGate, emulatorPathOutcome, prepareTargets, resolveEmulator, distinctCores } from '../../src/shared/launch/launch-plan';
 import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launch-settings';
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
-import { OVERRIDE_CONFIG_NAME } from '../../src/shared/launch/retroarch';
+import { OVERRIDE_CONFIG_NAME, RETROARCH_CORES_DIRNAME } from '../../src/shared/launch/retroarch';
 import { buildOverrideConfig } from '../../src/shared/launch/override-config';
+import { moveCoresElevated } from './elevated-move';
+import type { ElevatedMoveOutcome } from './elevated-move';
 import { writeFileAtomic } from '../fs-atomic';
 import type { GamelistStore } from '../library/gamelist-store';
 import type { IndexStore } from '../library/index-store';
@@ -67,6 +72,12 @@ export interface PrepareRequest {
    * progress, same cancellation, the only difference being who chose the list.
    */
   readonly cores?: readonly PrepareCore[];
+  /**
+   * §22.3 (task 23.4): install into a read-only RetroArch by elevating the final
+   * batch move. Only ever set from the picker's explicit *Install as
+   * administrator* — never inferred from a failed write.
+   */
+  readonly elevate?: boolean;
 }
 
 export interface PrepareCore {
@@ -86,7 +97,12 @@ export interface PrepareOutcome {
   readonly coresInstalled: number;
   readonly coresPresent: number;
   readonly systems: number;
+  /** Present only on an elevated run (§22.3) — including a declined prompt. */
+  readonly elevated?: ElevatedOutcome;
 }
+
+/** What the one elevated move did, as the task reports it (§22.3). */
+export type ElevatedOutcome = ElevatedMoveOutcome;
 
 interface RunningEntry {
   readonly child: ChildProcess;
@@ -156,6 +172,17 @@ export class LaunchStore {
     });
     completed += 1;
 
+    if (request.elevate === true) {
+      // §22.3: download unelevated, then elevate the batch move once. Kept
+      // whole and separate — mixing it into the loop below would mean one UAC
+      // prompt per core, which is the thing this exists to avoid.
+      return {
+        retroarchInstalled: retro.installed,
+        systems: targets.length,
+        ...(await this.#installElevated(cores, replacing, { total, completed, options })),
+      };
+    }
+
     let coresInstalled = 0;
     let coresPresent = 0;
     for (const core of cores) {
@@ -183,18 +210,87 @@ export class LaunchStore {
   }
 
   /**
+   * The §22.3 path: stage every core into the app's own folder, then move the
+   * whole batch under **one** elevation.
+   *
+   * A declined UAC prompt is a normal outcome — the downloads are kept, nothing
+   * was written, and the caller is told so it can fall back to §21.4's
+   * steer-to-managed. A part-finished move says how far it got rather than
+   * reporting a success nobody would find on disk.
+   */
+  async #installElevated(
+    cores: readonly string[],
+    replacing: ReadonlySet<string>,
+    context: { total: number; completed: number; options: PrepareOptions },
+  ): Promise<{ coresInstalled: number; coresPresent: number; elevated: ElevatedOutcome }> {
+    const { options } = context;
+    let completed = context.completed;
+    const report = (message: string): void =>
+      options.onProgress?.({ completed, total: context.total, message });
+
+    const staged: StagedCore[] = [];
+    let coresPresent = 0;
+    for (const core of cores) {
+      options.signal?.throwIfAborted();
+      const entry = await this.#deps.installer.stageCore(core, {
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        onProgress: (progress) =>
+          options.onProgress?.({ completed, total: context.total, message: progress.message }),
+      });
+      completed += 1;
+      if (entry === undefined) {
+        continue;
+      }
+      if (entry.present && !replacing.has(core)) {
+        // Already in the install: never replaced without an explicit choice
+        // (§21.4), elevated least of all.
+        coresPresent += 1;
+        this.#deps.installer.discardStaged(core);
+        continue;
+      }
+      staged.push(replacing.has(core) ? { ...entry, replace: true } : entry);
+      report(`Downloaded ${core}`);
+    }
+
+    const root = await this.#deps.installer.installRoot();
+    if (root === undefined || staged.length === 0) {
+      return { coresInstalled: 0, coresPresent, elevated: { status: 'moved', moved: 0 } };
+    }
+    const plan = planElevatedInstall(this.#deps.installer.coresDir(root), staged);
+    report('Waiting for Windows to allow the install…');
+    const outcome = await moveCoresElevated(plan, {
+      logger: this.#deps.logger,
+      countMoved: () => plan.moves.filter((move) => existsSync(move.to)).length,
+    });
+    if (outcome.status === 'moved') {
+      for (const move of plan.moves) {
+        this.#deps.installer.discardStaged(move.core);
+      }
+    }
+    return {
+      coresInstalled: outcome.status === 'moved' ? outcome.moved : 0,
+      coresPresent,
+      elevated: outcome,
+    };
+  }
+
+  /**
    * Verifies an executable the user picked as their own RetroArch (§21.2, task
    * 21.7). **Chooses only** — nothing is persisted until the user confirms, like
    * `library:choose-root`.
    */
   async probeRetroArch(exePath: string): Promise<RetroArchProbe> {
-    const { verdict, facts, cores } = await this.#deps.installer.probeInstall(exePath);
+    const { verdict, facts, cores, coresDir, systemDir } =
+      await this.#deps.installer.probeInstall(exePath);
     return {
       exePath: facts.exePath,
       installDir: verdict.installDir,
       verdict,
       installedCores: cores.length,
+      coresDir,
+      coresMoved: !samePath(coresDir, path.join(verdict.installDir, RETROARCH_CORES_DIRNAME)),
       ...(facts.version === undefined ? {} : { version: facts.version }),
+      ...(systemDir === undefined ? {} : { systemDir }),
     };
   }
 
@@ -207,11 +303,30 @@ export class LaunchStore {
     const settings = await this.#deps.settings.read();
     const installDir = await this.#deps.installer.installRoot();
     const audit = auditCores(await this.#deps.installer.listInstalledCores(), systems);
+    // §22.2/§22.4: where the cores really are, and what RetroArch calls them.
+    // Both are read-only refinements — an install with neither a config nor an
+    // `info/` folder produces exactly the Phase 21 payload.
+    const coresDir = installDir === undefined ? undefined : this.#deps.installer.coresDir(installDir);
+    const info = installDir === undefined ? {} : await this.#deps.installer.readCoreInfo(installDir);
+    const coreLabels: Record<string, string> = {};
+    for (const [core, entry] of Object.entries(info)) {
+      const label = labelFor(core, entry);
+      if (label !== core) {
+        coreLabels[core] = label;
+      }
+    }
+    const systemDir = await this.#deps.installer.configuredSystemDir();
     return {
       audit,
       ...(installDir === undefined ? {} : { installDir }),
       source: settings.launch.retroarchSource ?? 'managed',
       canInstallCores: await this.#deps.installer.canInstallCores(),
+      ...(coresDir === undefined ? {} : { coresDir }),
+      ...(coresDir === undefined || installDir === undefined
+        ? {}
+        : { coresMoved: !samePath(coresDir, path.join(installDir, RETROARCH_CORES_DIRNAME)) }),
+      ...(systemDir === undefined ? {} : { systemDir }),
+      ...(Object.keys(coreLabels).length === 0 ? {} : { coreLabels }),
     };
   }
 

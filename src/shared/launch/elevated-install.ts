@@ -1,0 +1,155 @@
+/**
+ * Installing cores into a read-only RetroArch, as administrator (§22.3, task 23.4).
+ *
+ * §21.2's write probe turns a `C:\Program Files\…` install into a warning that
+ * steers to the managed copy. This is the second option: **install the cores as
+ * administrator**, with the elevation kept as small as it can be.
+ *
+ * Cores download **unelevated** into the app's own temp folder exactly as they do
+ * now; only the final move is elevated, and only once for the whole batch — one
+ * UAC prompt for "5 downloads", not five. Everything here is the pure half: which
+ * files may move where, and the script that moves them. The spawn lives in
+ * `electron/launch/elevated-move.ts`, and it decides nothing.
+ *
+ * The §21.4 guarantees are unchanged, and they are the reason this is safe to
+ * offer at all: only the install's own cores folder, only the chosen cores,
+ * **never over an existing `.dll`** without an explicit *Replace*, and
+ * `retroarch.cfg`, playlists and saves still never touched. Elevation widens
+ * *where* the app may write, never *what*.
+ */
+
+/** One staged core waiting to be moved into place. */
+export interface StagedCore {
+  readonly core: string;
+  /** Where the unelevated download put it — inside the app's own folder. */
+  readonly stagedPath: string;
+  /** Its destination file name; the folder comes from the plan. */
+  readonly fileName: string;
+  /** Whether a file of that name is already in the install. */
+  readonly present: boolean;
+  /** An explicit per-row *Replace* (§21.4) — the only way over an existing dll. */
+  readonly replace?: boolean;
+}
+
+export interface ElevatedMove {
+  readonly core: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+export type ElevatedSkipReason = 'already-installed' | 'outside-cores-folder';
+
+export interface ElevatedInstallPlan {
+  readonly coresDir: string;
+  readonly moves: readonly ElevatedMove[];
+  readonly skipped: readonly { core: string; reason: ElevatedSkipReason }[];
+}
+
+/**
+ * What an elevated batch would move, and what it deliberately would not.
+ *
+ * The two refusals are the whole safety story: a core already in the install is
+ * left alone unless *Replace* was ticked, and a destination that is not directly
+ * inside the cores folder is dropped outright — a core basename is never allowed
+ * to become a path, elevated least of all.
+ */
+export function planElevatedInstall(
+  coresDir: string,
+  staged: readonly StagedCore[],
+): ElevatedInstallPlan {
+  const moves: ElevatedMove[] = [];
+  const skipped: { core: string; reason: ElevatedSkipReason }[] = [];
+  const dir = stripTrailing(coresDir);
+
+  for (const entry of staged) {
+    const fileName = entry.fileName.trim();
+    if (fileName === '' || !isPlainFileName(fileName)) {
+      skipped.push({ core: entry.core, reason: 'outside-cores-folder' });
+      continue;
+    }
+    if (entry.present && entry.replace !== true) {
+      skipped.push({ core: entry.core, reason: 'already-installed' });
+      continue;
+    }
+    moves.push({ core: entry.core, from: entry.stagedPath, to: joinInto(dir, fileName) });
+  }
+  return { coresDir: dir, moves, skipped };
+}
+
+/**
+ * The PowerShell the elevated child runs: create the folder if it is somehow
+ * gone, then move each file, stopping at the first failure so a half-finished
+ * batch is reported rather than mistaken for success. Every path is passed with
+ * `-LiteralPath`, so a core folder containing `[` or `]` is not read as a
+ * wildcard.
+ */
+export function elevatedMoveScript(plan: ElevatedInstallPlan): string {
+  const lines = [
+    `$ErrorActionPreference = 'Stop'`,
+    `New-Item -ItemType Directory -Force -Path ${quote(plan.coresDir)} | Out-Null`,
+  ];
+  for (const move of plan.moves) {
+    lines.push(`Move-Item -LiteralPath ${quote(move.from)} -Destination ${quote(move.to)} -Force`);
+  }
+  lines.push('exit 0');
+  return lines.join('\n');
+}
+
+/**
+ * The outer command: one `Start-Process -Verb RunAs`, waited on, whose exit code
+ * becomes ours. The inner script travels **base64-encoded** (`-EncodedCommand`)
+ * so no amount of quoting in a Windows path can change what runs.
+ */
+export function elevatedLauncherScript(encodedCommand: string): string {
+  return [
+    `$ErrorActionPreference = 'Stop'`,
+    `$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden`,
+    `  -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encodedCommand}'`,
+    `exit $p.ExitCode`,
+  ].join(' ');
+}
+
+/**
+ * Whether the user declined the UAC prompt — a **first-class outcome**, not an
+ * error (§22.3). Windows reports it as error 1223, "The operation was canceled
+ * by the user"; the message is matched too, because a localised Windows prints
+ * the number either way.
+ */
+export function isUacDeclined(output: string | undefined): boolean {
+  if (output === undefined) {
+    return false;
+  }
+  const text = output.toLowerCase();
+  return text.includes('1223') || text.includes('canceled by the user') || text.includes('cancelled by the user');
+}
+
+/** The sentence the picker shows when the prompt was declined (§21.4's fallback). */
+export const UAC_DECLINED_MESSAGE =
+  'Windows did not grant permission, so nothing was written. The downloads are kept — you can try again, or use the app-managed RetroArch instead.';
+
+/** The sentence for an elevated move that started and failed part-way. */
+export function elevatedFailureMessage(moved: number, total: number): string {
+  const kept = 'The downloaded cores are kept, so trying again costs no bandwidth.';
+  return moved === 0
+    ? `The cores could not be moved into that install. ${kept}`
+    : `Only ${moved} of ${total} cores could be moved into that install. ${kept}`;
+}
+
+/** A bare file name: no separators, no drive, no `..` — never a path. */
+function isPlainFileName(fileName: string): boolean {
+  return !/[\\/]/.test(fileName) && fileName !== '.' && fileName !== '..' && !/^[a-zA-Z]:/.test(fileName);
+}
+
+function joinInto(dir: string, fileName: string): string {
+  const separator = dir.includes('\\') || !dir.includes('/') ? '\\' : '/';
+  return `${dir}${separator}${fileName}`;
+}
+
+function stripTrailing(value: string): string {
+  return value.length > 1 ? value.replace(/[\\/]+$/, '') : value;
+}
+
+/** PowerShell single-quoting: the only escape inside `'…'` is a doubled quote. */
+function quote(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}

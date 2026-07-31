@@ -76,6 +76,27 @@
             }
           </div>
 
+          <!-- §22.4: cores that live somewhere else, and RetroArch's own BIOS folder -->
+          @if (movedCoresDir(); as coresDir) {
+            <p class="ra__fact">
+              This install keeps its cores in <code>{{ coresDir }}</code>, as its
+              <code>retroarch.cfg</code> says. That is where they were counted, and where any
+              download goes.
+            </p>
+          }
+          @if (systemDirOffer(); as systemDir) {
+            <p class="ra__fact">
+              RetroArch is pointed at <code>{{ systemDir }}</code> for BIOS files. The library uses
+              its own folder unless you say otherwise.
+            </p>
+            <div class="ra__row">
+              <button hlmBtn size="sm" variant="outline" [disabled]="busy()" (click)="adoptSystemDir()">
+                <ng-icon name="lucideCheck" />Use that folder for BIOS
+              </button>
+              <button hlmBtn size="sm" variant="ghost" (click)="dismissSystemDir()">Keep mine</button>
+            </div>
+          }
+
           @if (readOnly()) {
             <p class="ra__note">
               <ng-icon name="lucideTriangleAlert" />
@@ -86,7 +107,24 @@
               <button hlmBtn size="sm" variant="outline" [disabled]="busy()" (click)="useManagedInstead()">
                 <ng-icon name="lucideCloudDownload" />Use the app-managed install instead
               </button>
+              <!-- §22.3: offered beside the managed install, never instead of it -->
+              <button
+                hlmBtn
+                size="sm"
+                variant="ghost"
+                [disabled]="busy() || running() || plan().cores.length === 0"
+                (click)="installElevated()"
+              >
+                <ng-icon name="lucideShield" />Install as administrator
+              </button>
             </div>
+            <p class="ra__muted">
+              Administrator installs download the same files to this app's own folder first, then
+              ask Windows once to move them in. Nothing else in that install is touched.
+            </p>
+          }
+          @if (elevatedNote(); as note) {
+            <p class="ra__note"><ng-icon name="lucideTriangleAlert" />{{ note }}</p>
           }
 
           <!-- Uncovered systems: the work -->
@@ -119,7 +157,7 @@
                     </hlm-select-trigger>
                     <hlm-select-content *hlmSelectPortal>
                       @for (option of row.row.options; track option) {
-                        <hlm-select-item [value]="option">{{ option }}</hlm-select-item>
+                        <hlm-select-item [value]="option">{{ coreLabel(option) }}</hlm-select-item>
                       }
                     </hlm-select-content>
                   </hlm-select>
@@ -145,7 +183,7 @@
                   <li class="ra__item">
                     <span hlmBadge variant="secondary">served</span>
                     <span class="ra__system">{{ displayNameFor(row.row.system) }}</span>
-                    <span class="ra__games">by {{ row.row.installed.join(', ') }}</span>
+                    <span class="ra__games">by {{ coreLabel(row.row.installed[0] ?? '') }}</span>
                     <hlm-select
                       class="ra__select"
                       [attr.aria-label]="'Core for ' + displayNameFor(row.row.system)"
@@ -158,7 +196,7 @@
                       </hlm-select-trigger>
                       <hlm-select-content *hlmSelectPortal>
                         @for (option of row.row.options; track option) {
-                          <hlm-select-item [value]="option">{{ option }}</hlm-select-item>
+                          <hlm-select-item [value]="option">{{ coreLabel(option) }}</hlm-select-item>
                         }
                       </hlm-select-content>
                     </hlm-select>

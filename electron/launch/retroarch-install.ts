@@ -1,12 +1,22 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { coreFromInfoFileName, parseCoreInfo } from '../../src/shared/launch/core-info';
+import type { CoreInfo, CoreInfoIndex } from '../../src/shared/launch/core-info';
 import type { InstalledCore } from '../../src/shared/launch/core-inventory';
+import type { StagedCore } from '../../src/shared/launch/elevated-install';
+import {
+  RETROARCH_CONFIG_NAME,
+  coreInfoDirFor,
+  coresDirFor,
+  parseRetroArchConfig,
+  systemDirFor,
+} from '../../src/shared/launch/retroarch-config';
+import type { RetroArchConfig } from '../../src/shared/launch/retroarch-config';
 import { parseRetroArchVersion, verifyRetroArch } from '../../src/shared/launch/retroarch-probe';
 import type { RetroArchFacts, RetroArchVerdict } from '../../src/shared/launch/retroarch-probe';
 import {
-  RETROARCH_CORES_DIRNAME,
   RETROARCH_EXE_NAME,
   coreArchiveName,
   coreDllName,
@@ -58,6 +68,8 @@ export class RetroArchInstaller {
   readonly #settings: SettingsStore;
   readonly #userDataPath: string;
   readonly #logger: Logger;
+  /** One-entry `retroarch.cfg` memo, invalidated by the file's own size+mtime. */
+  #configCache: { path: string; stamp: string; config: RetroArchConfig } | undefined;
 
   constructor(deps: RetroArchInstallerDeps) {
     this.#fetch = deps.fetch;
@@ -104,10 +116,20 @@ export class RetroArchInstaller {
     return this.#findExe(dir) === undefined;
   }
 
+  /**
+   * Where this install keeps its cores (§22.4, task 23.1) — `<root>/cores`
+   * unless its own `retroarch.cfg` says otherwise. Read on every call and
+   * memoised against the file's mtime, so a user who moves the folder and
+   * restarts RetroArch is not left with an app pointing at the old one.
+   */
+  coresDir(root: string): string {
+    return coresDirFor(root, this.#config(root));
+  }
+
   /** Absolute path a core's `.dll` has (or would have) under the install root. */
   async coreDllPath(core: string): Promise<string | undefined> {
     const root = await this.installRoot();
-    return root === undefined ? undefined : path.join(root, RETROARCH_CORES_DIRNAME, coreDllName(core));
+    return root === undefined ? undefined : path.join(this.coresDir(root), coreDllName(core));
   }
 
   async isCorePresent(core: string): Promise<boolean> {
@@ -122,7 +144,7 @@ export class RetroArchInstaller {
    */
   async canInstallCores(): Promise<boolean> {
     const root = await this.installRoot();
-    return root === undefined ? true : probeWritable(path.join(root, RETROARCH_CORES_DIRNAME));
+    return root === undefined ? true : probeWritable(this.coresDir(root));
   }
 
   /**
@@ -136,7 +158,7 @@ export class RetroArchInstaller {
     if (root === undefined) {
       return [];
     }
-    return listCoresIn(path.join(root, RETROARCH_CORES_DIRNAME));
+    return listCoresIn(this.coresDir(root));
   }
 
   /**
@@ -151,10 +173,20 @@ export class RetroArchInstaller {
     readonly facts: RetroArchFacts;
     readonly verdict: RetroArchVerdict;
     readonly cores: readonly InstalledCore[];
+    /** Where its cores really live — `<dir>/cores` unless the config moved them. */
+    readonly coresDir: string;
+    /** RetroArch's own BIOS folder, when it has one — offered, never adopted (§22.4). */
+    readonly systemDir?: string;
   }> {
     const trimmed = exePath.trim();
     const dir = path.dirname(trimmed);
-    const coresDir = path.join(dir, RETROARCH_CORES_DIRNAME);
+    // §22.4: read the config *before* deciding what is there. An install whose
+    // `libretro_directory` was moved used to look like one with no cores folder
+    // at all — refused outright by §21.2, or re-downloaded into a folder
+    // RetroArch never reads. With no config, this resolves to `<dir>/cores` and
+    // every §21.2 verdict is exactly what it was.
+    const config = this.#config(dir, { refresh: true });
+    const coresDir = coresDirFor(dir, config);
     const exists = existsSync(trimmed);
     const hasCoresFolder = existsSync(coresDir);
     const version = exists ? await readRetroArchVersion(trimmed) : undefined;
@@ -168,11 +200,101 @@ export class RetroArchInstaller {
       ...(version === undefined ? {} : { version }),
     };
     const verdict = verifyRetroArch(facts);
+    const systemDir = systemDirFor(dir, config);
     return {
       facts,
       verdict,
       cores: verdict.accepted && hasCoresFolder ? listCoresIn(coresDir) : [],
+      coresDir,
+      // Only offered when it is a folder that actually exists: pointing the
+      // library at a path RetroArch merely aspires to would be worse than silence.
+      ...(systemDir !== undefined && existsSync(systemDir) ? { systemDir } : {}),
     };
+  }
+
+  /**
+   * RetroArch's own BIOS folder for the current install (§22.4, task 23.2), when
+   * it has one that exists. Reported and **offered** — never adopted: §10.2 makes
+   * the library's BIOS folder the user's decision, and §11.4's `--appendconfig`
+   * overrides it per launch either way.
+   */
+  async configuredSystemDir(): Promise<string | undefined> {
+    const root = await this.installRoot();
+    if (root === undefined) {
+      return undefined;
+    }
+    const dir = systemDirFor(root, this.#config(root));
+    return dir !== undefined && existsSync(dir) ? dir : undefined;
+  }
+
+  /**
+   * The `info/*.info` labels for the cores this install has (§22.2, task 23.3) —
+   * best-effort and **labels only**. A missing `info/`, an unreadable file or a
+   * malformed line each degrade to today's behaviour: the picker shows the dll
+   * basename, which is the identity every other surface uses anyway (§21.5).
+   */
+  async readCoreInfo(root?: string): Promise<CoreInfoIndex> {
+    const dir = root ?? (await this.installRoot());
+    if (dir === undefined) {
+      return {};
+    }
+    const infoDir = coreInfoDirFor(dir, this.#config(dir));
+    let entries: string[];
+    try {
+      entries = readdirSync(infoDir);
+    } catch {
+      return {}; // no info/ folder — exactly the Phase 21 behaviour
+    }
+    const index: Record<string, CoreInfo> = {};
+    for (const fileName of entries) {
+      const core = coreFromInfoFileName(fileName);
+      if (core === undefined) {
+        continue;
+      }
+      try {
+        index[core] = parseCoreInfo(core, readFileSync(path.join(infoDir, fileName), 'utf8'));
+      } catch {
+        // One unreadable file is one missing label, never a failed read.
+      }
+    }
+    return index;
+  }
+
+  /**
+   * This install's `retroarch.cfg`, parsed, or `undefined` when there is none.
+   * Memoised against the file's size and mtime so repeated core lookups do not
+   * re-read a 100 KB file, while a config the user edited between two actions is
+   * still picked up.
+   */
+  #config(root: string, options: { refresh?: boolean } = {}): RetroArchConfig | undefined {
+    const configPath = path.join(root, RETROARCH_CONFIG_NAME);
+    let stamp: string;
+    try {
+      const stats = statSync(configPath);
+      stamp = `${stats.size}:${stats.mtimeMs}`;
+    } catch {
+      this.#configCache = undefined;
+      return undefined; // no config at all — §21's assumed layout stands
+    }
+    const cached = this.#configCache;
+    if (
+      options.refresh !== true &&
+      cached !== undefined &&
+      cached.path === configPath &&
+      cached.stamp === stamp
+    ) {
+      return cached.config;
+    }
+    try {
+      const config = parseRetroArchConfig(readFileSync(configPath, 'utf8'));
+      this.#configCache = { path: configPath, stamp, config };
+      return config;
+    } catch (cause) {
+      // Unreadable or half-written: no verdict changes, no path changes (§22.4).
+      this.#logger.debug('Could not read retroarch.cfg', { configPath, cause: String(cause) });
+      this.#configCache = undefined;
+      return undefined;
+    }
   }
 
   /** Ensures RetroArch is installed, downloading and extracting it if absent (§11.2). */
@@ -232,7 +354,10 @@ export class RetroArchInstaller {
     options: EnsureCoreOptions = {},
   ): Promise<{ path: string; installed: boolean }> {
     const { root } = await this.ensureRetroArch(options);
-    const coresDir = path.join(root, RETROARCH_CORES_DIRNAME);
+    // §22.4: the install's own `libretro_directory`, not an assumed `<root>/cores`
+    // — downloading into a folder RetroArch does not read is worse than not
+    // downloading at all, because it looks like it worked.
+    const coresDir = this.coresDir(root);
     const dll = path.join(coresDir, coreDllName(core));
     if (existsSync(dll) && options.replace !== true) {
       return { path: dll, installed: false };
@@ -259,6 +384,53 @@ export class RetroArchInstaller {
     }
     this.#logger.info('Installed core', { core, path: dll });
     return { path: dll, installed: true };
+  }
+
+  /**
+   * Downloads and unpacks one core **without touching the install** (§22.3, task
+   * 23.4) — the unelevated half of an elevated install. The `.dll` lands in the
+   * app's own staging folder and stays there until (and unless) the elevated
+   * batch move succeeds, so a declined UAC prompt costs no bandwidth.
+   */
+  async stageCore(core: string, options: EnsureOptions = {}): Promise<StagedCore | undefined> {
+    const stagingDir = path.join(this.#stagingDir(), core);
+    const dll = path.join(stagingDir, coreDllName(core));
+    if (!existsSync(dll)) {
+      const archivePath = path.join(this.#cacheDir(), coreArchiveName(core));
+      options.onProgress?.({ message: `Downloading ${core}…` });
+      await downloadToFile({
+        url: coreDownloadUrl(core),
+        destPath: archivePath,
+        fetch: this.#fetch,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        onProgress: (received, total) =>
+          options.onProgress?.({ message: `Downloading ${core}…`, received, ...(total === undefined ? {} : { total }) }),
+        logger: this.#logger,
+      });
+      await extractZip(archivePath, stagingDir);
+      if (!existsSync(dll)) {
+        throw new Error(`Downloaded ${core}, but ${coreDllName(core)} was not in the archive.`);
+      }
+    }
+    const root = await this.installRoot();
+    const present =
+      root !== undefined && existsSync(path.join(this.coresDir(root), coreDllName(core)));
+    return { core, stagedPath: dll, fileName: coreDllName(core), present };
+  }
+
+  /** Where a staged core waits for the elevated move (§22.3) — never the install. */
+  #stagingDir(): string {
+    return path.join(this.#userDataPath, 'retroarch-staging');
+  }
+
+  /** Forgets a staged core once it has been moved into place. */
+  discardStaged(core: string): void {
+    try {
+      rmSync(path.join(this.#stagingDir(), core), { recursive: true, force: true });
+    } catch {
+      // A staged file left behind costs disk, never correctness — the next run
+      // reuses it rather than downloading again.
+    }
   }
 
   /** Where downloads are cached before extraction. */

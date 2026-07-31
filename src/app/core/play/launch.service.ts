@@ -198,7 +198,10 @@ export class LaunchService {
    * Downloads exactly the chosen cores (§21.4) — the same `library:prepare-launch`
    * task, so progress, cancellation and the task surface come for free.
    */
-  installCores(selection: readonly CoreInstallChoice[]): TaskRun | undefined {
+  installCores(
+    selection: readonly CoreInstallChoice[],
+    options: { elevate?: boolean } = {},
+  ): TaskRun | undefined {
     const rootPath = this.#library.currentRoot();
     if (rootPath === undefined || selection.length === 0) {
       return undefined;
@@ -207,6 +210,8 @@ export class LaunchService {
       rootPath,
       systems: selection.map((choice) => choice.system),
       cores: selection,
+      // §22.3: elevate only the batch move, and only because the user asked.
+      ...(options.elevate === true ? { elevate: true } : {}),
     });
   }
 
