@@ -23,8 +23,23 @@ export function createPrepareLaunchRunner(launch: LaunchStore): TaskRunner {
     if (typeof rootPath !== 'string' || rootPath.trim() === '' || !Array.isArray(systems)) {
       throw invalid('library:prepare-launch needs a rootPath and a list of systems.');
     }
+    // An explicit core list is the §21.4 picker's; anything malformed in it is
+    // dropped rather than trusted, since it arrived over IPC (task 21.8).
+    const cores = Array.isArray(payload?.cores)
+      ? payload.cores.filter(
+          (choice): choice is { system: string; core: string; replace?: boolean } =>
+            choice !== null &&
+            typeof choice === 'object' &&
+            typeof (choice as { system?: unknown }).system === 'string' &&
+            typeof (choice as { core?: unknown }).core === 'string',
+        )
+      : [];
     return launch.prepare(
-      { rootPath, systems: systems.filter((system): system is string => typeof system === 'string') },
+      {
+        rootPath,
+        systems: systems.filter((system): system is string => typeof system === 'string'),
+        ...(cores.length === 0 ? {} : { cores }),
+      },
       {
         signal: context.signal,
         onProgress: (progress) => context.report(progress),

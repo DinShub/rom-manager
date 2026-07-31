@@ -1,6 +1,6 @@
 {
   "name": "rom-manager",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "Desktop manager for an ES-DE style ROM library",
   "author": "Din Shub",
   "main": "dist/electron/main.js",
@@ -36,6 +36,13 @@
       "!node_modules/**/*"
     ],
     "asar": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "DinShub",
+        "repo": "rom-manager"
+      }
+    ],
     "extraResources": [
       {
         "from": "resources/7-Zip",
@@ -57,10 +64,10 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
-      "artifactName": "${productName}-${version}-${arch}-setup.${ext}"
+      "artifactName": "ROM-Manager-${version}-${arch}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "${productName}-${version}-${arch}-portable.${ext}"
+      "artifactName": "ROM-Manager-${version}-${arch}-portable.${ext}"
     }
   },
   "dependencies": {
@@ -76,6 +83,7 @@
     "@spartan-ng/brain": "^1.1.2",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
+    "electron-updater": "^6.8.9",
     "luxon": "^3.7.2",
     "rxjs": "~7.8.0",
     "tailwind-merge": "^3.5.0",

@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { NgIcon } from '@ng-icons/core';
 import { HlmBadgeImports } from '@spartan-ng/helm/badge';
@@ -13,6 +20,7 @@ import { MEDIA_TYPES } from '../../../../shared/library/media';
 import type { MediaType } from '../../../../shared/library/media';
 import { SELECTABLE_REGIONS } from '../../../../shared/scrape/region';
 import { mediaLabel } from '../../../core/media/media-slots';
+import { UpdateService } from '../../../core/app/update.service';
 import { BiosService } from '../../../core/bios/bios.service';
 import { IpcService } from '../../../core/ipc/ipc.service';
 import { LibraryService } from '../../../core/library/library.service';
@@ -21,6 +29,7 @@ import { LaunchService } from '../../../core/play/launch.service';
 import { ScraperService } from '../../../core/scrape/scraper.service';
 import { NotificationService } from '../../../core/ui/notification.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
+import { RetroArchSetup } from '../retroarch-setup/retroarch-setup';
 import type { TaskRun } from '../../../core/ipc/task.service';
 
 interface GamelistOption {
@@ -65,6 +74,7 @@ const GAMELIST_OPTIONS: readonly GamelistOption[] = [
     HlmDialogImports,
     HlmInputImports,
     NgIcon,
+    RetroArchSetup,
   ],
   templateUrl: './settings-dialog.html',
   styleUrl: './settings-dialog.scss',
@@ -76,6 +86,7 @@ export class SettingsDialog {
   readonly #scraper = inject(ScraperService);
   readonly #bios = inject(BiosService);
   readonly #launch = inject(LaunchService);
+  readonly update = inject(UpdateService);
   readonly #store = inject(LibraryStore);
   readonly #ipc = inject(IpcService);
   readonly #notify = inject(NotificationService);
@@ -115,6 +126,11 @@ export class SettingsDialog {
   // --- launching / emulators (§11.1, tasks 13.1, 13.9–13.10) -----------------
   readonly defaultKind = computed(() => this.settings().launch.defaultKind);
   readonly retroarchDir = computed(() => this.settings().launch.retroarchDir);
+  /** True when that folder is the user's own install rather than the app's (§21.2). */
+  readonly externalRetroArch = computed(
+    () => this.settings().launch.retroarchSource === 'external',
+  );
+  readonly retroarchSetup = viewChild(RetroArchSetup);
   /** The per-system overrides, as a stable, sorted list for the settings table. */
   readonly emulatorOverrides = computed<readonly EmulatorConfig[]>(() =>
     Object.values(this.settings().launch.emulators).sort((a, b) =>
@@ -127,6 +143,17 @@ export class SettingsDialog {
   readonly preparing = computed(() => {
     const run = this.prepareRun();
     return run !== undefined && !run.finished();
+  });
+
+  // --- updates (§20.6, task 20.10) -------------------------------------------
+  /** When the updater last completed a check, in the user's own locale. */
+  readonly lastCheckedLabel = computed(() => {
+    const iso = this.update.lastCheckedAt();
+    if (iso === undefined) {
+      return undefined;
+    }
+    const at = new Date(iso);
+    return Number.isNaN(at.getTime()) ? undefined : at.toLocaleString();
   });
 
   // --- thumbnails (open question Q3) -----------------------------------------
@@ -306,6 +333,16 @@ export class SettingsDialog {
     }
   }
 
+  /** §21.2 — pick your own RetroArch, verify it, then fill only its gaps. */
+  useExistingRetroArch(): void {
+    void this.retroarchSetup()?.showPicker();
+  }
+
+  /** §21.4's standing action: an install changes, and a library gains systems. */
+  checkCores(): void {
+    void this.retroarchSetup()?.showAudit();
+  }
+
   async forgetEmulator(system: string): Promise<void> {
     if (await this.#launch.configure({ forgetEmulator: system })) {
       this.#notify.success(`Reset the emulator for ${system}`);
@@ -330,6 +367,17 @@ export class SettingsDialog {
         ),
       () => undefined,
     );
+  }
+
+  // --- update actions (§20.3's single switch) --------------------------------
+  async toggleAutomaticUpdates(): Promise<void> {
+    const next = !this.update.automatic();
+    if (await this.update.setAutomatic(next)) {
+      this.#notify.success(
+        next ? 'Checking for updates automatically' : 'Automatic update checks are off',
+        next ? undefined : 'Use Check now whenever you want to look.',
+      );
+    }
   }
 
   // --- thumbnail actions -----------------------------------------------------

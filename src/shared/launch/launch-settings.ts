@@ -41,11 +41,22 @@ export interface EmulatorConfig {
   readonly extraArgs?: readonly string[];
 }
 
+/**
+ * Whether `retroarchDir` is an install the app downloaded and owns, or one the
+ * user pointed it at (§21.2). The two were indistinguishable before: `retroarchDir`
+ * with no exe in it meant "download RetroArch here", which is the wrong answer for
+ * somebody's own install — there a missing exe is the §17.4 broken-path recovery,
+ * not an invitation to install a frontend on top of their directory.
+ */
+export type RetroArchSource = 'managed' | 'external';
+
 export interface LaunchSettings {
   /** The kind a system with no override uses, and the first-launch default (§11.1). */
   readonly defaultKind: EmulatorKind;
   /** The managed RetroArch install, or a folder the user pointed the app at (§11.2). */
   readonly retroarchDir?: string;
+  /** Where `retroarchDir` came from (§21.2). Absent means the managed default. */
+  readonly retroarchSource?: RetroArchSource;
   /** The pinned buildbot version the app fetches (§11.2); absent means the app default. */
   readonly retroarchVersion?: string;
   /** Per-system overrides, keyed by system key. */
@@ -61,6 +72,8 @@ export interface LaunchSettings {
 export interface LaunchSettingsPatch {
   readonly defaultKind?: EmulatorKind;
   readonly retroarchDir?: string;
+  /** Set alongside `retroarchDir` when the user picked their own install (§21.2). */
+  readonly retroarchSource?: RetroArchSource;
   readonly retroarchVersion?: string;
   /** Upsert a per-system override; also nudges the default kind to match (§11.5). */
   readonly setEmulator?: EmulatorConfig;
@@ -80,9 +93,16 @@ export function normaliseLaunchSettings(value: unknown): LaunchSettings {
   const raw = value as Record<string, unknown>;
   const retroarchDir = absoluteDirectory(raw['retroarchDir']);
   const retroarchVersion = nonEmptyString(raw['retroarchVersion']);
+  // `external` only means anything alongside a folder: without one there is
+  // nothing for it to describe, and the managed default applies.
+  const retroarchSource =
+    retroarchDir !== undefined && raw['retroarchSource'] === 'external'
+      ? ('external' as const)
+      : undefined;
   return {
     defaultKind: emulatorKind(raw['defaultKind']),
     ...(retroarchDir === undefined ? {} : { retroarchDir }),
+    ...(retroarchSource === undefined ? {} : { retroarchSource }),
     ...(retroarchVersion === undefined ? {} : { retroarchVersion }),
     emulators: normaliseEmulators(raw['emulators']),
   };
@@ -112,6 +132,13 @@ export function applyLaunchPatch(settings: LaunchSettings, patch: LaunchSettings
       ? { defaultKind: patch.setEmulator.kind }
       : {}),
     ...(patch.retroarchDir === undefined ? {} : { retroarchDir: patch.retroarchDir }),
+    // A folder change with no source named is a plain folder move, which returns
+    // the install to managed — only an explicit pick claims "this is mine" (§21.2).
+    ...(patch.retroarchSource === undefined
+      ? patch.retroarchDir === undefined
+        ? {}
+        : { retroarchSource: undefined }
+      : { retroarchSource: patch.retroarchSource }),
     ...(patch.retroarchVersion === undefined ? {} : { retroarchVersion: patch.retroarchVersion }),
     emulators,
   });

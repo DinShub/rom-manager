@@ -1,0 +1,24 @@
+:host {
+  display: contents;
+}
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  padding-left: 0.25rem;
+  border-left: 1px solid var(--border);
+}
+
+.update-banner__open {
+  color: var(--primary);
+  font-weight: 500;
+
+  ng-icon {
+    color: var(--primary);
+  }
+}
+
+.update-banner__dismiss {
+  color: var(--muted-foreground);
+}

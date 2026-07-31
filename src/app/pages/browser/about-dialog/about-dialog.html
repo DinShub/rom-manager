@@ -40,6 +40,50 @@
           <dd class="about__path" [title]="info.logFilePath">{{ info.logFilePath }}</dd>
         </dl>
       }
+
+      <!-- Updates (§20.6, surface 2). Hidden entirely on an unpackaged build. -->
+      @if (!update.hidden()) {
+        <section class="about__update">
+          <h3 class="about__update-title">Updates</h3>
+          <p class="about__update-status">{{ update.statusLine() }}</p>
+
+          @if (update.refusal(); as refusal) {
+            <p class="about__update-refusal">{{ refusal }}</p>
+          }
+
+          @if (downloading()) {
+            <hlm-progress
+              class="about__update-progress"
+              [value]="update.percent() === undefined ? null : (update.percent() ?? 0)"
+            >
+              <hlm-progress-indicator />
+            </hlm-progress>
+          }
+
+          <div class="about__update-actions">
+            @if (action(); as action) {
+              <button hlmBtn size="sm" variant="outline" [disabled]="update.busy()" (click)="runAction()">
+                <ng-icon
+                  [name]="
+                    action === 'download'
+                      ? 'lucideDownload'
+                      : action === 'install'
+                        ? 'lucideRefreshCw'
+                        : 'lucideCloudDownload'
+                  "
+                />
+                {{ actionLabel() }}
+              </button>
+            }
+            @if (showReleaseLink()) {
+              <button hlmBtn size="sm" variant="ghost" (click)="update.openReleaseNotes()">
+                <ng-icon name="lucideExternalLink" />
+                {{ update.notifyOnly() ? 'Open Releases' : 'Open release notes' }}
+              </button>
+            }
+          </div>
+        </section>
+      }
     </div>
 
     <hlm-dialog-footer>

@@ -1,10 +1,14 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
+import type { AuditSystem } from '../../../shared/launch/core-inventory';
 import type {
+  CoreAuditResult,
+  CoreInstallChoice,
   EmulatorPathProblem,
   LaunchRequest,
   LaunchResolution,
   LaunchResult,
+  RetroArchProbe,
   RunningGame,
 } from '../../../shared/launch/launch-ipc';
 import { ROM_PLACEHOLDER, emulatorConfigFor } from '../../../shared/launch/launch-settings';
@@ -158,6 +162,52 @@ export class LaunchService {
       return undefined;
     }
     return this.#tasks.start('library:prepare-launch', { rootPath, systems });
+  }
+
+  /**
+   * Picks an existing RetroArch executable and verifies it (§21.2). Chooses only
+   * — nothing is stored until `useExternalRetroArch` confirms it. `undefined`
+   * when the picker was cancelled.
+   */
+  async probeRetroArch(): Promise<RetroArchProbe | undefined> {
+    try {
+      const result = await this.#ipc.invoke('launch:choose-retroarch', undefined);
+      return result.probe;
+    } catch (cause) {
+      this.#report('Could not check that RetroArch install', cause);
+      return undefined;
+    }
+  }
+
+  /** Stores a verified install as the user's own (§21.2) — the confirm step. */
+  async useExternalRetroArch(installDir: string): Promise<boolean> {
+    return this.configure({ retroarchDir: installDir, retroarchSource: 'external' });
+  }
+
+  /** Joins the install's cores to the library's systems (§21.3). */
+  async auditCores(systems: readonly AuditSystem[]): Promise<CoreAuditResult | undefined> {
+    try {
+      return await this.#ipc.invoke('launch:audit-cores', { systems });
+    } catch (cause) {
+      this.#report('Could not check which cores are installed', cause);
+      return undefined;
+    }
+  }
+
+  /**
+   * Downloads exactly the chosen cores (§21.4) — the same `library:prepare-launch`
+   * task, so progress, cancellation and the task surface come for free.
+   */
+  installCores(selection: readonly CoreInstallChoice[]): TaskRun | undefined {
+    const rootPath = this.#library.currentRoot();
+    if (rootPath === undefined || selection.length === 0) {
+      return undefined;
+    }
+    return this.#tasks.start('library:prepare-launch', {
+      rootPath,
+      systems: selection.map((choice) => choice.system),
+      cores: selection,
+    });
   }
 
   /** Terminates a running emulator by its launch id. */

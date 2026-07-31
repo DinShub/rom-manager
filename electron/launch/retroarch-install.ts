@@ -1,6 +1,10 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import type { InstalledCore } from '../../src/shared/launch/core-inventory';
+import { parseRetroArchVersion, verifyRetroArch } from '../../src/shared/launch/retroarch-probe';
+import type { RetroArchFacts, RetroArchVerdict } from '../../src/shared/launch/retroarch-probe';
 import {
   RETROARCH_CORES_DIRNAME,
   RETROARCH_EXE_NAME,
@@ -42,6 +46,11 @@ export interface RetroArchInstallerDeps {
 export interface EnsureOptions {
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: { message: string; received?: number; total?: number }) => void;
+}
+
+export interface EnsureCoreOptions extends EnsureOptions {
+  /** Re-download over an existing `.dll` — only ever from an explicit choice (§21.4). */
+  readonly replace?: boolean;
 }
 
 export class RetroArchInstaller {
@@ -106,6 +115,66 @@ export class RetroArchInstaller {
     return dll !== undefined && existsSync(dll);
   }
 
+  /**
+   * Whether a core can actually be written into this install (§21.4). A real
+   * probe of `<root>/cores`, since that is the only folder ever written to — a
+   * read-only install still launches games, it just cannot receive files.
+   */
+  async canInstallCores(): Promise<boolean> {
+    const root = await this.installRoot();
+    return root === undefined ? true : probeWritable(path.join(root, RETROARCH_CORES_DIRNAME));
+  }
+
+  /**
+   * The cores present in the install right now (§21.3, task 21.6) — a plain
+   * `readdir` of `<root>/cores` keeping `*_libretro.dll`, with the suffix
+   * `coreDllName` defines stripped back off. No decisions: `auditCores` makes
+   * those, in `src/shared`.
+   */
+  async listInstalledCores(): Promise<InstalledCore[]> {
+    const root = await this.installRoot();
+    if (root === undefined) {
+      return [];
+    }
+    return listCoresIn(path.join(root, RETROARCH_CORES_DIRNAME));
+  }
+
+  /**
+   * Gathers the §21.2 facts about an install the user picked, and returns the
+   * pure verdict over them. The writability answer is the **real** probe — create
+   * the folder, write a file, delete it — the same discipline portable mode uses
+   * (§17.2), not an ACL guess: a RetroArch under `C:\Program Files` is the common
+   * read-only case, and finding out at pick time rather than halfway through a
+   * 180 MB download is the whole point.
+   */
+  async probeInstall(exePath: string): Promise<{
+    readonly facts: RetroArchFacts;
+    readonly verdict: RetroArchVerdict;
+    readonly cores: readonly InstalledCore[];
+  }> {
+    const trimmed = exePath.trim();
+    const dir = path.dirname(trimmed);
+    const coresDir = path.join(dir, RETROARCH_CORES_DIRNAME);
+    const exists = existsSync(trimmed);
+    const hasCoresFolder = existsSync(coresDir);
+    const version = exists ? await readRetroArchVersion(trimmed) : undefined;
+    const facts: RetroArchFacts = {
+      exePath: trimmed,
+      exists,
+      fileName: path.basename(trimmed),
+      hasCoresFolder,
+      // Probe the cores folder itself: that is the only place anything is written.
+      writable: hasCoresFolder && probeWritable(coresDir),
+      ...(version === undefined ? {} : { version }),
+    };
+    const verdict = verifyRetroArch(facts);
+    return {
+      facts,
+      verdict,
+      cores: verdict.accepted && hasCoresFolder ? listCoresIn(coresDir) : [],
+    };
+  }
+
   /** Ensures RetroArch is installed, downloading and extracting it if absent (§11.2). */
   async ensureRetroArch(options: EnsureOptions = {}): Promise<{ root: string; installed: boolean }> {
     const existing = await this.installRoot();
@@ -114,6 +183,14 @@ export class RetroArchInstaller {
     }
 
     const settings = await this.#settings.read();
+    // §21.2: never install a frontend into a folder the user chose as their own
+    // install. A missing exe there is the §17.4 broken-path recovery — re-point it
+    // or switch to managed — not an invitation to unpack RetroArch on top.
+    if (settings.launch.retroarchSource === 'external') {
+      throw new Error(
+        'That RetroArch folder no longer holds retroarch.exe. Choose the executable again, or switch back to the app-managed install.',
+      );
+    }
     const version = settings.launch.retroarchVersion;
     const dir = await this.managedDir();
     const archivePath = path.join(this.#cacheDir(), 'RetroArch.7z');
@@ -143,12 +220,21 @@ export class RetroArchInstaller {
     return { root, installed: true };
   }
 
-  /** Ensures one core is present, downloading and inflating its `.zip` if absent (§11.3). */
-  async ensureCore(core: string, options: EnsureOptions = {}): Promise<{ path: string; installed: boolean }> {
+  /**
+   * Ensures one core is present, downloading and inflating its `.zip` if absent
+   * (§11.3). An existing `.dll` is **never** overwritten unless the caller
+   * explicitly asked to replace it (§21.4): writing into someone else's install
+   * is a different kind of act from writing into one the app owns, and a working
+   * core is not the app's to swap out.
+   */
+  async ensureCore(
+    core: string,
+    options: EnsureCoreOptions = {},
+  ): Promise<{ path: string; installed: boolean }> {
     const { root } = await this.ensureRetroArch(options);
     const coresDir = path.join(root, RETROARCH_CORES_DIRNAME);
     const dll = path.join(coresDir, coreDllName(core));
-    if (existsSync(dll)) {
+    if (existsSync(dll) && options.replace !== true) {
       return { path: dll, installed: false };
     }
 
@@ -205,4 +291,79 @@ export class RetroArchInstaller {
     }
     return undefined;
   }
+}
+
+/** `<dir>/*_libretro.dll` → the buildbot basenames, with size and mtime (§21.3). */
+function listCoresIn(coresDir: string): InstalledCore[] {
+  const suffix = coreDllName('');
+  const cores: InstalledCore[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(coresDir);
+  } catch {
+    return cores; // no cores folder, or unreadable — an empty inventory, not a failure
+  }
+  for (const fileName of entries) {
+    if (!fileName.toLowerCase().endsWith(suffix.toLowerCase())) {
+      continue;
+    }
+    const core = fileName.slice(0, fileName.length - suffix.length);
+    if (core === '') {
+      continue;
+    }
+    let sizeBytes: number | undefined;
+    let modifiedAtMs: number | undefined;
+    try {
+      const stats = statSync(path.join(coresDir, fileName));
+      sizeBytes = stats.size;
+      modifiedAtMs = stats.mtimeMs;
+    } catch {
+      // A file that vanished between the readdir and the stat is simply listed
+      // without its details, like the library scanner does (§2.3).
+    }
+    cores.push({
+      core,
+      fileName,
+      ...(sizeBytes === undefined ? {} : { sizeBytes }),
+      ...(modifiedAtMs === undefined ? {} : { modifiedAtMs }),
+    });
+  }
+  return cores;
+}
+
+/** The real write probe (§17.2/§21.2): create, write, delete — never an ACL guess. */
+function probeWritable(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, '.rom-manager-write-probe');
+    writeFileSync(probe, '');
+    rmSync(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Best-effort `retroarch.exe --version`, for the §21.6 note. Short timeout and
+ * every failure swallowed: a build that does not answer is not an error, and the
+ * app must never sit waiting on somebody's frontend to say hello.
+ */
+async function readRetroArchVersion(exePath: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    try {
+      execFile(
+        exePath,
+        ['--version'],
+        { timeout: 4000, windowsHide: true },
+        (error, stdout, stderr) => {
+          // RetroArch prints its banner on stderr on some builds, stdout on others.
+          const output = `${stdout ?? ''}\n${stderr ?? ''}`.trim();
+          resolve(error !== null && output === '' ? undefined : parseRetroArchVersion(output));
+        },
+      );
+    } catch {
+      resolve(undefined);
+    }
+  });
 }

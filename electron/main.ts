@@ -29,6 +29,8 @@ import { ScreenScraperClient } from './scrape/screenscraper-client';
 import { ScrapeStore } from './scrape/scrape-store';
 import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
+import { createUpdater, resolveUpdateAvailability } from './update/updater';
+import type { Updater } from './update/updater';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 
 const DEV_SERVER_URL = 'http://localhost:4200';
@@ -50,6 +52,7 @@ const isDevelopment = !app.isPackaged && process.argv.includes('--dev');
 let logger: Logger;
 let tasks: TaskManager;
 let launchStore: LaunchStore | undefined;
+let updater: Updater | undefined;
 let watcher: LibraryWatcher | undefined;
 /** The library currently open, so watching can be re-evaluated on a settings change. */
 let openRoot: string | undefined;
@@ -230,6 +233,19 @@ function bootstrap(): void {
     onPatched,
   });
 
+  // Auto-update (§20). Real only on an installed, packaged build: a portable exe
+  // gets the inert updater, which reports why and never fetches (§20.1).
+  const availability = resolveUpdateAvailability(app.isPackaged, portableLocation.mode);
+  const appUpdater = createUpdater({
+    logger,
+    settings,
+    availability,
+    currentVersion: app.getVersion(),
+    onChanged: (state) => broadcast('update:changed', state),
+  });
+  updater = appUpdater;
+  logger.info('Update policy resolved', availability);
+
   tasks = createTaskManager({
     logger,
     fs: nodeLibraryFs,
@@ -255,6 +271,7 @@ function bootstrap(): void {
     bios,
     launch,
     scrape,
+    updater: appUpdater,
     thumbnails,
     userDataPath,
     portable: portableLocation.mode,
@@ -267,6 +284,9 @@ function bootstrap(): void {
   // are handled natively by Chromium inside the web content regardless.
   Menu.setApplicationMenu(null);
   createWindow();
+  // §20.3: the first check runs well after the window is shown, so it never
+  // competes with the startup index load and background rescan.
+  appUpdater.start();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -364,6 +384,7 @@ app.on('before-quit', () => {
   // A running emulator is a detached child; closing it with the app is the safe
   // default (§11.7 leaves making this a setting to Q12).
   launchStore?.terminateAll();
+  updater?.dispose();
   watcher?.close();
   logger?.info('Shutting down');
 });

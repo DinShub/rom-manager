@@ -3,6 +3,7 @@ import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
 import type { ExportFormat, ExportScope, ExportTarget } from '../library/export-plan';
 import type { MuosArtwork, MuosSdSlot } from '../muos/muos-plan';
 import type { CollisionMode, ImportOverride } from '../library/import-plan';
+import type { CoreInstallChoice } from '../launch/launch-ipc';
 import type { GameRef, LibraryIndex } from '../library/library-index';
 import type { MediaType } from '../library/media';
 import type { ScrapeMode } from '../scrape/scrape-merge';
@@ -201,6 +202,12 @@ export interface LibraryScrapeResult {
 export interface LibraryPrepareLaunchPayload {
   readonly rootPath: string;
   readonly systems: readonly string[];
+  /**
+   * An explicit core per system (§21.4, task 21.8) — what the core picker chose.
+   * Given one, the task installs exactly this set instead of deriving it from the
+   * table; existing callers pass nothing and behave exactly as before.
+   */
+  readonly cores?: readonly CoreInstallChoice[];
 }
 
 /** The end-of-run summary of a prepare-launch: what was fetched vs already present. */

@@ -24,6 +24,7 @@ export class SettingsStore {
   readonly filePath: string;
   readonly #logger: Logger;
   #cached: AppSettings | undefined;
+  #loading: Promise<AppSettings> | undefined;
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(userDataPath: string, logger: Logger) {
@@ -35,7 +36,15 @@ export class SettingsStore {
     if (this.#cached !== undefined) {
       return this.#cached;
     }
-    this.#cached = await this.#load();
+    // Concurrent first reads share one load, and a load that finishes *after* an
+    // update has already populated the cache must not overwrite it. Without both,
+    // a background write racing a UI read silently reverted in memory — which is
+    // exactly what the §20 updater does when it records `lastCheckedAt` while the
+    // settings dialog is reading.
+    this.#loading ??= this.#load();
+    const loaded = await this.#loading;
+    this.#loading = undefined;
+    this.#cached ??= loaded;
     return this.#cached;
   }
 

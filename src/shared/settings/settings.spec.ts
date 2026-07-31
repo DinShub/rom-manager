@@ -1,3 +1,4 @@
+import { defaultUpdateSettings } from '../app/update';
 import { defaultLaunchSettings } from '../launch/launch-settings';
 import { DEFAULT_GAMELIST_LOCATION } from '../library/layout';
 import {
@@ -33,6 +34,7 @@ describe('normaliseSettings', () => {
       gamelistLocation: DEFAULT_GAMELIST_LOCATION,
       scraperRegionChain: [],
       launch: defaultLaunchSettings(),
+      updates: defaultUpdateSettings(),
     });
   });
 
@@ -44,6 +46,7 @@ describe('normaliseSettings', () => {
       gamelistLocation: DEFAULT_GAMELIST_LOCATION,
       scraperRegionChain: [],
       launch: defaultLaunchSettings(),
+      updates: defaultUpdateSettings(),
     });
   });
 
@@ -176,6 +179,37 @@ describe('applySettingsPatch (task 10.1)', () => {
   });
 });
 
+describe('updates (§20.3, task 20.3)', () => {
+  it('defaults to automatic checking, with nothing checked or skipped yet', () => {
+    expect(defaultSettings().updates).toEqual({ automatic: true });
+  });
+
+  it('absorbs an added block on an older settings.json without a schema bump', () => {
+    // A file written before Phase 20 simply has no `updates` key at all.
+    expect(normaliseSettings({ schemaVersion: SETTINGS_SCHEMA_VERSION }).updates).toEqual({
+      automatic: true,
+    });
+    expect(normaliseSettings({ updates: 'nonsense' }).updates).toEqual({ automatic: true });
+  });
+
+  it('merges a partial patch rather than replacing the whole block', () => {
+    const before = applySettingsPatch(defaultSettings(), {
+      updates: { skippedVersion: '1.3.0', lastCheckedAt: '2026-07-31T09:00:00.000Z' },
+    });
+    const after = applySettingsPatch(before, { updates: { automatic: false } });
+    expect(after.updates).toEqual({
+      automatic: false,
+      lastCheckedAt: '2026-07-31T09:00:00.000Z',
+      skippedVersion: '1.3.0',
+    });
+  });
+
+  it('leaves the block alone when the patch does not name it', () => {
+    const before = applySettingsPatch(defaultSettings(), { updates: { automatic: false } });
+    expect(applySettingsPatch(before, { watchLibrary: false }).updates.automatic).toBe(false);
+  });
+});
+
 describe('rememberRoot', () => {
   it('makes the root current and moves it to the front', () => {
     const settings = rememberRoot(
@@ -187,6 +221,7 @@ describe('rememberRoot', () => {
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
+        updates: defaultUpdateSettings(),
       },
       'D:\\B',
     );
@@ -204,6 +239,7 @@ describe('rememberRoot', () => {
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
+        updates: defaultUpdateSettings(),
       },
       'd:\\emulators stuff\\',
     );
@@ -236,6 +272,7 @@ describe('forgetRoot', () => {
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
+        updates: defaultUpdateSettings(),
       },
       'D:\\B',
     );
@@ -254,6 +291,7 @@ describe('forgetRoot', () => {
         gamelistLocation: DEFAULT_GAMELIST_LOCATION,
         scraperRegionChain: [],
         launch: defaultLaunchSettings(),
+        updates: defaultUpdateSettings(),
       },
       'd:\\a\\',
     );

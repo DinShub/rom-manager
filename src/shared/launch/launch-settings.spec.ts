@@ -27,6 +27,24 @@ describe('launch settings (§11.1, task 13.1)', () => {
       expect(normaliseLaunchSettings({ retroarchDir: '   ' }).retroarchDir).toBeUndefined();
     });
 
+    it('records an external install only alongside a folder (§21.2)', () => {
+      expect(
+        normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchSource: 'external' })
+          .retroarchSource,
+      ).toBe('external');
+      // Managed is the default and is never written out; anything else is junk.
+      expect(
+        normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchSource: 'managed' })
+          .retroarchSource,
+      ).toBeUndefined();
+      expect(
+        normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchSource: 'wat' })
+          .retroarchSource,
+      ).toBeUndefined();
+      // With no folder there is nothing for the flag to describe.
+      expect(normaliseLaunchSettings({ retroarchSource: 'external' }).retroarchSource).toBeUndefined();
+    });
+
     it('keeps a valid custom emulator and drops one with no executable', () => {
       const settings = normaliseLaunchSettings({
         emulators: {
@@ -101,6 +119,21 @@ describe('launch settings (§11.1, task 13.1)', () => {
       const seeded = applyLaunchPatch(defaultLaunchSettings(), { retroarchDir: 'C:\\RA' });
       expect(seeded.retroarchDir).toBe('C:\\RA');
       expect(applyLaunchPatch(seeded, { retroarchDir: '' }).retroarchDir).toBeUndefined();
+    });
+
+    it('claims an install as the user\u2019s only on an explicit pick (§21.2)', () => {
+      const external = applyLaunchPatch(defaultLaunchSettings(), {
+        retroarchDir: 'C:\\Games\\RetroArch',
+        retroarchSource: 'external',
+      });
+      expect(external.retroarchSource).toBe('external');
+      // Moving the managed folder afterwards is not a claim of ownership, so the
+      // flag goes back to managed rather than quietly sticking.
+      expect(applyLaunchPatch(external, { retroarchDir: 'D:\\RA' }).retroarchSource).toBeUndefined();
+      // Clearing the folder (the §17.4 recovery) returns to the managed default.
+      expect(applyLaunchPatch(external, { retroarchDir: '' }).retroarchSource).toBeUndefined();
+      // An unrelated patch leaves it alone.
+      expect(applyLaunchPatch(external, { defaultKind: 'custom' }).retroarchSource).toBe('external');
     });
 
     it('does not store an invalid custom upsert', () => {

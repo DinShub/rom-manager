@@ -228,11 +228,11 @@ async function main(): Promise<void> {
   });
   const exportMs = Number(process.hrtime.bigint() - t3) / 1e6;
   console.log(
-    `  export ${exportMs.toFixed(0)} ms \u00b7 ${first.filesWritten} files + ${first.gamelistsWritten} gamelists \u00b7 ` +
+    `  export ${exportMs.toFixed(0)} ms \u00b7 ${first.filesWritten} files + ${first.documentsWritten} gamelists \u00b7 ` +
       `${fmtBytes(first.bytesWritten)}`,
   );
   check('export wrote ROM/media files', first.filesWritten > 0, `${first.filesWritten}`);
-  check('export wrote a gamelist per system that had one', first.gamelistsWritten > 0, `${first.gamelistsWritten}`);
+  check('export wrote a gamelist per system that had one', first.documentsWritten > 0, `${first.documentsWritten}`);
 
   // The ES-DE tree shape: Roms/, Data/, gamelists/ under the target.
   check('export laid a Roms/ tree', await exists(path.join(folder, 'Roms')));

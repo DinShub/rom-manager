@@ -1,7 +1,8 @@
 name: Release
 
 # Packages the Windows builds (NSIS installer + portable exe) and publishes them
-# to a GitHub Release.
+# to a GitHub Release, together with the update feed the installed build reads
+# (`latest.yml` + the blockmap, §20.2 — without them an update is impossible).
 #
 # Runs when:
 #   • a tag like `v1.2.3` is pushed  → builds AND publishes a Release for that tag
@@ -54,7 +55,7 @@ jobs:
         run: npm ci
 
       # Tag/version gate. On a tag (pushed or supplied) the package.json version is
-      # aligned to it so the artifact filenames read e.g. "ROM Manager-1.2.3-x64-setup.exe".
+      # aligned to it so the artifact filenames read e.g. "ROM-Manager-1.2.3-x64-setup.exe".
       - name: Resolve release tag & version
         id: meta
         shell: bash
@@ -113,24 +114,38 @@ jobs:
           SCREENSCRAPER_DEVPASSWORD: ${{ secrets.SCREENSCRAPER_DEVPASSWORD }}
         run: npm run build
 
+      # `--publish never` stays: this workflow's own release step owns publishing,
+      # and electron-builder must not create a competing draft release beside it
+      # now that package.json carries a `build.publish` block (§20.12).
       - name: Package (Windows installer + portable)
         run: npx --no-install electron-builder --win --publish never
 
       - name: List packaged artifacts
         shell: bash
-        run: ls -la release/*.exe
+        run: ls -la release/*.exe release/latest.yml release/*.blockmap
 
-      # Always available, for both tag and no-tag runs.
+      # Always available, for both tag and no-tag runs. The update feed rides
+      # along so a build can be smoke-tested against it without cutting a release.
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: rom-manager-windows-${{ steps.meta.outputs.version }}
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/latest.yml
+            release/*.blockmap
           if-no-files-found: error
           retention-days: 14
 
       # Publishes only when a tag was resolved. action-gh-release creates the tag at
       # the current commit if it does not exist yet (e.g. a manual run with a `tag`).
+      #
+      # `latest.yml` is what makes the release updatable at all (§20.2): without it
+      # electron-updater has no feed, and every installed copy stays where it is.
+      # The blockmap is optional — with it, a patch update downloads a few MB
+      # instead of ~100; without it, electron-updater silently fetches the whole
+      # file. Artifact names are space-free (§20.12), so the name on disk, the name
+      # in `latest.yml` and the uploaded asset name are the same string.
       - name: Publish GitHub Release
         if: steps.meta.outputs.tag != ''
         uses: softprops/action-gh-release@v2
@@ -141,4 +156,7 @@ jobs:
           prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: release/*.exe
+          files: |
+            release/*.exe
+            release/latest.yml
+            release/*.blockmap

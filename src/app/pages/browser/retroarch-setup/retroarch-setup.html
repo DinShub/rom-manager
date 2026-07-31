@@ -1,0 +1,232 @@
+<hlm-dialog
+  [state]="open() ? 'open' : 'closed'"
+  (closed)="onVisible(false)"
+  closeOnOutsidePointerEvents
+>
+  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[44rem] max-h-[85vh] overflow-y-auto">
+    <hlm-dialog-header>
+      <h2 hlmDialogTitle>RetroArch cores</h2>
+      <p hlmDialogDescription>
+        Point the app at your own RetroArch, and it fetches only the cores your library still
+        needs — never a second copy of one you already have.
+      </p>
+    </hlm-dialog-header>
+
+    <div class="ra">
+      <!-- Step 1–2: the pick and its verdict (§21.2) ------------------------- -->
+      @if (probe(); as probe) {
+        <section class="ra__section">
+          <p class="ra__path" [title]="probe.exePath">{{ probe.exePath }}</p>
+
+          @if (refused(); as reason) {
+            <p class="ra__refusal">{{ reason }}</p>
+          } @else {
+            <p class="ra__fact">
+              {{ probe.installedCores }}
+              {{ probe.installedCores === 1 ? 'core is' : 'cores are' }} already installed{{
+                probe.version ? ' · RetroArch ' + probe.version : ''
+              }}.
+            </p>
+          }
+
+          @for (note of notes(); track note.kind) {
+            <p class="ra__note">
+              <ng-icon name="lucideTriangleAlert" />
+              {{ note.message }}
+            </p>
+          }
+
+          <div class="ra__row">
+            <button hlmBtn size="sm" variant="ghost" [disabled]="busy()" (click)="chooseExe()">
+              <ng-icon name="lucideFolderOpen" />Pick another…
+            </button>
+            @if (awaitingConfirm()) {
+              <button hlmBtn size="sm" [disabled]="busy()" (click)="useThisInstall()">
+                <ng-icon name="lucideCheck" />Use this install
+              </button>
+            }
+          </div>
+        </section>
+      } @else if (!audit()) {
+        <section class="ra__section">
+          <p class="ra__fact">
+            @if (busy()) {
+              Checking that install…
+            } @else {
+              Choose your <code>retroarch.exe</code>. The app never searches your machine for it.
+            }
+          </p>
+          <div class="ra__row">
+            <button hlmBtn size="sm" variant="outline" [disabled]="busy()" (click)="chooseExe()">
+              <ng-icon name="lucideFolderOpen" />Choose retroarch.exe…
+            </button>
+          </div>
+        </section>
+      }
+
+      <!-- Step 3–4: the audit and the picker (§21.3–§21.4) ------------------- -->
+      @if (audit(); as audit) {
+        <section class="ra__section">
+          <div class="ra__head">
+            <span hlmBadge [variant]="external() ? 'info' : 'secondary'">
+              {{ external() ? 'Your install' : 'App-managed install' }}
+            </span>
+            @if (audit.installDir; as dir) {
+              <span class="ra__path" [title]="dir">{{ dir }}</span>
+            }
+          </div>
+
+          @if (readOnly()) {
+            <p class="ra__note">
+              <ng-icon name="lucideTriangleAlert" />
+              This install cannot be written to, so no core can be downloaded into it. It still
+              launches games perfectly well.
+            </p>
+            <div class="ra__row">
+              <button hlmBtn size="sm" variant="outline" [disabled]="busy()" (click)="useManagedInstead()">
+                <ng-icon name="lucideCloudDownload" />Use the app-managed install instead
+              </button>
+            </div>
+          }
+
+          <!-- Uncovered systems: the work -->
+          @if (uncoveredRows().length > 0) {
+            <h3 class="ra__heading">Systems that need a core</h3>
+            <ul class="ra__rows">
+              @for (row of uncoveredRows(); track row.row.system) {
+                <li class="ra__item" [class.ra__item--off]="!row.include">
+                  <button
+                    type="button"
+                    class="ra__toggle"
+                    role="switch"
+                    [attr.aria-checked]="row.include"
+                    [attr.aria-label]="'Include ' + displayNameFor(row.row.system)"
+                    (click)="toggleInclude(row)"
+                  >
+                    <ng-icon [name]="row.include ? 'lucideCheck' : 'lucideX'" />
+                  </button>
+                  <span class="ra__system">{{ displayNameFor(row.row.system) }}</span>
+                  <span class="ra__games">{{ row.row.games ?? 0 }} games</span>
+                  <hlm-select
+                    class="ra__select"
+                    [attr.aria-label]="'Core for ' + displayNameFor(row.row.system)"
+                    [ngModel]="coreFor(row)"
+                    (ngModelChange)="setCore(row, $event)"
+                    [disabled]="running()"
+                  >
+                    <hlm-select-trigger class="w-full">
+                      <hlm-select-value />
+                    </hlm-select-trigger>
+                    <hlm-select-content *hlmSelectPortal>
+                      @for (option of row.row.options; track option) {
+                        <hlm-select-item [value]="option">{{ option }}</hlm-select-item>
+                      }
+                    </hlm-select-content>
+                  </hlm-select>
+                </li>
+              }
+            </ul>
+          }
+
+          <!-- Covered systems: collapsed, but still changeable (§21.4) -->
+          @if (coveredRows().length > 0) {
+            <button
+              type="button"
+              class="ra__disclosure"
+              [attr.aria-expanded]="showCovered()"
+              (click)="showCovered.set(!showCovered())"
+            >
+              <ng-icon [name]="showCovered() ? 'lucideChevronDown' : 'lucideChevronRight'" />
+              {{ coveredRows().length }} systems already covered
+            </button>
+            @if (showCovered()) {
+              <ul class="ra__rows">
+                @for (row of coveredRows(); track row.row.system) {
+                  <li class="ra__item">
+                    <span hlmBadge variant="secondary">served</span>
+                    <span class="ra__system">{{ displayNameFor(row.row.system) }}</span>
+                    <span class="ra__games">by {{ row.row.installed.join(', ') }}</span>
+                    <hlm-select
+                      class="ra__select"
+                      [attr.aria-label]="'Core for ' + displayNameFor(row.row.system)"
+                      [ngModel]="coreFor(row)"
+                      (ngModelChange)="setCore(row, $event)"
+                      [disabled]="running()"
+                    >
+                      <hlm-select-trigger class="w-full">
+                        <hlm-select-value />
+                      </hlm-select-trigger>
+                      <hlm-select-content *hlmSelectPortal>
+                        @for (option of row.row.options; track option) {
+                          <hlm-select-item [value]="option">{{ option }}</hlm-select-item>
+                        }
+                      </hlm-select-content>
+                    </hlm-select>
+                    @if (row.present) {
+                      <button
+                        type="button"
+                        class="ra__replace"
+                        [class.ra__replace--on]="isReplacing(row)"
+                        [attr.aria-pressed]="isReplacing(row)"
+                        title="Download this core again, replacing the file that is there"
+                        (click)="toggleReplace(row)"
+                      >
+                        <ng-icon name="lucideRefreshCw" />Replace
+                      </button>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          }
+
+          <!-- Reported, never hidden (§21.3) -->
+          @if (unrecognised().length > 0) {
+            <p class="ra__muted">
+              {{ unrecognised().length }} installed
+              {{ unrecognised().length === 1 ? 'core is' : 'cores are' }} not in the app's table
+              ({{ unrecognised().join(', ') }}). They are left exactly as they are.
+            </p>
+          }
+          @if (standaloneRows().length > 0) {
+            <p class="ra__muted">
+              {{ standaloneRows().length }} of your systems have no libretro core at all (PS2,
+              GameCube, 3DS…). Those use a standalone emulator you point at yourself.
+            </p>
+          }
+        </section>
+
+        <!-- The arithmetic, before anything runs (§21.4) -->
+        <section class="ra__section ra__summary">
+          <p class="ra__count">{{ summaryLine() }}</p>
+          <p class="ra__muted">
+            Only the cores folder is written. An existing core is never replaced unless you ask,
+            and your <code>retroarch.cfg</code>, playlists and saves are never touched.
+          </p>
+          @if (run(); as run) {
+            @if (!run.finished()) {
+              <hlm-progress [value]="run.percent() === undefined ? null : (run.percent() ?? 0)">
+                <hlm-progress-indicator />
+              </hlm-progress>
+              <p class="ra__fact">{{ run.progress()?.message ?? 'Downloading…' }}</p>
+            }
+          }
+        </section>
+      }
+    </div>
+
+    <hlm-dialog-footer>
+      @if (running()) {
+        <button hlmBtn variant="ghost" (click)="cancel()"><ng-icon name="lucideX" />Cancel</button>
+      } @else {
+        <button hlmBtn variant="ghost" (click)="onVisible(false)">Close</button>
+        @if (audit()) {
+          <button hlmBtn [disabled]="!canDownload()" (click)="install()">
+            <ng-icon name="lucideCloudDownload" />
+            {{ plan().cores.length > 0 ? 'Download ' + plan().cores.length + ' cores' : 'Nothing to download' }}
+          </button>
+        }
+      }
+    </hlm-dialog-footer>
+  </hlm-dialog-content>
+</hlm-dialog>

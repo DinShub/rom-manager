@@ -1,0 +1,26 @@
+@if (update.announce()) {
+  <div class="update-banner" role="status">
+    <button
+      hlmBtn
+      size="sm"
+      variant="ghost"
+      class="update-banner__open"
+      [title]="update.statusLine()"
+      (click)="open.emit()"
+    >
+      <ng-icon [name]="update.ready() ? 'lucideCircleCheck' : 'lucideCloudDownload'" />
+      {{ label() }}
+    </button>
+    <button
+      hlmBtn
+      size="icon-sm"
+      variant="ghost"
+      class="update-banner__dismiss"
+      aria-label="Dismiss this update"
+      title="Don't tell me about this version again"
+      (click)="dismiss()"
+    >
+      <ng-icon name="lucideX" />
+    </button>
+  </div>
+}

@@ -1,11 +1,15 @@
 import type { IpcError } from './errors';
 import type { PortableMode } from '../app/portable';
+import type { UpdateState } from '../app/update';
 import type { BiosInventory } from '../bios/bios-inventory';
 import type { BiosRequirement } from '../bios/bios-table';
 import type {
+  CoreAuditRequest,
+  CoreAuditResult,
   LaunchRequest,
   LaunchResolution,
   LaunchResult,
+  RetroArchProbeResult,
   RunningGame,
   RunningGamesNotice,
 } from '../launch/launch-ipc';
@@ -304,6 +308,16 @@ export interface BiosChangeResult {
   readonly inventory: BiosInventory;
 }
 
+/**
+ * The outcome of an install request (§20.4). A refusal is a normal outcome, as
+ * it is for `launch:play` (§11.5) — the sentence says what is running and how to
+ * clear it, rather than the call throwing.
+ */
+export interface UpdateInstallResult {
+  readonly installing: boolean;
+  readonly refusal?: string;
+}
+
 /** Renderer → main, request/response. */
 export interface IpcContract {
   'app:info': { request: void; response: AppInfo };
@@ -382,6 +396,18 @@ export interface IpcContract {
   'launch:configure': { request: LaunchSettingsPatch; response: AppSettings };
   /** Native open dialog for a custom emulator executable (§11.1, task 13.9). */
   'launch:choose-executable': { request: { system?: string }; response: ChosenPath };
+  /**
+   * Native exe picker for an existing RetroArch, verified before it comes back
+   * (§21.2). **Chooses only** — nothing is persisted until the user confirms, the
+   * same posture as `library:choose-root`.
+   */
+  'launch:choose-retroarch': { request: void; response: RetroArchProbeResult };
+  /**
+   * Inventories `<install>/cores` and joins it to the library's systems (§21.3).
+   * A quick invoke like `export:scan-target` — a bounded `readdir` plus a pure
+   * join — not a task.
+   */
+  'launch:audit-cores': { request: CoreAuditRequest; response: CoreAuditResult };
   /** Terminates a running emulator the app spawned (§11.5, step 4). */
   'launch:terminate': { request: { launchId: string }; response: { terminated: boolean } };
   /** The games currently running in a spawned emulator (§11.5). */
@@ -421,6 +447,19 @@ export interface IpcContract {
   'scrape:apply': { request: ScrapeApplyRequest; response: ScrapeApplyResult };
   /** A manual game search for the needs-attention picker (7.18). */
   'scrape:search': { request: ScrapeSearchRequest; response: ScrapeSearchResult };
+  /**
+   * The updater's current state (§20.5). Not a `TaskKind`: every task carries a
+   * `rootPath`, and the updater must work on the welcome screen with no library
+   * open — so it rides its own push channel, which is also the shape
+   * electron-updater's event stream already has.
+   */
+  'update:status': { request: void; response: UpdateState };
+  /** Checks the feed. `manual` bypasses the 6-hour interval — *Check now* (§20.3). */
+  'update:check': { request: { manual: boolean }; response: UpdateState };
+  /** Downloads the available update — never automatic (§20.3). */
+  'update:download': { request: void; response: UpdateState };
+  /** Installs and restarts, or refuses with the §20.4 reason. */
+  'update:install': { request: void; response: UpdateInstallResult };
 }
 
 /** `error` is the shell's own explanation, worth showing rather than swallowing. */
@@ -472,6 +511,8 @@ export const IPC_CHANNELS = [
   'launch:play',
   'launch:configure',
   'launch:choose-executable',
+  'launch:choose-retroarch',
+  'launch:audit-cores',
   'launch:terminate',
   'launch:list-running',
   'export:choose-directory',
@@ -486,6 +527,10 @@ export const IPC_CHANNELS = [
   'scrape:match',
   'scrape:apply',
   'scrape:search',
+  'update:status',
+  'update:check',
+  'update:download',
+  'update:install',
 ] as const satisfies readonly IpcChannel[];
 
 /**
@@ -535,6 +580,8 @@ export interface IpcEventContract {
   'library:bios-changed': BiosChangedNotice;
   /** The set of games running in a spawned emulator changed (§11.5, step 4). */
   'launch:running-changed': RunningGamesNotice;
+  /** The updater moved on — checking, available, downloading, ready, failed (§20.5). */
+  'update:changed': UpdateState;
 }
 
 export type IpcEventChannel = keyof IpcEventContract;
@@ -548,6 +595,7 @@ export const IPC_EVENT_CHANNELS = [
   'library:patched',
   'library:bios-changed',
   'launch:running-changed',
+  'update:changed',
 ] as const satisfies readonly IpcEventChannel[];
 
 /**

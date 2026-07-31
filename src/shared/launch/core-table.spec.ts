@@ -65,13 +65,24 @@ describe('core table (§11.3, task 13.2)', () => {
     expect(systemHasManagedCore('gba')).toBe(true);
   });
 
-  it('resolveCore honours a valid override and rejects an unknown one', () => {
+  it('resolveCore recommends when nothing was chosen', () => {
     expect(resolveCore('psx')).toBe('swanstation');
+    expect(resolveCore('psx', '')).toBe('swanstation');
+    expect(resolveCore('psx', '   ')).toBe('swanstation');
+    expect(resolveCore('ps2')).toBeUndefined(); // no managed core at all
+  });
+
+  it('honours an explicit override, listed or not — the table is not an allow-list (§21.5)', () => {
     expect(resolveCore('psx', 'pcsx_rearmed')).toBe('pcsx_rearmed'); // a listed alternate
     expect(resolveCore('psx', 'swanstation')).toBe('swanstation'); // the default itself
-    expect(resolveCore('psx', 'not_a_core')).toBe('swanstation'); // falls back
-    expect(resolveCore('psx', '')).toBe('swanstation');
-    expect(resolveCore('ps2', 'anything')).toBeUndefined(); // no managed core at all
+    // The defect this fixes: a core the user's own install actually has, which
+    // the table has never heard of, used to be silently replaced by `swanstation`
+    // — so the launch ran a core the user did not pick, or none at all.
+    expect(resolveCore('nes', 'quicknes')).toBe('quicknes');
+    expect(resolveCore('psx', 'duckstation_stable')).toBe('duckstation_stable');
+    // Even a standalone-preferred system runs what it was explicitly given; the
+    // "is it installed" guard is the launch path's, not the table's.
+    expect(resolveCore('ps2', 'play')).toBe('play');
   });
 
   it('lists a system download set as the default plus alternates', () => {

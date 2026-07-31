@@ -23,6 +23,7 @@ import { PaneResizer } from './pane-resizer/pane-resizer';
 import { ScrapeBatch } from './scrape-batch/scrape-batch';
 import { SettingsDialog } from './settings-dialog/settings-dialog';
 import { SystemList } from './system-list/system-list';
+import { UpdateBanner } from './update-banner/update-banner';
 
 /**
  * The three-pane browser (§4, Phase 5).
@@ -55,6 +56,7 @@ import { SystemList } from './system-list/system-list';
     ScrapeBatch,
     SettingsDialog,
     SystemList,
+    UpdateBanner,
   ],
   templateUrl: './browser.html',
   styleUrl: './browser.scss',

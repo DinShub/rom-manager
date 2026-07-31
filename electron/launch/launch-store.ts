@@ -10,9 +10,18 @@ import type { LibraryFs } from '../../src/shared/library/fs';
 import { biosDirectoryFor } from '../../src/shared/library/layout';
 import { findGame } from '../../src/shared/library/library-index';
 import { fileNameOf } from '../../src/shared/library/paths';
+import { auditCores } from '../../src/shared/launch/core-inventory';
+import type { AuditSystem } from '../../src/shared/launch/core-inventory';
 import { resolveCore } from '../../src/shared/launch/core-table';
 import { buildCustomArgs, buildRetroArchArgs } from '../../src/shared/launch/launch-command';
-import type { LaunchRequest, LaunchResolution, LaunchResult, RunningGame } from '../../src/shared/launch/launch-ipc';
+import type {
+  CoreAuditResult,
+  LaunchRequest,
+  LaunchResolution,
+  LaunchResult,
+  RetroArchProbe,
+  RunningGame,
+} from '../../src/shared/launch/launch-ipc';
 import { biosLaunchGate, emulatorPathOutcome, prepareTargets, resolveEmulator, distinctCores } from '../../src/shared/launch/launch-plan';
 import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launch-settings';
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
@@ -52,6 +61,19 @@ export interface LaunchStoreDeps {
 export interface PrepareRequest {
   readonly rootPath: string;
   readonly systems: readonly string[];
+  /**
+   * An explicit core per system (§21.4, task 21.8). Given one, the run installs
+   * exactly this set instead of deriving it from the table — same task, same
+   * progress, same cancellation, the only difference being who chose the list.
+   */
+  readonly cores?: readonly PrepareCore[];
+}
+
+export interface PrepareCore {
+  readonly system: string;
+  readonly core: string;
+  /** Re-download over an existing `.dll`. Only ever from an explicit choice (§21.9). */
+  readonly replace?: boolean;
 }
 
 export interface PrepareOptions {
@@ -110,7 +132,18 @@ export class LaunchStore {
   /** Ensures RetroArch and the recommended cores for a set of systems (§11.5, task 13.10). */
   async prepare(request: PrepareRequest, options: PrepareOptions = {}): Promise<PrepareOutcome> {
     const settings = await this.#deps.settings.read();
-    const targets = prepareTargets(settings.launch, request.systems);
+    // An explicit selection (the §21.4 picker) wins over the table's derivation;
+    // with none, this is exactly the Phase 13 behaviour.
+    const chosen = (request.cores ?? []).filter(
+      (entry) => entry.system.trim() !== '' && entry.core.trim() !== '',
+    );
+    const targets =
+      chosen.length > 0
+        ? chosen.map((entry) => ({ system: entry.system, core: entry.core }))
+        : prepareTargets(settings.launch, request.systems);
+    const replacing = new Set(
+      chosen.filter((entry) => entry.replace === true).map((entry) => entry.core),
+    );
     const cores = distinctCores(targets);
     const total = 1 + cores.length;
     let completed = 0;
@@ -129,6 +162,7 @@ export class LaunchStore {
       options.signal?.throwIfAborted();
       const outcome = await this.#deps.installer.ensureCore(core, {
         ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(replacing.has(core) ? { replace: true } : {}),
         onProgress: (progress) => options.onProgress?.({ completed, total, message: progress.message }),
       });
       if (outcome.installed) {
@@ -145,6 +179,39 @@ export class LaunchStore {
       coresInstalled,
       coresPresent,
       systems: targets.length,
+    };
+  }
+
+  /**
+   * Verifies an executable the user picked as their own RetroArch (§21.2, task
+   * 21.7). **Chooses only** — nothing is persisted until the user confirms, like
+   * `library:choose-root`.
+   */
+  async probeRetroArch(exePath: string): Promise<RetroArchProbe> {
+    const { verdict, facts, cores } = await this.#deps.installer.probeInstall(exePath);
+    return {
+      exePath: facts.exePath,
+      installDir: verdict.installDir,
+      verdict,
+      installedCores: cores.length,
+      ...(facts.version === undefined ? {} : { version: facts.version }),
+    };
+  }
+
+  /**
+   * Joins the install's `cores/` folder to the library's systems (§21.3, task
+   * 21.7). A bounded `readdir` plus a pure join, so it is a quick invoke like
+   * `export:scan-target` rather than a task.
+   */
+  async auditCores(systems: readonly AuditSystem[]): Promise<CoreAuditResult> {
+    const settings = await this.#deps.settings.read();
+    const installDir = await this.#deps.installer.installRoot();
+    const audit = auditCores(await this.#deps.installer.listInstalledCores(), systems);
+    return {
+      audit,
+      ...(installDir === undefined ? {} : { installDir }),
+      source: settings.launch.retroarchSource ?? 'managed',
+      canInstallCores: await this.#deps.installer.canInstallCores(),
     };
   }
 

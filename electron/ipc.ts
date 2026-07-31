@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import type { IpcMainInvokeEvent, OpenDialogOptions, SaveDialogOptions } from 'electron';
+import { existsSync } from 'node:fs';
+import nodePath from 'node:path';
 
 import type {
   AppErrorNotice,
@@ -10,9 +12,10 @@ import type {
   IpcResponse,
 } from '../src/shared/ipc/contract';
 import type { PortableMode } from '../src/shared/app/portable';
+import { canInstallNow } from '../src/shared/app/update';
 import { ipcFail, ipcOk, toIpcError } from '../src/shared/ipc/errors';
 import type { IpcError, IpcResult } from '../src/shared/ipc/errors';
-import { isTaskKind } from '../src/shared/ipc/tasks';
+import { isTaskKind, taskKindLabel } from '../src/shared/ipc/tasks';
 import type { LibraryWriteFs } from '../src/shared/library/fs';
 import { importableExtensions } from '../src/shared/library/import-plan';
 import { findGame } from '../src/shared/library/library-index';
@@ -44,6 +47,7 @@ import type { ThumbnailCache } from './media/thumbnails';
 import type { Logger } from './logger';
 import type { ScrapeStore } from './scrape/scrape-store';
 import type { SettingsStore } from './settings-store';
+import type { Updater } from './update/updater';
 
 /** Typed `ipcMain.handle` — the handler signature is derived from the contract. */
 function handle<C extends IpcChannel>(
@@ -157,6 +161,8 @@ export interface IpcDependencies {
   readonly bios: BiosStore;
   readonly launch: LaunchStore;
   readonly scrape: ScrapeStore;
+  /** The auto-updater, real on an installed build and inert otherwise (§20.1). */
+  readonly updater: Updater;
   readonly thumbnails: ThumbnailCache;
   /** The default thumbnail-cache base folder, when the setting names no other (10.1). */
   readonly userDataPath: string;
@@ -181,6 +187,7 @@ export function registerIpcHandlers({
   bios,
   launch,
   scrape,
+  updater,
   thumbnails,
   userDataPath,
   portable,
@@ -706,6 +713,50 @@ export function registerIpcHandlers({
     return result.canceled || chosen === undefined ? {} : { path: chosen };
   });
 
+  handle(logger, 'launch:choose-retroarch', async (_request, event) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options: OpenDialogOptions = {
+      title: 'Choose your RetroArch executable',
+      buttonLabel: 'Use this install',
+      properties: ['openFile'],
+      // Seeded at the usual places; the app never scans the machine (§21.2).
+      ...(defaultRetroArchDir() === undefined ? {} : { defaultPath: defaultRetroArchDir() }),
+      filters: [
+        { name: 'RetroArch', extensions: ['exe'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    };
+    const result =
+      owner === null
+        ? await dialog.showOpenDialog(options)
+        : await dialog.showOpenDialog(owner, options);
+    const [chosen] = result.filePaths;
+    if (result.canceled || chosen === undefined) {
+      return {};
+    }
+    // Chooses only: the probe reports, and nothing is persisted until the user
+    // confirms with a `launch:configure` of their own (§21.2).
+    return { probe: await launch.probeRetroArch(chosen) };
+  });
+
+  handle(logger, 'launch:audit-cores', async (request) => {
+    if (request === null || typeof request !== 'object' || !Array.isArray(request.systems)) {
+      throw invalidRequest('launch:audit-cores requires a systems array.');
+    }
+    const systems = request.systems
+      .filter(
+        (system): system is { system: string; games?: number } =>
+          system !== null &&
+          typeof system === 'object' &&
+          typeof (system as { system?: unknown }).system === 'string',
+      )
+      .map((system) => ({
+        system: system.system,
+        ...(typeof system.games === 'number' ? { games: system.games } : {}),
+      }));
+    return launch.auditCores(systems);
+  });
+
   handle(logger, 'launch:terminate', (request) => {
     if (request === null || typeof request !== 'object' || typeof request.launchId !== 'string') {
       throw invalidRequest('launch:terminate requires a launchId.');
@@ -862,6 +913,54 @@ export function registerIpcHandlers({
     }
     return scrape.search(request);
   });
+
+  handle(logger, 'update:status', () => updater.state());
+
+  handle(logger, 'update:check', (request) =>
+    updater.check(request !== null && typeof request === 'object' && request.manual === true),
+  );
+
+  handle(logger, 'update:download', () => updater.download());
+
+  handle(logger, 'update:install', () => {
+    // §20.4, wired to the real sources: an install never interrupts work. The
+    // refusal is returned, not thrown — a refusal is a normal outcome here, as it
+    // is for `launch:play` (§11.5).
+    const verdict = canInstallNow(updater.state(), {
+      availability: updater.availability(),
+      tasksRunning: tasks.list().map((task) => taskKindLabel(task.kind)),
+      gamesRunning: launch.listRunning().map((game) => game.basename),
+    });
+    if (!verdict.ok) {
+      logger.info('Refused to install an update', { refusal: verdict.refusal });
+      return { installing: false, refusal: verdict.refusal };
+    }
+    updater.install();
+    return { installing: true };
+  });
+}
+
+/**
+ * Where the exe picker opens: the common RetroArch homes, in the order a user is
+ * likely to have one. The app **never scans** the machine for installs (§21.2) —
+ * this only seeds the dialog, and an install anywhere else is one click away.
+ */
+function defaultRetroArchDir(): string | undefined {
+  const candidates = [
+    process.env['ProgramFiles'],
+    process.env['LOCALAPPDATA'],
+    process.env['ProgramFiles(x86)'],
+  ];
+  for (const base of candidates) {
+    if (base === undefined || base.trim() === '') {
+      continue;
+    }
+    const candidate = nodePath.join(base, 'RetroArch');
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return candidates.find((base) => base !== undefined && base.trim() !== '');
 }
 
 /** True when a request carries the rootPath/system/romPath a scrape needs. */

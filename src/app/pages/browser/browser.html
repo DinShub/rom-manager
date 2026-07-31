@@ -11,6 +11,9 @@
       <span>ROM Manager</span>
     </button>
     <app-about-dialog #about />
+    <!-- §20.6: outside the library block on purpose — the updater has to work on
+         the welcome screen, with no library open. -->
+    <app-update-banner (open)="about.show()" />
 
     @if (hasLibrary()) {
       <span class="browser__root" [title]="library.currentRoot()">

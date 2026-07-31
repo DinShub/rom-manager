@@ -1,5 +1,7 @@
+import type { AuditSystem, CoreAudit } from './core-inventory';
 import type { BiosLaunchGate } from './launch-plan';
-import type { EmulatorKind } from './launch-settings';
+import type { EmulatorKind, RetroArchSource } from './launch-settings';
+import type { RetroArchVerdict } from './retroarch-probe';
 
 /**
  * The launch feature's IPC data shapes (§11.5, tasks 13.8–13.10).
@@ -94,4 +96,51 @@ export interface RunningGame {
 /** Push payload: the set of running games changed (a spawn or an exit). */
 export interface RunningGamesNotice {
   readonly running: readonly RunningGame[];
+}
+
+/** An executable the user picked, verified against the §21.2 facts (task 21.7). */
+export interface RetroArchProbe {
+  readonly exePath: string;
+  /** The exe's own directory — what `retroarchDir` becomes if this is confirmed. */
+  readonly installDir: string;
+  readonly verdict: RetroArchVerdict;
+  /** What `--version` said, when it answered (§21.6). */
+  readonly version?: string;
+  /** How many `*_libretro.dll` files are already there. */
+  readonly installedCores: number;
+}
+
+/**
+ * `launch:choose-retroarch`'s answer. Absent when the picker was cancelled — it
+ * **chooses only**, and persists nothing until the user confirms, exactly like
+ * `library:choose-root` (§21.2).
+ */
+export interface RetroArchProbeResult {
+  readonly probe?: RetroArchProbe;
+}
+
+/** `launch:audit-cores` — the library's systems, with what the index knows. */
+export interface CoreAuditRequest {
+  readonly systems: readonly AuditSystem[];
+}
+
+export interface CoreAuditResult {
+  readonly audit: CoreAudit;
+  /** The install the cores were listed from; absent when none is installed yet. */
+  readonly installDir?: string;
+  /** Whether that install is the app's own or one the user pointed at (§21.2). */
+  readonly source: RetroArchSource;
+  /**
+   * False for a read-only install (§21.4): it launches games perfectly well, it
+   * just cannot receive files — so the picker offers the managed install instead.
+   */
+  readonly canInstallCores: boolean;
+}
+
+/** One picker row's outcome, handed to `library:prepare-launch` (§21.4, task 21.8). */
+export interface CoreInstallChoice {
+  readonly system: string;
+  readonly core: string;
+  /** Replace an existing `.dll` — only ever from an explicit per-row choice (§21.9). */
+  readonly replace?: boolean;
 }

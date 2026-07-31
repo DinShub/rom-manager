@@ -1,4 +1,10 @@
 import {
+  applyUpdatePatch,
+  defaultUpdateSettings,
+  normaliseUpdateSettings,
+} from '../app/update';
+import type { UpdateSettings, UpdateSettingsPatch } from '../app/update';
+import {
   applyLaunchPatch,
   defaultLaunchSettings,
   normaliseLaunchSettings,
@@ -61,6 +67,13 @@ export interface AppSettings {
    * per-system override is a targeted change, not a whole-object replacement.
    */
   readonly launch: LaunchSettings;
+  /**
+   * Auto-update for the installed build (§20.3, task 20.3): the single
+   * automatic-check switch, when it last checked, and a version the user
+   * dismissed. No schema bump — an added block normalises to its defaults on an
+   * older `settings.json`, exactly as `launch` did.
+   */
+  readonly updates: UpdateSettings;
 }
 
 /** The subset of settings the settings UI edits directly (task 10.1). */
@@ -71,6 +84,8 @@ export interface SettingsPatch {
   readonly thumbnailCacheDir?: string;
   /** An empty string clears the override and returns to `<root>/BIOS` (§10.2). */
   readonly biosPath?: string;
+  /** The §20 update block — the automatic-check switch, a dismissed version. */
+  readonly updates?: UpdateSettingsPatch;
 }
 
 export function defaultSettings(): AppSettings {
@@ -81,6 +96,7 @@ export function defaultSettings(): AppSettings {
     gamelistLocation: DEFAULT_GAMELIST_LOCATION,
     scraperRegionChain: [],
     launch: defaultLaunchSettings(),
+    updates: defaultUpdateSettings(),
   };
 }
 
@@ -108,6 +124,7 @@ export function normaliseSettings(value: unknown): AppSettings {
     ...(thumbnailCacheDir === undefined ? {} : { thumbnailCacheDir }),
     ...(biosPath === undefined ? {} : { biosPath }),
     launch: normaliseLaunchSettings(raw['launch']),
+    updates: normaliseUpdateSettings(raw['updates']),
   };
 }
 
@@ -152,6 +169,11 @@ export function applySettingsPatch(settings: AppSettings, patch: SettingsPatch):
       ? {}
       : { thumbnailCacheDir: patch.thumbnailCacheDir }),
     ...(patch.biosPath === undefined ? {} : { biosPath: patch.biosPath }),
+    // The update block is a nested object, so it merges through its own reducer
+    // rather than being replaced wholesale by a partial patch (§20.3).
+    ...(patch.updates === undefined
+      ? {}
+      : { updates: applyUpdatePatch(settings.updates, patch.updates) }),
   });
 }
 

@@ -131,6 +131,20 @@ A **Play** action on any game runs it in an emulator:
   recommended libretro core per system fetched automatically. The app points RetroArch's
   `system_directory` at your library's `BIOS/` folder and **warns before launch** if a
   required BIOS is missing.
+- **Already have RetroArch?** *Settings ▸ Emulators ▸ **Use an existing install…*** takes
+  your own `retroarch.exe`, checks it, reads its `cores/` folder, and offers a core only
+  for the systems it does not already cover — an install with `nestopia` is never handed
+  `mesen`. You pick the core per system (including one your install has that the app's
+  table has never heard of), and it says what it will do before it does it: *"7 systems
+  need a core · 5 downloads · ~180 MB"* — five, not seven, because one core often serves
+  several systems. **Check cores** re-runs that audit whenever your install or your
+  library changes.
+  Three guarantees when it writes into an install you own: **only the `cores/` folder**,
+  **never over an existing core** unless you tick *Replace*, and your `retroarch.cfg`,
+  playlists, saves and thumbnails are **never read or written** — the app has always
+  passed its own settings with `--appendconfig`. A read-only install (the usual
+  `C:\Program Files` case) still launches games; it just says so and offers to put new
+  cores in the app-managed install instead.
 - **Custom emulator:** point at any `.exe` on your machine with a `%ROM%` argument
   template (the ES-DE/LaunchBox convention).
 - A **"Prepare launching"** batch can pre-download RetroArch and every present system's
@@ -179,8 +193,11 @@ own Chromium and Node.
 
    | Build | File | Use it when |
    | --- | --- | --- |
-   | **Installer** | `ROM Manager-<version>-x64-setup.exe` | You want a normal install with a Start-menu entry. Data lives in `%APPDATA%\rom-manager`. |
-   | **Portable** | `ROM Manager-<version>-x64-portable.exe` | You want a single self-contained `.exe` (USB stick, no install). All data lives in a `ROM Manager Data\` folder **beside the exe**. |
+   | **Installer** | `ROM-Manager-<version>-x64-setup.exe` | You want a normal install with a Start-menu entry, and an app that keeps itself up to date. Data lives in `%APPDATA%\rom-manager`. |
+   | **Portable** | `ROM-Manager-<version>-x64-portable.exe` | You want a single self-contained `.exe` (USB stick, no install). All data lives in a `ROM Manager Data\` folder **beside the exe**. |
+
+   (A release also carries `latest.yml` and a `.blockmap` — the update feed the installed
+   build reads. You never download those by hand.)
 
 3. **Installer:** run the `…-setup.exe`. It's a per-user install and lets you choose the
    install directory. **Portable:** just run the `…-portable.exe` — no installation.
@@ -189,8 +206,29 @@ own Chromium and Node.
 > unrecognized app. Choose **More info → Run anyway**. This is expected for unsigned
 > open-source builds.
 
-**Updating:** download the newer release and run it (the installer upgrades in place; for
-portable, replace the exe — your `ROM Manager Data\` folder is untouched).
+### Updating
+
+**Installer build — it updates itself.** The app checks GitHub for a new release shortly
+after it starts and every six hours after that, and tells you in the header when one is
+out. Nothing is downloaded until you press **Download**, and nothing is installed until
+you press **Restart now** — an update never interrupts a running scan, scrape, export or
+game, and says so if you try. If you download one and never restart, it installs the next
+time you close the app. The switch lives in *Settings ▸ Updates*, and dismissing a banner
+means that version never asks again (a newer one will).
+
+What is and is not verified: the download is HTTPS from `github.com` and its **sha512 is
+checked against the feed** before anything runs, so a corrupted or truncated download is
+discarded. The build is **not code-signed**, so there is no Authenticode check — which
+means whoever can publish a release to this repository can ship code to every installed
+copy. That is already true of the manual download above; the updater automates that trust
+rather than widening it.
+
+**Portable build — replace the exe.** The portable exe is deliberately *notify-only*: it
+tells you a release is out and links to it, and never downloads or installs anything.
+Download the new `…-portable.exe` and put it where the old one was; the `ROM Manager Data\`
+folder beside it is untouched. (Running the *installer* from a portable copy would install
+a second, separate app and split your data across two locations, so the app will not do
+it for you.)
 
 **Uninstalling:** use *Apps & features* (installer build) or just delete the exe
 (portable). App data in `%APPDATA%\rom-manager` (or the portable data folder) can be
@@ -271,8 +309,11 @@ Everything lives in one **Settings** dialog:
 - **BIOS folder** — defaults to `<root>/BIOS`, can point anywhere (a BIOS set is often
   shared across libraries).
 - **Emulators** — default kind (managed RetroArch vs custom), the RetroArch folder,
-  per-system overrides, and **Prepare launching** (pre-download everything).
+  **Use an existing install…** / **Check cores** (audit your own RetroArch and fill only
+  its gaps), per-system overrides, and **Prepare launching** (pre-download everything).
 - **Thumbnail cache** — location and a "clear cache" action.
+- **Updates** — the current version, an automatic-check switch, when it last looked, and
+  **Check now** (installer build; the portable build links to Releases instead).
 
 App data locations:
 
@@ -397,8 +438,27 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-The tag drives the version stamped into the artifact filenames. Configure these
-**repository secrets** first (*Settings ▸ Secrets and variables ▸ Actions*):
+The tag drives the version stamped into the artifact filenames.
+
+**Every release must carry three assets** — the workflow uploads all three:
+
+| Asset | Why |
+| --- | --- |
+| `ROM-Manager-<version>-x64-setup.exe` | The thing that gets installed. |
+| `latest.yml` | **The update feed** — version, file name, sha512, size. Without it the installed build has nothing to check, and no copy of the app ever updates. Not optional. |
+| `…-setup.exe.blockmap` | Differential download: a patch update fetches a few MB instead of ~100. Optional — a missing blockmap silently falls back to the full file. |
+
+Artifact names are deliberately **space-free** (`ROM-Manager-…`), because electron-builder
+writes the space-free name into `latest.yml` while GitHub rewrites spaces in uploaded
+asset names — so a name with a space in it makes the updater ask for a file that is not
+there. One name, no transformation to get wrong.
+
+The portable exe is *not* in the feed (`latest.yml` lists the setup only), which is why the
+portable build is notify-only. `--publish never` stays on the electron-builder call: the
+workflow's own release step owns publishing, so electron-builder must not create a
+competing draft beside it.
+
+Configure these **repository secrets** first (*Settings ▸ Secrets and variables ▸ Actions*):
 
 | Secret | Required? | Purpose |
 | --- | --- | --- |
@@ -420,7 +480,7 @@ The tag drives the version stamped into the artifact filenames. Configure these
 | `npm start` | Renderer only, in a browser tab |
 | `npm run build` | Full build: renderer + typecheck + bundle main/preload |
 | `npm run watch` | `ng build --watch` (development configuration) |
-| `npm test` | Unit tests (Vitest, via `ng test`) — **650+ tests** |
+| `npm test` | Unit tests (Vitest, via `ng test`) — **700+ tests** |
 | `npm run typecheck:electron` | Type-check the Electron/main sources |
 | `npm run package` / `:portable` / `:dir` | Package the Windows builds |
 

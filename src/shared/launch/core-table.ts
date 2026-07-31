@@ -134,22 +134,27 @@ export function systemHasManagedCore(system: string): boolean {
 }
 
 /**
- * The core a RetroArch launch of this system should use: the caller's override
- * when it is the recommended core or a listed alternate, otherwise the default.
- * `undefined` when the system has no managed core at all (standalone-preferred).
+ * The core a RetroArch launch of this system should use: **the caller's explicit
+ * override when there is one**, otherwise the table's recommendation.
+ * `undefined` when neither exists — a standalone-preferred system with nothing
+ * configured (§11.3).
+ *
+ * The override used to be accepted only when it was the recommendation or a
+ * listed alternate, and silently replaced by the recommendation otherwise
+ * (§21.5). That was harmless while the only source of an override was a dropdown
+ * built from this table — and wrong the moment the user can pick a core their own
+ * install actually has: they would choose `quicknes`, the setting would store
+ * `quicknes`, and every launch would quietly run `mesen`, or fail because `mesen`
+ * is not installed. The table is a *recommendation*, not an allow-list; the guard
+ * that matters — do not launch with a core that is not there — stays where it
+ * already lives, in the launch path's `isCorePresent` check.
  */
 export function resolveCore(system: string, override?: string): string | undefined {
-  const recommendation = coreRecommendationFor(system);
-  if (recommendation?.core === undefined) {
-    return undefined;
-  }
   const wanted = override?.trim();
   if (wanted !== undefined && wanted !== '') {
-    if (wanted === recommendation.core || (recommendation.alternates ?? []).includes(wanted)) {
-      return wanted;
-    }
+    return wanted;
   }
-  return recommendation.core;
+  return coreRecommendationFor(system)?.core;
 }
 
 /** Every core name a system might download — the default and its alternates. */
