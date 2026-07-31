@@ -52,6 +52,17 @@ export class SavesSync {
   /** Only meaningful once a folder exists — pairing before that shares nothing. */
   readonly canPair = computed(() => this.sync.ready() && this.sync.folder() !== undefined);
 
+  /**
+   * §23.4's checks on the folders being adopted, de-duplicated across the pair —
+   * reported, never fixed, because they belong to whoever set them up.
+   */
+  readonly adoptionProblems = computed(() => {
+    const adoption = this.sync.adoption();
+    return adoption === undefined
+      ? []
+      : [...new Set([...adoption.saves.problems, ...adoption.states.problems])];
+  });
+
   readonly formatFileSize = formatFileSize;
 
   async refresh(): Promise<void> {

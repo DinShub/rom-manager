@@ -1,7 +1,6 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-import { SAVE_FILE_DIRECTORY, SAVE_STATE_DIRECTORY } from '../../src/shared/sync/save-layout';
 import type { SaveKind, SaveListingEntry } from '../../src/shared/sync/save-layout';
 import { isSyncArtefactDirectory, isSyncConflictFile } from '../../src/shared/sync/sync-artefacts';
 import type { ConflictListingEntry } from '../../src/shared/sync/sync-status';
@@ -13,14 +12,20 @@ import type { ConflictListingEntry } from '../../src/shared/sync/sync-status';
  * what any of it means. That split is what lets §23.2's three joins be tested
  * against a hand-written listing instead of a real folder tree.
  *
- * The walk is **two levels** — `file/<Core>/` and `state/<Core>/` — because that
- * is the layout §23.3 pins. A save tree is not a place to recurse: an unsorted
- * install puts files directly in `file/`, which is read as a core folder of `''`
- * and reported honestly rather than hunted for.
+ * The walk is **two levels** — `<saveDir>/<Core>/` and `<stateDir>/<Core>/` —
+ * because that is the layout §23.3 pins. A save tree is not a place to recurse:
+ * an unsorted install puts files directly in the save directory, which is read
+ * as a core folder of `''` and reported honestly rather than hunted for.
+ *
+ * The two directories are passed in rather than derived from one root (task
+ * 27.12). An adopted setup often has them **nowhere near each other** — a user
+ * who configured Syncthing by hand typically shares `…/saves` and `…/states`
+ * separately, which is what RetroArch's own layout produces.
  */
 
 export interface SaveScanResult {
-  readonly root: string;
+  readonly saveDir: string;
+  readonly stateDir: string;
   readonly entries: readonly SaveListingEntry[];
   /** Conflict copies, kept separately — §23.5 surfaces these, §23.9 does not. */
   readonly conflicts: readonly ConflictListingEntry[];
@@ -37,7 +42,7 @@ export interface SaveScanOptions {
 const DEFAULT_MAX_ENTRIES = 20_000;
 
 export async function scanSaves(
-  sharedRoot: string,
+  dirs: { readonly saveDir: string; readonly stateDir: string },
   options: SaveScanOptions = {},
 ): Promise<SaveScanResult> {
   const entries: SaveListingEntry[] = [];
@@ -46,15 +51,14 @@ export async function scanSaves(
   let present = false;
 
   for (const [kind, directory] of [
-    ['save', SAVE_FILE_DIRECTORY],
-    ['state', SAVE_STATE_DIRECTORY],
+    ['save', dirs.saveDir],
+    ['state', dirs.stateDir],
   ] as const) {
-    const root = path.join(sharedRoot, directory);
-    const found = await collect(root, kind, entries, conflicts, limit, options.signal);
+    const found = await collect(directory, kind, entries, conflicts, limit, options.signal);
     present = present || found;
   }
 
-  return { root: sharedRoot, entries, conflicts, present };
+  return { saveDir: dirs.saveDir, stateDir: dirs.stateDir, entries, conflicts, present };
 }
 
 /**

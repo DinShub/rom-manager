@@ -151,6 +151,37 @@ export function systemDirFor(root: string, config?: RetroArchConfig): string | u
   return resolveConfigPath(root, configValue(config, 'system_directory'));
 }
 
+/**
+ * Where this install writes saves and savestates **today** (§23.3, task 27.12),
+ * with the `:` install-root token resolved, or `undefined` when it says nothing.
+ *
+ * This is the number that decides whether save syncing has anything to adopt.
+ * RetroArch's stock Windows config writes `savefile_directory = ":\saves"`, so
+ * an install left alone still has a real answer here — and if the user already
+ * synchronises that folder, moving their saves out of it would be the worst
+ * thing this app could do to them.
+ */
+export function saveDirFor(root: string, config?: RetroArchConfig): string | undefined {
+  return resolveConfigPath(root, configValue(config, 'savefile_directory'));
+}
+
+export function stateDirFor(root: string, config?: RetroArchConfig): string | undefined {
+  return resolveConfigPath(root, configValue(config, 'savestate_directory'));
+}
+
+/**
+ * Whether this install already sorts saves into per-core subfolders — §23.2's
+ * first join, as the user's own config already answers it.
+ *
+ * RetroArch's default is **on**, so an absent key reads as on. Getting this
+ * backwards matters: turning sorting on for an install that had it off would
+ * make every existing flat save invisible, because RetroArch would then look
+ * one directory deeper.
+ */
+export function sortsSavesByCore(config?: RetroArchConfig): boolean {
+  return configValue(config, 'sort_savefiles_enable') !== 'false';
+}
+
 /** True when RetroArch's own BIOS folder is already the one the library uses. */
 export function sameSystemDir(a: string | undefined, b: string | undefined): boolean {
   if (a === undefined || b === undefined) {

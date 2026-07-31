@@ -1,5 +1,5 @@
 import { isAbsolutePath } from '../library/paths';
-import { defaultSharedSavesPath } from './save-layout';
+import { defaultSharedSavesPath, saveDirsFor } from './save-layout';
 
 /**
  * The persisted sync block (§23.14, task 27.3) — `settings.json`'s `sync`.
@@ -23,11 +23,27 @@ export const DEFAULT_SAVES_FOLDER_ID = 'rommanager-saves';
 
 export interface SyncSettings {
   /**
-   * The shared saves folder. Absent means `<library>/Saves` (§23.3) — a
-   * user-visible folder beside the thing it belongs to, never `userData`, which
-   * portable mode relocates and another program must not have to follow.
+   * The shared saves folder, when the app created one: saves land in
+   * `<shared>/file` and states in `<shared>/state`, muOS's own split (§23.4).
+   *
+   * **Absent means the app does not touch save directories at all** — see
+   * {@link resolveSaveDirs}. `<library>/Saves` is what the *setup action*
+   * proposes, not a default that applies to someone who never asked for save
+   * syncing.
    */
   readonly sharedSavesPath?: string;
+  /**
+   * An adopted save folder that is **not** laid out as `<shared>/file` (task
+   * 27.12). A user who set Syncthing up by hand typically has two folders —
+   * `…/saves` and `…/states` — because that is the layout RetroArch produces and
+   * the one the manual described. Adopting theirs is strictly better than asking
+   * them to move: the folder is already shared, already accepted on the device,
+   * and already full of their saves.
+   *
+   * Set as a pair with {@link stateDir}; either alone is ignored.
+   */
+  readonly saveDir?: string;
+  readonly stateDir?: string;
   /** The Syncthing folder id this app created or adopted. */
   readonly folderId?: string;
   /** Device ids the user has paired, newest last. Display only — Syncthing owns the truth. */
@@ -47,8 +63,11 @@ export interface SyncSettings {
 }
 
 export interface SyncSettingsPatch {
-  /** An empty string clears the override and returns to `<library>/Saves`. */
+  /** An empty string clears it, so the app stops overriding save directories. */
   readonly sharedSavesPath?: string;
+  /** Set as a pair; an empty string on either clears both. */
+  readonly saveDir?: string;
+  readonly stateDir?: string;
   readonly folderId?: string;
   readonly deviceIds?: readonly string[];
   readonly syncSavestates?: boolean;
@@ -76,8 +95,14 @@ export function normaliseSyncSettings(value: unknown): SyncSettings {
   const sharedSavesPath = absoluteDirectory(raw['sharedSavesPath']);
   const folderId = folderIdOf(raw['folderId']);
   const manualEndpoint = endpointUrl(raw['manualEndpoint']);
+  // A half-set pair would put saves and states in unrelated places, so both or
+  // neither — a partial write is dropped rather than half-honoured.
+  const saveDir = absoluteDirectory(raw['saveDir']);
+  const stateDir = absoluteDirectory(raw['stateDir']);
+  const adopted = saveDir !== undefined && stateDir !== undefined;
   return {
     ...(sharedSavesPath === undefined ? {} : { sharedSavesPath }),
+    ...(adopted ? { saveDir, stateDir } : {}),
     ...(folderId === undefined ? {} : { folderId }),
     deviceIds: dedupeDeviceIds(raw['deviceIds']),
     // Default-on throughout: only an explicit `false` turns one off, so a
@@ -94,6 +119,8 @@ export function applySyncPatch(settings: SyncSettings, patch: SyncSettingsPatch)
   return normaliseSyncSettings({
     ...settings,
     ...(patch.sharedSavesPath === undefined ? {} : { sharedSavesPath: patch.sharedSavesPath }),
+    ...(patch.saveDir === undefined ? {} : { saveDir: patch.saveDir }),
+    ...(patch.stateDir === undefined ? {} : { stateDir: patch.stateDir }),
     ...(patch.folderId === undefined ? {} : { folderId: patch.folderId }),
     ...(patch.deviceIds === undefined ? {} : { deviceIds: patch.deviceIds }),
     ...(patch.syncSavestates === undefined ? {} : { syncSavestates: patch.syncSavestates }),
@@ -104,15 +131,48 @@ export function applySyncPatch(settings: SyncSettings, patch: SyncSettingsPatch)
 }
 
 /**
- * Where saves actually go for a library: the user's folder if they set one,
- * `<library>/Saves` otherwise.
+ * Where a managed launch should write saves — or **`undefined`, meaning leave
+ * RetroArch's own directories alone** (task 27.12).
  *
- * A user-set path is **absolute and left exactly as typed** — Q17's rule, which
- * matters more here than anywhere else: this path is one half of a folder pair
- * another program is synchronising, so rewriting it behind the user's back
- * would silently re-point a live sync.
+ * That third answer is the important one, and it was missing. Phase 27 as first
+ * built defaulted every library to `<library>/Saves` and pinned the sorting
+ * flags, which quietly moved saves for anyone who had never asked for save
+ * syncing — including, in the worst case, out of a folder they were already
+ * synchronising by hand. RetroArch does not create a `savefile_directory` that
+ * does not exist; it **silently falls back** to its own (verified, task 27.12),
+ * which is why the old default appeared harmless right up until the app started
+ * creating the folder.
+ *
+ * So the override is now a consequence of *configuring* save syncing, never a
+ * default. Two configured shapes, and Q17's rule governs both: a path the user
+ * chose is used exactly as typed, because it is one half of a folder pair
+ * another program is synchronising.
  */
-export function sharedSavesPathFor(settings: SyncSettings, libraryRoot: string): string {
+export function resolveSaveDirs(
+  settings: SyncSettings,
+  _libraryRoot?: string,
+): { readonly saveDir: string; readonly stateDir: string } | undefined {
+  if (settings.saveDir !== undefined && settings.stateDir !== undefined) {
+    // An adopted pair — the user's own two folders, left where they are.
+    return { saveDir: settings.saveDir, stateDir: settings.stateDir };
+  }
+  if (settings.sharedSavesPath !== undefined) {
+    return saveDirsFor(settings.sharedSavesPath);
+  }
+  return undefined;
+}
+
+/** True once save syncing is configured, in either shape. */
+export function isSyncConfigured(settings: SyncSettings): boolean {
+  return resolveSaveDirs(settings) !== undefined;
+}
+
+/**
+ * The folder the **setup action** proposes when there is nothing to adopt:
+ * `<library>/Saves`, beside the thing it belongs to, and travelling with a
+ * library moved to another disk. A proposal, not a default (see above).
+ */
+export function proposedSavesPath(settings: SyncSettings, libraryRoot: string): string {
   return settings.sharedSavesPath ?? defaultSharedSavesPath(libraryRoot);
 }
 
@@ -121,9 +181,14 @@ export function savesFolderId(settings: SyncSettings): string {
   return settings.folderId ?? DEFAULT_SAVES_FOLDER_ID;
 }
 
-/** True when the shared folder is the default rather than something the user chose. */
+/** True when the shared folder is the proposal rather than something the user chose. */
 export function usesDefaultSavesPath(settings: SyncSettings): boolean {
   return settings.sharedSavesPath === undefined;
+}
+
+/** True when the configured folders are ones the app adopted, not ones it made. */
+export function usesAdoptedFolders(settings: SyncSettings): boolean {
+  return settings.saveDir !== undefined && settings.stateDir !== undefined;
 }
 
 function absoluteDirectory(value: unknown): string | undefined {

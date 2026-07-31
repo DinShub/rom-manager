@@ -1,5 +1,4 @@
 import { compareNames } from '../library/paths';
-import { saveDirsFor } from './save-layout';
 import type { SaveKind } from './save-layout';
 
 /**
@@ -38,8 +37,13 @@ export interface SaveMigrationInput {
   readonly legacySaveDir: string;
   /** `userData/retroarch-states`. */
   readonly legacyStateDir: string;
-  /** The shared folder new launches write to (§23.3). */
-  readonly sharedRoot: string;
+  /**
+   * Where new launches write (§23.3) — passed as the two directories rather than
+   * a root, because an adopted setup often has them nowhere near each other
+   * (task 27.12).
+   */
+  readonly saveDir: string;
+  readonly stateDir: string;
   readonly files: readonly LegacySaveFile[];
   /** Paths that already exist under the shared folder, so nothing is clobbered. */
   readonly existing?: readonly string[];
@@ -70,7 +74,6 @@ export interface SaveMigrationPlan {
 
 /** The preview: what would move, what would not, and how much. */
 export function planSaveMigration(input: SaveMigrationInput): SaveMigrationPlan {
-  const dirs = saveDirsFor(input.sharedRoot);
   const taken = new Set((input.existing ?? []).map((path) => normalise(path).toLowerCase()));
   const moves: SaveMigrationMove[] = [];
   const skipped: SaveMigrationSkip[] = [];
@@ -82,7 +85,7 @@ export function planSaveMigration(input: SaveMigrationInput): SaveMigrationPlan 
     }
     const fromRoot = file.kind === 'save' ? input.legacySaveDir : input.legacyStateDir;
     const from = `${normalise(fromRoot)}/${relative}`;
-    const to = `${file.kind === 'save' ? dirs.saveDir : dirs.stateDir}/${relative}`;
+    const to = `${normalise(file.kind === 'save' ? input.saveDir : input.stateDir)}/${relative}`;
     if (taken.has(to.toLowerCase())) {
       skipped.push({ kind: file.kind, from, to, reason: 'already-there' });
       continue;
@@ -108,7 +111,7 @@ export function planSaveMigration(input: SaveMigrationInput): SaveMigrationPlan 
  * nothing else — the file list is the preview's job, and a migration prompt that
  * argues its own case is a prompt people click through.
  */
-export function describeSaveMigration(plan: SaveMigrationPlan, sharedRoot: string): string {
+export function describeSaveMigration(plan: SaveMigrationPlan, destination: string): string {
   if (plan.empty) {
     return 'There are no saves in the old folder to move.';
   }
@@ -124,7 +127,7 @@ export function describeSaveMigration(plan: SaveMigrationPlan, sharedRoot: strin
   const moving =
     parts.length === 0
       ? 'Nothing to move'
-      : `Move ${parts.join(' and ')} into ${sharedRoot}`;
+      : `Move ${parts.join(' and ')} into ${destination}`;
   const kept =
     plan.skipped.length === 0
       ? ''

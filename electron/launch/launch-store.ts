@@ -31,8 +31,7 @@ import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launc
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
 import { OVERRIDE_CONFIG_NAME, RETROARCH_CORES_DIRNAME } from '../../src/shared/launch/retroarch';
 import { buildOverrideConfig } from '../../src/shared/launch/override-config';
-import { saveDirsFor } from '../../src/shared/sync/save-layout';
-import { sharedSavesPathFor } from '../../src/shared/sync/sync-settings';
+import { resolveSaveDirs } from '../../src/shared/sync/sync-settings';
 import type { PreLaunchSaveCheck } from '../../src/shared/sync/sync-status';
 import type { SyncSettings } from '../../src/shared/sync/sync-settings';
 import type { PlayHistoryStore } from './play-history-store';
@@ -550,20 +549,32 @@ export class LaunchStore {
     sync: SyncSettings,
   ): Promise<string> {
     const biosDir = biosDirectoryFor(this.#deps.fs, rootPath, biosPathSetting);
-    const dirs = saveDirsFor(sharedSavesPathFor(sync, rootPath));
-    await Promise.all([
-      this.#ensureSaveDirectory(dirs.saveDir),
-      this.#ensureSaveDirectory(dirs.stateDir),
-    ]);
+    const dirs = resolveSaveDirs(sync, rootPath);
+    if (dirs !== undefined) {
+      // RetroArch will not create a `savefile_directory` that does not exist —
+      // it silently falls back to its own (verified, task 27.12). Creating them
+      // is what makes the override real rather than decorative.
+      await Promise.all([
+        this.#ensureSaveDirectory(dirs.saveDir),
+        this.#ensureSaveDirectory(dirs.stateDir),
+      ]);
+    }
     const configPath = path.join(this.#deps.userDataPath, OVERRIDE_CONFIG_NAME);
     await writeFileAtomic(
       configPath,
       buildOverrideConfig({
         systemDir: biosDir,
-        saveDir: dirs.saveDir,
-        stateDir: dirs.stateDir,
-        // §23.3: pinned, never inherited — the join depends on them.
-        sortByCore: true,
+        ...(dirs === undefined
+          ? {}
+          : {
+              saveDir: dirs.saveDir,
+              stateDir: dirs.stateDir,
+              // §23.3: pinned, never inherited — the join depends on them. Only
+              // ever alongside the directories, because turning sorting on for
+              // an install that had it off would make every existing flat save
+              // invisible: RetroArch would then look one directory deeper.
+              sortByCore: true,
+            }),
       }),
     );
     return configPath;

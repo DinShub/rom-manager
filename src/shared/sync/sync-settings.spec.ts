@@ -3,8 +3,11 @@ import {
   applySyncPatch,
   defaultSyncSettings,
   normaliseSyncSettings,
+  isSyncConfigured,
+  proposedSavesPath,
+  resolveSaveDirs,
   savesFolderId,
-  sharedSavesPathFor,
+  usesAdoptedFolders,
   usesDefaultSavesPath,
 } from './sync-settings';
 
@@ -36,21 +39,64 @@ describe('the sync settings block (§23.14, task 27.3)', () => {
     }
   });
 
-  it('defaults the folder to <library>/Saves and leaves a chosen one exactly as typed', () => {
+  it('overrides nothing until save syncing is actually configured', () => {
+    // The defect this replaced: every library defaulted to <library>/Saves and
+    // pinned the sorting flags, which moved saves for someone who had never
+    // asked for save syncing — in the worst case out of a folder they were
+    // already synchronising by hand.
     const settings = defaultSyncSettings();
-    expect(sharedSavesPathFor(settings, 'D:\\Emulators Stuff')).toBe('D:/Emulators Stuff/Saves');
+    expect(resolveSaveDirs(settings)).toBeUndefined();
+    expect(isSyncConfigured(settings)).toBe(false);
+    // `<library>/Saves` is what the setup action *proposes*, not a default.
+    expect(proposedSavesPath(settings, 'D:\\Emulators Stuff')).toBe('D:/Emulators Stuff/Saves');
     expect(usesDefaultSavesPath(settings)).toBe(true);
+  });
 
-    // Q17's rule matters most here: this path is one half of a folder pair
-    // another program is syncing, so it is never rewritten behind the user.
-    const chosen = applySyncPatch(settings, { sharedSavesPath: 'E:\\Shared\\Saves' });
-    expect(sharedSavesPathFor(chosen, 'D:\\Emulators Stuff')).toBe('E:\\Shared\\Saves');
+  it('splits a created folder into muOS’s file/ and state/', () => {
+    const chosen = applySyncPatch(defaultSyncSettings(), { sharedSavesPath: 'E:\\Shared\\Saves' });
+    expect(resolveSaveDirs(chosen)).toMatchObject({
+      saveDir: 'E:/Shared/Saves/file',
+      stateDir: 'E:/Shared/Saves/state',
+    });
+    expect(isSyncConfigured(chosen)).toBe(true);
     expect(usesDefaultSavesPath(chosen)).toBe(false);
   });
 
-  it('clears the shared folder with an empty string, as every other path setting does', () => {
+  it('keeps an adopted pair exactly where the user already had it', () => {
+    // Q17's rule matters most here: these are halves of folder pairs another
+    // program is synchronising, so they are never rewritten behind the user.
+    const adopted = applySyncPatch(defaultSyncSettings(), {
+      saveDir: 'C:\\RetroArch-Win64\\saves',
+      stateDir: 'C:\\RetroArch-Win64\\states',
+    });
+    expect(resolveSaveDirs(adopted)).toEqual({
+      saveDir: 'C:\\RetroArch-Win64\\saves',
+      stateDir: 'C:\\RetroArch-Win64\\states',
+    });
+    expect(usesAdoptedFolders(adopted)).toBe(true);
+  });
+
+  it('takes an adopted pair as both or neither', () => {
+    // Half a pair would put saves and states in unrelated places.
+    const half = normaliseSyncSettings({ saveDir: 'C:\\only\\saves' });
+    expect(half.saveDir).toBeUndefined();
+    expect(resolveSaveDirs(half)).toBeUndefined();
+  });
+
+  it('prefers an adopted pair over a created folder, when both are somehow set', () => {
+    const both = applySyncPatch(defaultSyncSettings(), {
+      sharedSavesPath: 'E:\\Shared\\Saves',
+      saveDir: 'C:\\RA\\saves',
+      stateDir: 'C:\\RA\\states',
+    });
+    expect(resolveSaveDirs(both)?.saveDir).toBe('C:\\RA\\saves');
+  });
+
+  it('clears the shared folder with an empty string, and stops overriding', () => {
     const chosen = applySyncPatch(defaultSyncSettings(), { sharedSavesPath: 'E:\\Saves' });
-    expect(applySyncPatch(chosen, { sharedSavesPath: '' }).sharedSavesPath).toBeUndefined();
+    const cleared = applySyncPatch(chosen, { sharedSavesPath: '' });
+    expect(cleared.sharedSavesPath).toBeUndefined();
+    expect(resolveSaveDirs(cleared)).toBeUndefined();
   });
 
   it('rejects a folder id that would need escaping in a query string', () => {

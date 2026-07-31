@@ -1,4 +1,5 @@
 import type { CoreMismatch, GameSaves, OrphanSave } from './save-layout';
+import type { AdoptionProposal } from './sync-adopt';
 import type { SaveMigrationPlan } from './save-migration';
 import type { SyncthingFolderConfig } from './syncthing-config';
 import type { SaveConflict, SyncthingPresence, TransferSummary } from './sync-status';
@@ -30,8 +31,20 @@ export interface SyncPeer {
 /** Everything Settings ▸ Saves & sync renders in one answer. */
 export interface SyncStatus {
   readonly presence: SyncthingPresence;
-  /** The shared saves folder in use, whether or not Syncthing knows of it. */
+  /** The save folder in use, whether or not Syncthing knows of it. */
   readonly sharedSavesPath: string;
+  /**
+   * True once save syncing is set up. Until it is, the app does **not** touch
+   * RetroArch's save directories at all (task 27.12) — so this is the difference
+   * between "the app decides where saves go" and "the app is staying out of it".
+   */
+  readonly configured: boolean;
+  /**
+   * A setup Syncthing already has that plainly holds this user's saves (task
+   * 27.12). Present only while unconfigured, and offering it is strictly better
+   * than proposing a new folder: adopting moves nothing and re-pairs nothing.
+   */
+  readonly adoption?: AdoptionProposal;
   readonly folderId: string;
   readonly folder?: SyncthingFolderConfig;
   /** What is wrong with the folder for save syncing — empty when nothing is. */

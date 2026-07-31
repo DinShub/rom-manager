@@ -11,6 +11,8 @@ import {
   coreInfoDirFor,
   coresDirFor,
   parseRetroArchConfig,
+  saveDirFor,
+  stateDirFor,
   systemDirFor,
 } from '../../src/shared/launch/retroarch-config';
 import type { RetroArchConfig } from '../../src/shared/launch/retroarch-config';
@@ -225,6 +227,26 @@ export class RetroArchInstaller {
     }
     const dir = systemDirFor(root, this.#config(root));
     return dir !== undefined && existsSync(dir) ? dir : undefined;
+  }
+
+  /**
+   * Where this install writes saves and savestates today (§23.3, task 27.12) —
+   * `savefile_directory` / `savestate_directory` with the `:` install-root token
+   * resolved, or `undefined` when the config says nothing usable.
+   *
+   * Read-only, like everything else here (§21.7). It is what save syncing needs
+   * before it can offer to adopt a setup the user already has, and what stops
+   * the app re-pointing saves that are already going somewhere sensible.
+   */
+  async configuredSaveDirs(): Promise<{ saveDir: string; stateDir: string } | undefined> {
+    const root = await this.installRoot();
+    if (root === undefined) {
+      return undefined;
+    }
+    const config = this.#config(root);
+    const saveDir = saveDirFor(root, config);
+    const stateDir = stateDirFor(root, config);
+    return saveDir === undefined || stateDir === undefined ? undefined : { saveDir, stateDir };
   }
 
   /**

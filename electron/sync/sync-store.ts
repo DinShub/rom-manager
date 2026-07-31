@@ -13,7 +13,9 @@ import {
   isValidDeviceId,
 } from '../../src/shared/sync/device-id';
 import { joinSavesToLibrary, saveDirsFor } from '../../src/shared/sync/save-layout';
-import type { SaveJoinGame } from '../../src/shared/sync/save-layout';
+import { proposeAdoption } from '../../src/shared/sync/sync-adopt';
+import type { AdoptionProposal } from '../../src/shared/sync/sync-adopt';
+import type { SaveDirPair, SaveJoinGame } from '../../src/shared/sync/save-layout';
 import { describeSaveMigration, planSaveMigration } from '../../src/shared/sync/save-migration';
 import type { SaveMigrationPlan } from '../../src/shared/sync/save-migration';
 import { ignoreLinesOf, ignoreTextOf, mergeIgnoreFile } from '../../src/shared/sync/stignore';
@@ -47,7 +49,12 @@ import {
   findFolderByPath,
 } from '../../src/shared/sync/syncthing-config';
 import type { SyncthingConfig } from '../../src/shared/sync/syncthing-config';
-import { savesFolderId, sharedSavesPathFor } from '../../src/shared/sync/sync-settings';
+import {
+  isSyncConfigured,
+  proposedSavesPath,
+  resolveSaveDirs,
+  savesFolderId,
+} from '../../src/shared/sync/sync-settings';
 import type { SyncSettings } from '../../src/shared/sync/sync-settings';
 import {
   checkOutstandingSaves,
@@ -179,34 +186,38 @@ export class SyncStore {
   /** The whole panel in one call — probe, folder, transfer, peers, migration. */
   async status(rootPath: string): Promise<SyncStatus> {
     const settings = await this.#deps.settings.read();
-    const sharedSavesPath = sharedSavesPathFor(settings.sync, rootPath);
+    const dirs = resolveSaveDirs(settings.sync, rootPath);
+    const sharedSavesPath = dirs?.saveDir ?? proposedSavesPath(settings.sync, rootPath);
+    const configured = isSyncConfigured(settings.sync);
     const folderId = savesFolderId(settings.sync);
     const presence = await this.probe();
-    const migration = await this.#migrationOffer(sharedSavesPath);
+    const migration = dirs === undefined ? undefined : await this.#migrationOffer(dirs);
 
+    const base = {
+      presence,
+      sharedSavesPath,
+      configured,
+      folderId,
+      folderProblems: [] as readonly string[],
+      peers: [] as readonly SyncPeer[],
+      ...(migration === undefined ? {} : { migration }),
+    };
     if (presence.status !== 'ready') {
-      return {
-        presence,
-        sharedSavesPath,
-        folderId,
-        folderProblems: [],
-        peers: [],
-        ...(migration === undefined ? {} : { migration }),
-      };
+      return base;
     }
 
     const config = await this.#config(presence.baseUrl);
+    // Task 27.12: before offering to create anything, ask the inverse question —
+    // does Syncthing already sync the folders this user's saves live in? For a
+    // setup built by hand the answer is usually yes, and adopting it moves
+    // nothing, re-shares nothing, and re-pairs nothing.
+    const adoption = configured ? undefined : await this.#proposeAdoption(config);
     const folder =
-      findFolderByPath(config, sharedSavesPath) ?? findFolderById(config, folderId);
+      (dirs === undefined ? undefined : findFolderByPath(config, dirs.saveDir)) ??
+      findFolderByPath(config, sharedSavesPath) ??
+      findFolderById(config, folderId);
     if (folder === undefined) {
-      return {
-        presence,
-        sharedSavesPath,
-        folderId,
-        folderProblems: [],
-        peers: [],
-        ...(migration === undefined ? {} : { migration }),
-      };
+      return { ...base, ...(adoption === undefined ? {} : { adoption }) };
     }
 
     const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
@@ -237,6 +248,7 @@ export class SyncStore {
     return {
       presence,
       sharedSavesPath,
+      configured,
       folderId: folder.id,
       folder,
       folderProblems: describeFolderProblems(folder),
@@ -270,7 +282,7 @@ export class SyncStore {
    */
   async configureFolder(rootPath: string): Promise<ConfigureFolderResult> {
     const settings = await this.#deps.settings.read();
-    const sharedSavesPath = sharedSavesPathFor(settings.sync, rootPath);
+    const sharedSavesPath = proposedSavesPath(settings.sync, rootPath);
     const wantedId = savesFolderId(settings.sync);
     const presence = await this.probe();
     if (presence.status !== 'ready') {
@@ -291,7 +303,7 @@ export class SyncStore {
     const config = await this.#config(presence.baseUrl);
     const existing = findFolderByPath(config, sharedSavesPath) ?? findFolderById(config, wantedId);
     if (existing !== undefined) {
-      await this.#rememberFolder(existing.id);
+      await this.#rememberFolder(existing.id, sharedSavesPath);
       const problems = describeFolderProblems(existing);
       return {
         ok: true,
@@ -323,7 +335,7 @@ export class SyncStore {
         message: `Syncthing would not create the folder: ${created.error.message}`,
       };
     }
-    await this.#rememberFolder(wantedId);
+    await this.#rememberFolder(wantedId, sharedSavesPath);
     this.#deps.logger.info('Created the Syncthing saves folder', { folderId: wantedId, sharedSavesPath });
     return {
       ok: true,
@@ -341,7 +353,8 @@ export class SyncStore {
    */
   async writeIgnores(rootPath: string): Promise<{ ok: boolean; message: string }> {
     const settings = await this.#deps.settings.read();
-    const sharedSavesPath = sharedSavesPathFor(settings.sync, rootPath);
+    const dirs = resolveSaveDirs(settings.sync, rootPath);
+    const sharedSavesPath = dirs?.saveDir ?? proposedSavesPath(settings.sync, rootPath);
     const folderId = savesFolderId(settings.sync);
     const options = { syncSavestates: settings.sync.syncSavestates };
     const presence = await this.probe();
@@ -426,7 +439,11 @@ export class SyncStore {
     const folderId = savesFolderId(settings.sync);
     const folder =
       findFolderById(config, folderId) ??
-      findFolderByPath(config, sharedSavesPathFor(settings.sync, request.rootPath));
+      findFolderByPath(
+        config,
+        resolveSaveDirs(settings.sync, request.rootPath)?.saveDir ??
+          proposedSavesPath(settings.sync, request.rootPath),
+      );
     if (folder !== undefined) {
       const share = [...new Set([...folder.deviceIds, learned.deviceId])];
       const shared = await client.send(shareFolderRequest(folder.id, share));
@@ -575,9 +592,16 @@ export class SyncStore {
   /** The join §23.9's surfaces read: matched games, orphans, core mismatches. */
   async scanSaves(rootPath: string): Promise<SaveScanResult> {
     const settings = await this.#deps.settings.read();
-    const sharedSavesPath = sharedSavesPathFor(settings.sync, rootPath);
+    // Not configured? Read where RetroArch itself writes, so the details pane
+    // and the maintenance views still show the user's real saves rather than an
+    // empty folder the app has not started using.
+    const dirs =
+      resolveSaveDirs(settings.sync, rootPath) ?? (await this.#retroarchSaveDirs());
+    if (dirs === undefined) {
+      return { matched: [], orphans: [], coreMismatches: [], conflicts: [] };
+    }
     const [listing, index, info] = await Promise.all([
-      scanSaves(sharedSavesPath),
+      scanSaves(dirs),
       this.#deps.indexes.load(rootPath),
       this.#coreInfo(),
     ]);
@@ -592,8 +616,11 @@ export class SyncStore {
    */
   async migrateSaves(rootPath: string): Promise<MigrateSavesResult> {
     const settings = await this.#deps.settings.read();
-    const sharedSavesPath = sharedSavesPathFor(settings.sync, rootPath);
-    const plan = await this.#migrationPlan(sharedSavesPath);
+    const dirs = resolveSaveDirs(settings.sync, rootPath);
+    if (dirs === undefined) {
+      return { moved: 0, skipped: 0, message: 'Save syncing is not set up yet.' };
+    }
+    const plan = await this.#migrationPlan(dirs);
     if (plan.empty) {
       return { moved: 0, skipped: 0, message: 'There was nothing to move.' };
     }
@@ -611,32 +638,32 @@ export class SyncStore {
     return {
       moved,
       skipped: plan.skipped.length,
-      message: `Moved ${moved} file${moved === 1 ? '' : 's'} into ${sharedSavesPath}.${
+      message: `Moved ${moved} file${moved === 1 ? '' : 's'} into ${dirs.saveDir}.${
         plan.skipped.length === 0 ? '' : ` ${plan.skipped.length} were already there and were left alone.`
       }`,
     };
   }
 
   async #migrationOffer(
-    sharedSavesPath: string,
+    dirs: SaveDirPair,
   ): Promise<{ plan: SaveMigrationPlan; summary: string } | undefined> {
-    const plan = await this.#migrationPlan(sharedSavesPath);
-    return plan.empty ? undefined : { plan, summary: describeSaveMigration(plan, sharedSavesPath) };
+    const plan = await this.#migrationPlan(dirs);
+    return plan.empty ? undefined : { plan, summary: describeSaveMigration(plan, dirs.saveDir) };
   }
 
-  async #migrationPlan(sharedSavesPath: string): Promise<SaveMigrationPlan> {
+  async #migrationPlan(dirs: SaveDirPair): Promise<SaveMigrationPlan> {
     const legacySaveDir = path.join(this.#deps.userDataPath, 'retroarch-saves');
     const legacyStateDir = path.join(this.#deps.userDataPath, 'retroarch-states');
     const [saves, states, existing] = await Promise.all([
       listLegacySaves(legacySaveDir),
       listLegacySaves(legacyStateDir),
-      scanSaves(sharedSavesPath),
+      scanSaves(dirs),
     ]);
-    const dirs = saveDirsFor(sharedSavesPath);
     return planSaveMigration({
       legacySaveDir,
       legacyStateDir,
-      sharedRoot: sharedSavesPath,
+      saveDir: dirs.saveDir,
+      stateDir: dirs.stateDir,
       files: [
         ...saves.map((file) => ({ kind: 'save' as const, ...file })),
         ...states.map((file) => ({ kind: 'state' as const, ...file })),
@@ -645,6 +672,110 @@ export class SyncStore {
         `${entry.kind === 'save' ? dirs.saveDir : dirs.stateDir}/${entry.coreFolder === '' ? '' : `${entry.coreFolder}/`}${entry.fileName}`,
       ),
     });
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Adopting a setup the user already has (task 27.12)                      */
+  /* ---------------------------------------------------------------------- */
+
+  /**
+   * Where the user's own RetroArch writes saves today, with the `:` install-root
+   * token resolved — the number every adoption decision turns on.
+   *
+   * `undefined` when there is no install to read, which is a normal answer for
+   * someone who only ever uses a custom emulator.
+   */
+  async #retroarchSaveDirs(): Promise<SaveDirPair | undefined> {
+    return this.#deps.installer?.configuredSaveDirs();
+  }
+
+  /**
+   * The existing setup worth offering, if there is one (task 27.12).
+   *
+   * This is the question Phase 27 forgot to ask. It asked *"does Syncthing have
+   * a folder at the path I chose?"* — and for someone who had already set this
+   * up by hand the answer was no, so the app proposed creating a second folder
+   * beside their working one. Asking it the other way round costs one config
+   * read and turns that user's first impression from "set this up" into "you are
+   * already set up".
+   */
+  async #proposeAdoption(config: SyncthingConfig): Promise<AdoptionProposal | undefined> {
+    const dirs = await this.#retroarchSaveDirs();
+    if (dirs === undefined) {
+      return undefined;
+    }
+    const presence = await this.probe();
+    return proposeAdoption({
+      folders: config.folders,
+      retroarchSaveDir: dirs.saveDir,
+      retroarchStateDir: dirs.stateDir,
+      ...(presence.status === 'ready' && presence.myId !== undefined ? { myId: presence.myId } : {}),
+      problemsFor: describeFolderProblems,
+    });
+  }
+
+  /**
+   * Takes the user's existing folders as the app's own.
+   *
+   * Writes settings and nothing else — no folder is created, no share list is
+   * touched, no device is added. That is the whole point: everything it needs
+   * already exists, and the only thing that changes is that the app now *knows*
+   * where the saves go and will keep writing them there rather than somewhere
+   * of its own choosing.
+   */
+  async adopt(rootPath: string): Promise<ConfigureFolderResult> {
+    const presence = await this.probe();
+    if (presence.status !== 'ready') {
+      return {
+        ok: false,
+        action: 'failed',
+        folderId: '',
+        problems: [],
+        message: 'Syncthing is not reachable, so there is nothing to adopt.',
+      };
+    }
+    const proposal = await this.#proposeAdoption(await this.#config(presence.baseUrl));
+    if (proposal === undefined) {
+      return {
+        ok: false,
+        action: 'failed',
+        folderId: '',
+        problems: [],
+        message: 'Syncthing is not syncing the folders your saves are in.',
+      };
+    }
+
+    await this.#deps.settings.update((current) => ({
+      ...current,
+      sync: {
+        ...current.sync,
+        saveDir: proposal.saves.directory,
+        stateDir: proposal.states.directory,
+        // The save folder's id is the one every §23.5/§23.6 call uses; a
+        // two-folder setup's state folder rides along with the same peers.
+        folderId: proposal.saves.folderId,
+        sharedSavesPath: undefined,
+        deviceIds: [...new Set([...current.sync.deviceIds, ...proposal.pairedDeviceIds])],
+      },
+    }));
+    this.#deps.logger.info('Adopted an existing Syncthing setup', {
+      saveDir: proposal.saves.directory,
+      stateDir: proposal.states.directory,
+      folderId: proposal.saves.folderId,
+      peers: proposal.pairedDeviceIds.length,
+    });
+
+    const problems = [...new Set([...proposal.saves.problems, ...proposal.states.problems])];
+    return {
+      ok: true,
+      action: 'adopted',
+      folderId: proposal.saves.folderId,
+      problems,
+      message:
+        problems.length === 0
+          ? 'Using the folders Syncthing already has. Nothing moved, and the device stays paired.'
+          : 'Using the folders Syncthing already has, exactly as you set them up. Nothing moved.',
+    };
   }
 
   /* ---------------------------------------------------------------------- */
@@ -772,10 +903,22 @@ export class SyncStore {
     return root === undefined ? {} : installer.readCoreInfo(root);
   }
 
-  async #rememberFolder(folderId: string): Promise<void> {
+  /**
+   * Records the folder **and** the path it covers. Both, always: a folder id
+   * with no path leaves `resolveSaveDirs` answering "not configured", so the
+   * override never takes effect — configured-looking and doing nothing.
+   */
+  async #rememberFolder(folderId: string, sharedSavesPath: string): Promise<void> {
     await this.#deps.settings.update((current) => ({
       ...current,
-      sync: { ...current.sync, folderId },
+      sync: {
+        ...current.sync,
+        folderId,
+        sharedSavesPath,
+        // A created folder replaces an adopted pair, not sits beside it.
+        saveDir: undefined,
+        stateDir: undefined,
+      },
     }));
   }
 

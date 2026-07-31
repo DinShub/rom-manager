@@ -67,13 +67,22 @@ const SAVE_SUFFIXES = [
 /** `.state`, `.state1`…`.state9`, and `.state.auto` — muOS writes the last on every exit. */
 const STATE_SUFFIX = /\.state\d*$/i;
 
-export interface SaveDirs {
-  /** The shared folder itself — the one directory Syncthing is pointed at. */
-  readonly root: string;
+/**
+ * The two directories a launch writes to. Split out from {@link SaveDirs}
+ * because an **adopted** setup has no shared root at all (task 27.12): a user
+ * who configured Syncthing by hand typically shares `…/saves` and `…/states`
+ * separately, and those two paths need not be siblings.
+ */
+export interface SaveDirPair {
   /** `savefile_directory` for a managed launch. */
   readonly saveDir: string;
   /** `savestate_directory` for a managed launch. */
   readonly stateDir: string;
+}
+
+export interface SaveDirs extends SaveDirPair {
+  /** The shared folder itself — the one directory Syncthing is pointed at. */
+  readonly root: string;
 }
 
 /**

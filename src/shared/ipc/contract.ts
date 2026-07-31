@@ -481,6 +481,12 @@ export interface IpcContract {
   'sync:status': { request: { rootPath: string }; response: SyncStatus };
   /** Creates the saves folder, or adopts the one already covering that path (§23.4). */
   'sync:configure-folder': { request: { rootPath: string }; response: ConfigureFolderResult };
+  /**
+   * Takes the Syncthing setup the user already has as the app's own (task
+   * 27.12). Writes settings and nothing else: no folder created, no share list
+   * touched, no device added — everything it needs already exists.
+   */
+  'sync:adopt': { request: { rootPath: string }; response: ConfigureFolderResult };
   /** Writes the fenced `.stignore` block, preserving the user's own lines (§23.8). */
   'sync:write-ignores': { request: { rootPath: string }; response: WriteIgnoresResult };
   /** Adds the handheld and shares the folder — PC first, the only order that works (§23.11). */
@@ -575,6 +581,7 @@ export const IPC_CHANNELS = [
   'update:install',
   'sync:status',
   'sync:configure-folder',
+  'sync:adopt',
   'sync:write-ignores',
   'sync:pair',
   'sync:scan-saves',

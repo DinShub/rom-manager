@@ -2,11 +2,19 @@
   <!-- The shared folder. This half is useful with no Syncthing at all: it is
        where managed launches keep saves, which is what the manual points at. -->
   <div class="sync__block">
-    <p class="sync__hint">
-      Managed launches keep save files and savestates here, laid out the way muOS lays them out —
-      <code>file/&lt;Core&gt;/</code> and <code>state/&lt;Core&gt;/</code> — so Syncthing can keep
-      the two devices identical. Point Syncthing at this folder, or let the app do it below.
-    </p>
+    @if (sync.configured()) {
+      <p class="sync__hint">
+        Managed launches write save files and savestates here, sorted by core, so Syncthing can
+        keep them identical to the handheld's.
+      </p>
+    } @else {
+      <p class="sync__hint">
+        Save syncing isn't set up, so the app <strong>leaves your save folders exactly as
+        RetroArch has them</strong> — it isn't moving anything. Set it up below and it will write
+        saves in muOS's layout (<code>&lt;Core&gt;/&lt;game&gt;.srm</code>) so the two devices
+        line up.
+      </p>
+    }
     @if (sync.sharedSavesPath(); as path) {
       <p class="sync__path" [title]="path">{{ path }}</p>
     }
@@ -92,6 +100,52 @@
         </button>
       </div>
 
+      <!-- Task 27.12: Syncthing is already syncing this user's saves. Offering
+           to create a second folder beside a working one is never the better
+           answer, so this replaces the setup action entirely while it applies. -->
+      @if (sync.adoption(); as adoption) {
+        <div class="sync__adopt">
+          <p class="sync__notice">
+            <ng-icon name="lucideCircleCheck" />
+            <span>{{ adoption.summary }}</span>
+          </p>
+          <dl class="sync__pairs">
+            <dt>Saves</dt>
+            <dd>
+              <code>{{ adoption.saves.directory }}</code>
+              <span class="sync__muted">{{ adoption.saves.label }}</span>
+            </dd>
+            @if (!adoption.combined) {
+              <dt>Savestates</dt>
+              <dd>
+                <code>{{ adoption.states.directory }}</code>
+                <span class="sync__muted">{{ adoption.states.label }}</span>
+              </dd>
+            }
+          </dl>
+          @for (problem of adoptionProblems(); track problem) {
+            <p class="sync__warn">
+              <ng-icon name="lucideTriangleAlert" />
+              <span>Worth changing in Syncthing yourself: {{ problem }}.</span>
+            </p>
+          }
+          <div class="sync__row sync__row--wrap">
+            <button hlmBtn size="sm" [disabled]="sync.busy()" (click)="sync.adopt()">
+              <ng-icon name="lucideCircleCheck" />Use these folders
+            </button>
+            <button
+              hlmBtn
+              size="sm"
+              variant="ghost"
+              [disabled]="sync.busy()"
+              (click)="sync.configureFolder()"
+            >
+              Set up a separate folder instead
+            </button>
+          </div>
+        </div>
+      }
+
       <!-- The folder pair (§23.4): sendreceive both ways, versioning on. -->
       @if (sync.folder(); as folder) {
         <p class="sync__hint">
@@ -103,10 +157,10 @@
             <span>This folder was already in Syncthing, so it was left as you set it up: {{ problem }}.</span>
           </p>
         }
-      } @else {
+      } @else if (!sync.adoption()) {
         <p class="sync__hint">
-          Syncthing does not have a folder for this path yet. Creating one sets it to sync
-          <strong>both ways</strong> with <strong>ten old copies kept</strong> — the safety net
+          Syncthing isn't syncing your saves yet. Setting it up creates one folder that syncs
+          <strong>both ways</strong>, keeping <strong>ten old copies</strong> — the safety net
           that matters when the same game was played in two places.
         </p>
         <div class="sync__row">

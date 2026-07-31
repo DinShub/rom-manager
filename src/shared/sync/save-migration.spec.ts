@@ -5,7 +5,10 @@ describe('migrating the saves made before §23.3 (Q31, task 27.3)', () => {
   const base: Omit<SaveMigrationInput, 'files'> = {
     legacySaveDir: 'C:\\Users\\Din\\AppData\\Roaming\\rom-manager\\retroarch-saves',
     legacyStateDir: 'C:\\Users\\Din\\AppData\\Roaming\\rom-manager\\retroarch-states',
-    sharedRoot: 'D:\\Emulators Stuff\\Saves',
+    // The two directories, not a root: an adopted setup has them nowhere near
+    // each other (task 27.12).
+    saveDir: 'D:\\Emulators Stuff\\Saves\\file',
+    stateDir: 'D:\\Emulators Stuff\\Saves\\state',
   };
 
   const file = (over: Partial<LegacySaveFile>): LegacySaveFile => ({
@@ -66,7 +69,7 @@ describe('migrating the saves made before §23.3 (Q31, task 27.3)', () => {
   it('is empty for a fresh install, and says so plainly', () => {
     const plan = planSaveMigration({ ...base, files: [] });
     expect(plan).toMatchObject({ moves: [], skipped: [], bytes: 0, empty: true });
-    expect(describeSaveMigration(plan, base.sharedRoot)).toBe(
+    expect(describeSaveMigration(plan, base.saveDir)).toBe(
       'There are no saves in the old folder to move.',
     );
   });
@@ -77,7 +80,7 @@ describe('migrating the saves made before §23.3 (Q31, task 27.3)', () => {
       files: [file({}), file({ kind: 'state', relativePath: 'mGBA/A.state' }), file({ relativePath: 'mGBA/B.srm' })],
       existing: ['D:/Emulators Stuff/Saves/file/mGBA/B.srm'],
     });
-    const sentence = describeSaveMigration(plan, base.sharedRoot);
+    const sentence = describeSaveMigration(plan, base.saveDir);
     expect(sentence).toContain('1 save file and 1 savestate');
     expect(sentence).toContain('D:\\Emulators Stuff\\Saves');
     expect(sentence).toContain('left alone rather than overwritten');

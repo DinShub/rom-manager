@@ -180,3 +180,44 @@
   padding-left: 1.1rem;
   font-size: 0.75rem;
 }
+
+/**
+ * The adoption offer (task 27.12). Given its own surface because it replaces the
+ * setup action rather than sitting beside it — a user whose saves are already
+ * synced should not have to read past a "create a folder" button to find it.
+ */
+.sync__adopt {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid color-mix(in oklab, var(--primary) 35%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--primary) 7%, transparent);
+}
+
+.sync__pairs {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.75rem;
+  margin: 0;
+  font-size: 0.78rem;
+
+  dt {
+    color: var(--muted-foreground);
+  }
+
+  dd {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin: 0;
+    min-width: 0;
+
+    code {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+}

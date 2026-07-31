@@ -313,11 +313,11 @@ Beat a boss on the PC, pick up the handheld on the train, and your save is on th
 [Syncthing](https://syncthing.net/) fixes that: it keeps a folder on your PC identical to a folder
 on the handheld, continuously, over your own WiFi. No server, no account, no cloud.
 
-**Settings → Saves & sync** does most of this for you: it finds Syncthing, creates the shared
-folder set up the right way, and pairs the handheld from its SD card. What follows is the same
-thing by hand — worth reading anyway, because the one step everyone gets wrong is explained here,
-and because the guide works whether or not you let the app do any of it. About fifteen minutes
-once.
+**Settings → Saves & sync** does most of this for you: it finds Syncthing, sets the shared folder
+up the right way, and pairs the handheld from its SD card. **If you already sync your saves, it
+notices and offers to use the folders you have** rather than making new ones — nothing moves and
+the device stays paired. What follows is the same thing by hand; worth reading anyway, because the
+one step everyone gets wrong is explained here. About fifteen minutes once.
 
 > **Why this is easy on muOS specifically:** muOS ships Syncthing **built in**. There is nothing
 > to install on the handheld — you turn it on in a menu.
@@ -376,18 +376,22 @@ the tray and opens the UI for you. Plain Syncthing is identical — its web UI i
 
 ### 2. Know where the saves are
 
-**Launching through this app already produces muOS's layout.** A managed launch — managed
-RetroArch *or* your own install — is handed the save folders *and* the sorting flags for that one
-run, so it writes:
+**Until you set save syncing up, the app doesn't touch your save folders at all** — launches go
+wherever your RetroArch already puts them. That matters if you've already got a sync working: the
+app won't move your saves out from under it.
+
+Once you do set it up, a managed launch is handed the save folders *and* the sorting flags for
+that one run, so it writes muOS's layout:
 
 ```
 <your library>\Saves\file\mGBA\Golden Sun (USA).srm
 <your library>\Saves\state\mGBA\Golden Sun (USA).state
 ```
 
-`<your library>\Saves` is the folder you'll share below; **Settings → Saves & sync** shows the
-exact path and lets you move it. Nothing is written to your `retroarch.cfg` — the settings are
-passed per launch — so RetroArch on its own keeps using whatever you have set there.
+That's the folder you'd share below. **If Syncthing is already syncing your saves, Saves & sync
+offers to use those folders instead** — the two paths above become whatever you already have, and
+nothing moves. Either way nothing is written to your `retroarch.cfg`; the settings are passed per
+launch, so RetroArch on its own keeps using whatever you have set there.
 
 > **If you also start games from RetroArch itself**, those launches use *its* settings, not the
 > ones above. In **RetroArch → Settings → Saving**, confirm **Sort Saves Into Folders By Core
@@ -430,6 +434,10 @@ folder pair**, and one ID to retype on the handheld.
 | | Folder ID | PC path | Handheld path |
 | --- | --- | --- | --- |
 | Saves | `rommanager-saves` | `<your library>\Saves` | `/run/muos/storage/save` |
+
+**Two folders works just as well**, and is what you'll already have if you set this up before —
+`…\saves` ⟷ `/run/muos/storage/save/file` and `…\states` ⟷ `/run/muos/storage/save/state`. The
+app recognises either arrangement and will adopt yours as it stands.
 
 In the **PC's** Syncthing UI → **Add Folder** — or press **Set up the shared folder** in Saves &
 sync, which fills in exactly this:

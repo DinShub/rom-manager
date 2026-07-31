@@ -65,6 +65,14 @@ export class SyncService {
   readonly peers = computed(() => this.#status()?.peers ?? []);
   /** Q31's offer: saves made before §23.3, with a preview and no automatic move. */
   readonly migration = computed(() => this.#status()?.migration);
+  /**
+   * A Syncthing setup the user already has that holds their saves (task 27.12).
+   * When this is present it is the *only* thing the panel should offer — creating
+   * a second folder beside a working one is never the better answer.
+   */
+  readonly adoption = computed(() => this.#status()?.adoption);
+  /** True once the app is actually deciding where saves go. */
+  readonly configured = computed(() => this.#status()?.configured === true);
 
   /** §23.9's maintenance views. */
   readonly orphanSaves = computed(() => this.#saves()?.orphans ?? []);
@@ -169,6 +177,32 @@ export class SyncService {
       await this.refresh();
     } catch (cause) {
       this.#report('Could not set up the saves folder', cause);
+    } finally {
+      this.#busy.set(false);
+    }
+  }
+
+  /** Takes the user's existing folders as the app's own — nothing moves. */
+  async adopt(): Promise<void> {
+    const rootPath = this.#rootPath();
+    if (rootPath === undefined) {
+      return;
+    }
+    this.#busy.set(true);
+    try {
+      const result = await this.#ipc.invoke('sync:adopt', { rootPath });
+      if (result.ok) {
+        this.#notify.success('Using your existing Syncthing folders', result.message);
+        for (const problem of result.problems) {
+          this.#notify.info('Worth knowing about that folder', problem);
+        }
+      } else {
+        this.#notify.info('Could not use the existing folders', result.message);
+      }
+      await this.refresh();
+      await this.scanSaves();
+    } catch (cause) {
+      this.#report('Could not use the existing folders', cause);
     } finally {
       this.#busy.set(false);
     }

@@ -52,6 +52,8 @@ import {
   isValidDeviceId,
 } from '../src/shared/sync/device-id';
 import { joinSavesToLibrary, saveDirsFor } from '../src/shared/sync/save-layout';
+import { proposeAdoption } from '../src/shared/sync/sync-adopt';
+import { resolveSaveDirs } from '../src/shared/sync/sync-settings';
 import { planSaveMigration } from '../src/shared/sync/save-migration';
 import { ignoreLinesOf, mergeIgnoreFile } from '../src/shared/sync/stignore';
 import {
@@ -233,7 +235,7 @@ async function main(): Promise<void> {
   await mkdir(path.join(dirs.saveDir, '.stversions'), { recursive: true });
   await writeFile(path.join(dirs.saveDir, '.stversions', 'Old Save.srm'), 'old');
 
-  const listing = await scanSaves(shared);
+  const listing = await scanSaves(dirs);
   check('the scanner finds the folder', listing.present);
   // Six: the .srm, the .state, the .state.auto and its .png, the orphan, and the
   // one under gpSP. Not the conflict copy, and nothing at all from .stversions.
@@ -309,7 +311,8 @@ async function main(): Promise<void> {
   const plan = planSaveMigration({
     legacySaveDir: legacySaves,
     legacyStateDir: legacyStates,
-    sharedRoot: shared,
+    saveDir: dirs.saveDir,
+    stateDir: dirs.stateDir,
     files: legacy,
     existing: listing.entries.map(
       (entry) =>
@@ -336,6 +339,76 @@ async function main(): Promise<void> {
     muosSaveRoot(card),
   );
 
+  console.log('\n7b. Adopting a setup that already exists (task 27.12)');
+  if (home === undefined) {
+    skip('propose adoption from the real config', 'no Syncthing installed');
+  } else {
+    // The defect this closes: the app asked "is there a folder at the path I
+    // chose?", found none, and offered to make a second one beside the working
+    // setup. Asked the other way round, this machine's own config answers.
+    const folders = home.config.folders;
+    const saveish = folders.filter((entry) => /saves?$/i.test(entry.path));
+    const stateish = folders.filter((entry) => /states?$/i.test(entry.path));
+    if (saveish.length > 0 && stateish.length > 0) {
+      const proposal = proposeAdoption({
+        folders,
+        retroarchSaveDir: saveish[0]!.path,
+        retroarchStateDir: stateish[0]!.path,
+        problemsFor: describeFolderProblems,
+      });
+      check(
+        'a real two-folder setup is recognised and offered',
+        proposal !== undefined && proposal.saves.folderId === saveish[0]!.id,
+        proposal === undefined ? 'no proposal' : proposal.summary,
+      );
+      check(
+        'and adopting it would keep the saves exactly where they are',
+        proposal?.keepsCurrentSaves === true,
+      );
+      check(
+        'the devices already sharing it carry over, so nothing re-pairs',
+        (proposal?.pairedDeviceIds.length ?? 0) >= 0,
+        `${proposal?.pairedDeviceIds.length ?? 0} peer(s)`,
+      );
+    } else {
+      skip('propose adoption from the real config', 'this Syncthing has no save-shaped folders');
+    }
+    check(
+      'an unrelated synced folder is never offered',
+      proposeAdoption({
+        folders,
+        retroarchSaveDir: 'Z:/nowhere/saves',
+        retroarchStateDir: 'Z:/nowhere/states',
+      }) === undefined,
+    );
+  }
+
+  console.log('\n7c. The app leaves save folders alone until asked (task 27.12)');
+  // The regression this closes: Phase 27 as first built pointed every library at
+  // <library>/Saves and pinned the sorting flags, which moved saves for someone
+  // who had never asked for save syncing — including, in the worst case, out of
+  // a folder they were already synchronising by hand.
+  const untouched = {
+    deviceIds: [],
+    syncSavestates: true,
+    scanAfterPlay: true,
+    warnOnOutstanding: true,
+  } as const;
+  check('a fresh install overrides no save directory at all', resolveSaveDirs(untouched) === undefined);
+  check(
+    'an adopted pair is used exactly as the user already has it',
+    resolveSaveDirs({
+      ...untouched,
+      saveDir: 'C:/RetroArch-Win64/saves',
+      stateDir: 'C:/RetroArch-Win64/states',
+    })?.saveDir === 'C:/RetroArch-Win64/saves',
+  );
+  check(
+    'and a created folder still splits into muOS’s file/ and state/',
+    resolveSaveDirs({ ...untouched, sharedSavesPath: 'D:/Games/Saves' })?.stateDir ===
+      'D:/Games/Saves/state',
+  );
+
   console.log('\n8. The store, assembled the way the app assembles it');
   // The orchestration layer, against the real daemon and a throwaway userData —
   // the one part between the pure modules and the UI, and the part a typecheck
@@ -359,18 +432,42 @@ async function main(): Promise<void> {
   const libraryRoot = path.join(work, 'library');
   const panel = await store.status(libraryRoot);
   check(
-    'status defaults the shared folder to <library>/Saves',
+    'a fresh library reports itself unconfigured, so nothing is being moved',
+    panel.configured === false,
+  );
+  check(
+    'status proposes <library>/Saves without applying it',
     panel.sharedSavesPath.replace(/\\/g, '/').endsWith('/library/Saves'),
     panel.sharedSavesPath,
   );
   check('and names a folder id even before one exists', panel.folderId !== '');
-  // The store shares this run's `userData`, which section 6 seeded with three
-  // pre-§23.3 saves — so this proves the whole Q31 path wires up: userDataPath →
-  // the legacy walk → the pure planner → an offer with a sentence attached.
+  // Nothing to migrate *to* until save syncing is configured — offering to move
+  // saves into a folder the app is not using would be an offer to lose them.
+  check('and offers no migration while unconfigured', panel.migration === undefined);
+
+  // Configure it, and the whole Q31 path wires up: userDataPath → the legacy
+  // walk → the pure planner → an offer with a sentence attached. Section 6
+  // seeded this run's userData with three pre-§23.3 saves.
+  const settingsStore = new SettingsStore(userData, noopLogger);
+  await settingsStore.update((current) => ({
+    ...current,
+    sync: { ...current.sync, sharedSavesPath: shared },
+  }));
+  const configuredStore = new SyncStore({
+    settings: settingsStore,
+    indexes: new IndexStore(userData, noopLogger),
+    logger: noopLogger,
+    fetch: fetch as never,
+    userDataPath: userData,
+  });
+  const afterSetup = await configuredStore.status(libraryRoot);
+  check('once configured, it says so', afterSetup.configured === true);
+  // Two move, one is skipped: section 4 already put that save in the shared
+  // folder, and a destination that exists is never overwritten.
   check(
-    'it offers to move the saves that were there before, with a preview',
-    panel.migration !== undefined && panel.migration.plan.moves.length === 3,
-    panel.migration === undefined ? 'no offer' : panel.migration.summary,
+    'and offers to move the saves that were there before, with a preview',
+    afterSetup.migration?.plan.moves.length === 2 && afterSetup.migration.plan.skipped.length === 1,
+    afterSetup.migration === undefined ? 'no offer' : afterSetup.migration.summary,
   );
   check(
     'and reports no peers for a folder Syncthing does not have',

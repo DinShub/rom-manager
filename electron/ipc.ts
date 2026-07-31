@@ -953,6 +953,8 @@ export function registerIpcHandlers({
     sync.configureFolder(rootOf(request, 'sync:configure-folder')),
   );
 
+  handle(logger, 'sync:adopt', (request) => sync.adopt(rootOf(request, 'sync:adopt')));
+
   handle(logger, 'sync:write-ignores', (request) =>
     sync.writeIgnores(rootOf(request, 'sync:write-ignores')),
   );
