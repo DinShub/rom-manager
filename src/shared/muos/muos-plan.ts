@@ -3,6 +3,9 @@ import type { SystemEntry } from '../library/model';
 import type { MediaType } from '../library/media';
 import type { ExportDocument, ExportFile, ExportPlan, ExportScope } from '../library/export-plan';
 import { planBiosFiles, posix, resolveExportGames } from '../library/export-plan';
+import { MUOS_ARTWORK_TARGETS } from './artwork-scale';
+import { MUOS_DISC_DIRECTORY, groupDiscs } from './multi-disc';
+import type { DiscGroup } from './multi-disc';
 import { normaliseCollections } from '../library/collections';
 import { extensionOf, fileNameOf } from '../library/paths';
 import type { MuosBios, MuosSystem } from './muos-systems';
@@ -69,6 +72,17 @@ export interface MuosExportOptions {
   readonly customCollections?: boolean;
   /** Which slot the card mounts in — only matters with `favourites`. Default SD1. */
   readonly sdSlot?: MuosSdSlot;
+  /**
+   * §22.9 (task 26.1): downscale artwork for the device's panel. Opt-in, and a
+   * ceiling only — an image already smaller than its target is copied untouched.
+   */
+  readonly downscaleArtwork?: boolean;
+  /**
+   * §22.10 (task 26.2): write a `.m3u` for each multi-disc game and move its
+   * discs into a folder the device does not browse, so a two-disc game shows as
+   * one entry. Opt-in, muOS only, and a group of one is never touched.
+   */
+  readonly multiDiscPlaylists?: boolean;
   /** Carry the BIOS the exported systems need to `MUOS/bios/` (§18.6). */
   readonly includeBios?: boolean;
   /** Also carry bad/unknown BIOS files — the explicit override (§10.7). */
@@ -303,6 +317,26 @@ export function planMuosExport(
     const { resolved } = group;
     const catalogue = resolved.system?.catalogue || undefined;
 
+    // §22.10 (task 26.2): which games in this folder are discs of one game.
+    // `discOf` maps a basename to the playlist it belongs to; a game in no group
+    // — which is every game unless the option is on — is untouched.
+    const discGroups =
+      options.multiDiscPlaylists === true
+        ? groupDiscs(
+            group.games.map((game) => ({
+              basename: game.basename,
+              fileName: fileNameOf(game.romPath),
+            })),
+          )
+        : [];
+    const discOf = new Map<string, DiscGroup>();
+    for (const discGroup of discGroups) {
+      for (const disc of discGroup.discs) {
+        discOf.set(disc.basename.toLowerCase(), discGroup);
+      }
+    }
+    const playlistWritten = new Set<string>();
+
     for (const game of group.games) {
       const romFileName = fileNameOf(game.romPath);
       // A FAT32-illegal name would be rejected by the card mid-copy, so skip the
@@ -312,7 +346,21 @@ export function planMuosExport(
         continue;
       }
 
-      const romDestination = posix(MUOS_ROMS_DIRECTORY, resolved.folder, romFileName);
+      // §22.10: a disc lands inside the folder muOS does not browse, and the
+      // `.m3u` beside it becomes the single entry the device shows.
+      const discGroup = discOf.get(game.basename.toLowerCase());
+      const romDestination =
+        discGroup === undefined
+          ? posix(MUOS_ROMS_DIRECTORY, resolved.folder, romFileName)
+          : posix(MUOS_ROMS_DIRECTORY, resolved.folder, MUOS_DISC_DIRECTORY, romFileName);
+      if (discGroup !== undefined && !playlistWritten.has(discGroup.basename.toLowerCase())) {
+        playlistWritten.add(discGroup.basename.toLowerCase());
+        documents.push({
+          kind: 'static',
+          path: posix(MUOS_ROMS_DIRECTORY, resolved.folder, discGroup.playlistFileName),
+          content: discGroup.playlist,
+        });
+      }
       if (claim(romDestination, game.romPath)) {
         files.push({
           from: game.romPath,
@@ -337,19 +385,30 @@ export function planMuosExport(
             skippedVideos++;
             continue;
           }
+          // §22.10: the entry the device shows is the `.m3u`, so its artwork
+          // must be named for the playlist, not for disc 1 (§18.1's exact-case
+          // rename applies to it exactly as it did to the ROM).
+          const artBasename = discGroup?.basename ?? game.basename;
           const destination = posix(
             MUOS_CATALOGUE_DIRECTORY,
             catalogue,
             set,
-            `${game.basename}${extensionOf(source)}`,
+            `${artBasename}${extensionOf(source)}`,
           );
           if (claim(destination, source)) {
+            // §22.9: a ceiling, not a size — the executor decodes the image and
+            // leaves anything already smaller exactly as it is.
+            const maxEdge =
+              options.downscaleArtwork === true && set !== 'video'
+                ? MUOS_ARTWORK_TARGETS[set]
+                : undefined;
             files.push({
               from: source,
               path: destination,
               role: 'media',
               system: game.system,
               mediaType: sourceTypeFor(game, source),
+              ...(maxEdge === undefined || maxEdge <= 0 ? {} : { maxEdge }),
             });
             if (set === 'box') {
               hasBox = true;

@@ -110,6 +110,10 @@ export interface MuosExportPayloadOptions {
   readonly favourites?: boolean;
   /** §22.7 (task 25.3): write each custom collection as a muOS collection too. */
   readonly customCollections?: boolean;
+  /** §22.9 (task 26.1): re-encode artwork down to what a handheld panel shows. */
+  readonly downscaleArtwork?: boolean;
+  /** §22.10 (task 26.2): one `.m3u` entry per multi-disc game. */
+  readonly multiDiscPlaylists?: boolean;
   readonly sdSlot?: MuosSdSlot;
 }
 

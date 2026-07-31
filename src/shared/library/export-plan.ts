@@ -82,6 +82,16 @@ export interface ExportFile {
    * indexed, so this is absent for them, exactly as the plan's `romBytes` is.
    */
   readonly bytes?: number;
+  /**
+   * §22.9 (task 26.1): the longest edge this image is worth keeping on a
+   * handheld. Set only for muOS artwork, and only a *ceiling* — the plan cannot
+   * know the image's real size (the index does not store it), so the executor
+   * decodes it, asks `planImageResize`, and copies the file untouched when it is
+   * already smaller. Anything that fails about the re-encode falls back to the
+   * byte-for-byte copy, so this can change pixels but never whether a file
+   * arrives.
+   */
+  readonly maxEdge?: number;
 }
 
 /**

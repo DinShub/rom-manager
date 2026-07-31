@@ -191,6 +191,30 @@
             </span>
           </label>
 
+          <label class="export__option export__option--inline" for="muos-downscale">
+            <hlm-checkbox
+              inputId="muos-downscale"
+              [ngModel]="downscaleArtwork()"
+              (ngModelChange)="setDownscaleArtwork($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              Downscale artwork <small>fit the handheld's panel — smaller card, faster browsing</small>
+            </span>
+          </label>
+
+          <label class="export__option export__option--inline" for="muos-m3u">
+            <hlm-checkbox
+              inputId="muos-m3u"
+              [ngModel]="multiDiscPlaylists()"
+              (ngModelChange)="setMultiDiscPlaylists($event)"
+              [disabled]="running()"
+            />
+            <span class="export__option-label">
+              Multi-disc playlists <small>a 2-disc game shows as one entry, not two</small>
+            </span>
+          </label>
+
           @if (collections().length > 0) {
             <label class="export__option export__option--inline" for="muos-collections">
               <hlm-checkbox

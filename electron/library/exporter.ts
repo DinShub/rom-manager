@@ -19,6 +19,7 @@ import type { GamelistLocation } from '../../src/shared/library/layout';
 import { samePath } from '../../src/shared/library/paths';
 import { mergeNameJson } from '../../src/shared/muos/muos-plan';
 import { copyFileAtomic, writeFileAtomic } from '../fs-atomic';
+import { resizeImage } from './image-resize';
 import type { Logger } from '../logger';
 import { ZipWriter } from '../zip/zip-writer';
 
@@ -64,6 +65,9 @@ export interface ExportSummary {
   /** Generated side files written — gamelists for ES-DE, `.txt`/`.json`/`.cfg` for muOS. */
   readonly documentsWritten: number;
   readonly bytesWritten: number;
+  /** §22.9 (task 26.1): images re-encoded smaller, and what that saved. */
+  readonly imagesResized?: number;
+  readonly bytesSavedByResize?: number;
 }
 
 /** Runs an export to whichever target the plan names. */
@@ -75,7 +79,7 @@ export async function runExport(
   const summary =
     options.target.kind === 'zip'
       ? await exportToArchive(fs, options, options.target.path)
-      : await exportToFolder(fs, options, options.target.path);
+      : await exportToFolder(fs, options, options.target.path, logger);
 
   logger.info('Export finished', {
     format: options.plan.format,
@@ -86,6 +90,7 @@ export async function runExport(
     filesSkipped: summary.filesSkipped,
     documentsWritten: summary.documentsWritten,
     bytesWritten: summary.bytesWritten,
+    ...(summary.imagesResized === undefined ? {} : { imagesResized: summary.imagesResized }),
   });
   return summary;
 }
@@ -94,6 +99,7 @@ async function exportToFolder(
   fs: LibraryFs,
   options: ExportRunOptions,
   destinationRoot: string,
+  logger?: Logger,
 ): Promise<ExportSummary> {
   const total = options.plan.files.length + options.plan.documents.length;
   let completed = 0;
@@ -101,6 +107,9 @@ async function exportToFolder(
   let filesSkipped = 0;
   let documentsWritten = 0;
   let bytesWritten = 0;
+  // §22.9: how much the downscale actually saved, for the summary line.
+  let imagesResized = 0;
+  let bytesSavedByResize = 0;
 
   const report = (message: string): void => options.onProgress?.({ completed, total, message });
 
@@ -122,9 +131,24 @@ async function exportToFolder(
           // The ROM or media vanished between the scan and now; report, don't fail.
           filesSkipped++;
         } else {
-          await copyFileAtomic(file.from, destination);
-          filesWritten++;
-          bytesWritten += source.size;
+          // §22.9 (task 26.1): artwork the plan marked with a ceiling is
+          // re-encoded smaller — and *only* when that genuinely helps. Anything
+          // at all going wrong falls through to the byte-for-byte copy below,
+          // so a resize can change pixels but never whether a file arrives.
+          const resized =
+            file.maxEdge === undefined
+              ? undefined
+              : await resizeImage(file.from, destination, file.maxEdge, source.size, logger);
+          if (resized !== undefined) {
+            filesWritten++;
+            bytesWritten += resized.bytes;
+            imagesResized++;
+            bytesSavedByResize += resized.sourceBytes - resized.bytes;
+          } else {
+            await copyFileAtomic(file.from, destination);
+            filesWritten++;
+            bytesWritten += source.size;
+          }
         }
       }
     }
@@ -166,7 +190,14 @@ async function exportToFolder(
     report(`Wrote ${documentsWritten} file${documentsWritten === 1 ? '' : 's'}`);
   }
 
-  return { target: options.target, filesWritten, filesSkipped, documentsWritten, bytesWritten };
+  return {
+    target: options.target,
+    filesWritten,
+    filesSkipped,
+    documentsWritten,
+    bytesWritten,
+    ...(imagesResized === 0 ? {} : { imagesResized, bytesSavedByResize }),
+  };
 }
 
 async function exportToArchive(

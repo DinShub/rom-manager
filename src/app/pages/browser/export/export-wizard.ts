@@ -97,6 +97,10 @@ export class ExportWizard {
   readonly favourites = signal(false);
   /** §22.7 (task 25.3): write each custom collection natively on the card too. */
   readonly customCollections = signal(false);
+  /** §22.9 (task 26.1): re-encode artwork down to what the panel can show. */
+  readonly downscaleArtwork = signal(false);
+  /** §22.10 (task 26.2): one `.m3u` entry for a multi-disc game. */
+  readonly multiDiscPlaylists = signal(false);
   readonly sdSlot = signal<MuosSdSlot>('sd1');
 
   /**
@@ -261,6 +265,8 @@ export class ExportWizard {
     displayNames: this.displayNames(),
     favourites: this.favourites(),
     customCollections: this.customCollections(),
+    downscaleArtwork: this.downscaleArtwork(),
+    multiDiscPlaylists: this.multiDiscPlaylists(),
     sdSlot: this.sdSlot(),
     includeBios: this.includeBios(),
   }));
@@ -272,6 +278,8 @@ export class ExportWizard {
     displayNames: this.displayNames(),
     favourites: this.favourites(),
     customCollections: this.customCollections(),
+    downscaleArtwork: this.downscaleArtwork(),
+    multiDiscPlaylists: this.multiDiscPlaylists(),
     sdSlot: this.sdSlot(),
   }));
 
@@ -547,6 +555,18 @@ export class ExportWizard {
   /** §22.7 (task 25.3): also write each custom collection as a muOS collection. */
   setCustomCollections(value: boolean): void {
     this.customCollections.set(value);
+    this.#reset();
+  }
+
+  /** §22.9 (task 26.1): downscale artwork for the device's panel. */
+  setDownscaleArtwork(value: boolean): void {
+    this.downscaleArtwork.set(value);
+    this.#reset();
+  }
+
+  /** §22.10 (task 26.2): one `.m3u` entry per multi-disc game. */
+  setMultiDiscPlaylists(value: boolean): void {
+    this.multiDiscPlaylists.set(value);
     this.#reset();
   }
 

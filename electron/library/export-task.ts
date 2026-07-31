@@ -127,6 +127,8 @@ export function buildExportPlan(
         displayNames: options.muos?.displayNames,
         favourites: options.muos?.favourites,
         customCollections: options.muos?.customCollections,
+        downscaleArtwork: options.muos?.downscaleArtwork,
+        multiDiscPlaylists: options.muos?.multiDiscPlaylists,
         sdSlot: normaliseSlot(options.muos?.sdSlot),
         includeBios,
         includeUnidentifiedBios,
