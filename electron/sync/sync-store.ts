@@ -54,6 +54,7 @@ import {
   proposedSavesPath,
   resolveSaveDirs,
   savesFolderId,
+  usesAdoptedFolders,
 } from '../../src/shared/sync/sync-settings';
 import type { SyncSettings } from '../../src/shared/sync/sync-settings';
 import {
@@ -187,7 +188,11 @@ export class SyncStore {
   async status(rootPath: string): Promise<SyncStatus> {
     const settings = await this.#deps.settings.read();
     const dirs = resolveSaveDirs(settings.sync, rootPath);
-    const sharedSavesPath = dirs?.saveDir ?? proposedSavesPath(settings.sync, rootPath);
+    // Unconfigured, report RetroArch's own directories: the app is not choosing
+    // them, but "where do my saves go?" is the first question this panel is
+    // opened with, and it has the answer.
+    const shown = dirs ?? (await this.#retroarchSaveDirs());
+    const sharedSavesPath = proposedSavesPath(settings.sync, rootPath);
     const configured = isSyncConfigured(settings.sync);
     const folderId = savesFolderId(settings.sync);
     const presence = await this.probe();
@@ -196,7 +201,9 @@ export class SyncStore {
     const base = {
       presence,
       sharedSavesPath,
+      ...(shown === undefined ? {} : { saveDir: shown.saveDir, stateDir: shown.stateDir }),
       configured,
+      adopted: usesAdoptedFolders(settings.sync),
       folderId,
       folderProblems: [] as readonly string[],
       peers: [] as readonly SyncPeer[],
@@ -248,7 +255,9 @@ export class SyncStore {
     return {
       presence,
       sharedSavesPath,
+      ...(shown === undefined ? {} : { saveDir: shown.saveDir, stateDir: shown.stateDir }),
       configured,
+      adopted: usesAdoptedFolders(settings.sync),
       folderId: folder.id,
       folder,
       folderProblems: describeFolderProblems(folder),

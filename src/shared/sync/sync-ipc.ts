@@ -31,8 +31,28 @@ export interface SyncPeer {
 /** Everything Settings ▸ Saves & sync renders in one answer. */
 export interface SyncStatus {
   readonly presence: SyncthingPresence;
-  /** The save folder in use, whether or not Syncthing knows of it. */
+  /**
+   * The folder the app created (or would create) — the root whose `file/` and
+   * `state/` children hold the two kinds. Not the whole story once a pair is
+   * adopted, which is why {@link saveDir} and {@link stateDir} exist.
+   */
   readonly sharedSavesPath: string;
+  /**
+   * Where saves and savestates go **right now**, as two separate directories.
+   *
+   * Two, not one, because saves and savestates are always two directories —
+   * `<shared>/file` and `<shared>/state` for a folder the app made, and two
+   * unrelated paths for an adopted pair. Reporting only the first left the
+   * savestates folder invisible and unchangeable (task 27.13).
+   *
+   * When save syncing is not configured these are RetroArch's **own**
+   * directories, which is informative rather than a promise: the app is not
+   * choosing them, it is telling the user where its launches will land.
+   */
+  readonly saveDir?: string;
+  readonly stateDir?: string;
+  /** True when the two above are folders the user already had, not ones the app made. */
+  readonly adopted: boolean;
   /**
    * True once save syncing is set up. Until it is, the app does **not** touch
    * RetroArch's save directories at all (task 27.12) — so this is the difference

@@ -47,7 +47,6 @@ export class SavesSync {
   readonly savestates = computed(() => this.settings().syncSavestates);
   readonly scanAfterPlay = computed(() => this.settings().scanAfterPlay);
   readonly warnOnOutstanding = computed(() => this.settings().warnOnOutstanding);
-  readonly customFolder = computed(() => this.settings().sharedSavesPath !== undefined);
 
   /** Only meaningful once a folder exists — pairing before that shares nothing. */
   readonly canPair = computed(() => this.sync.ready() && this.sync.folder() !== undefined);
@@ -70,6 +69,11 @@ export class SavesSync {
     await this.sync.scanSaves();
   }
 
+  /**
+   * Picks the folder whose `file/` and `state/` children hold both kinds — the
+   * shape the app creates. Only offered when the app is not using an adopted
+   * pair, where the two directories are independent (task 27.13).
+   */
   async chooseFolder(): Promise<void> {
     const path = await this.sync.chooseDirectory('saves');
     if (path !== undefined) {
@@ -77,9 +81,29 @@ export class SavesSync {
     }
   }
 
-  /** Back to `<library>/Saves`. The folder Syncthing knows about is untouched. */
-  async useDefaultFolder(): Promise<void> {
-    await this.sync.configure({ sharedSavesPath: '' });
+  /**
+   * Re-points one half of an adopted pair.
+   *
+   * The other half is passed through explicitly because the pair is stored as
+   * both-or-neither: sending one alone would drop the settings back to
+   * unconfigured, which looks like the app forgetting where the saves went.
+   */
+  async chooseAdoptedFolder(kind: 'saves' | 'states'): Promise<void> {
+    const chosen = await this.sync.chooseDirectory(kind);
+    if (chosen === undefined) {
+      return;
+    }
+    const saveDir = kind === 'saves' ? chosen : this.sync.saveDir();
+    const stateDir = kind === 'states' ? chosen : this.sync.stateDir();
+    if (saveDir === undefined || stateDir === undefined) {
+      return;
+    }
+    await this.sync.configure({ saveDir, stateDir });
+  }
+
+  /** Stops the app choosing save folders at all — back to RetroArch's own. */
+  async stopOverriding(): Promise<void> {
+    await this.sync.configure({ sharedSavesPath: '', saveDir: '', stateDir: '' });
   }
 
   async toggleSavestates(): Promise<void> {

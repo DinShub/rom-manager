@@ -4,27 +4,55 @@
   <div class="sync__block">
     @if (sync.configured()) {
       <p class="sync__hint">
-        Managed launches write save files and savestates here, sorted by core, so Syncthing can
-        keep them identical to the handheld's.
+        Managed launches write here, sorted into a folder per core, so Syncthing can keep them
+        identical to the handheld's.
       </p>
     } @else {
       <p class="sync__hint">
         Save syncing isn't set up, so the app <strong>leaves your save folders exactly as
-        RetroArch has them</strong> — it isn't moving anything. Set it up below and it will write
-        saves in muOS's layout (<code>&lt;Core&gt;/&lt;game&gt;.srm</code>) so the two devices
-        line up.
+        RetroArch has them</strong> — it isn't moving anything. These are where launches land
+        today; setting it up below makes them match muOS's layout so the two devices line up.
       </p>
     }
-    @if (sync.sharedSavesPath(); as path) {
-      <p class="sync__path" [title]="path">{{ path }}</p>
-    }
-    <div class="sync__row">
-      <button hlmBtn size="sm" variant="outline" (click)="chooseFolder()">
-        <ng-icon name="lucideFolderOpen" />Change folder…
-      </button>
-      @if (customFolder()) {
-        <button hlmBtn size="sm" variant="ghost" (click)="useDefaultFolder()">
-          <ng-icon name="lucideUndo2" />Use default
+    <!-- Two directories, always: saves and savestates are never one folder, and
+         an adopted pair has them in unrelated places (task 27.13). -->
+    <dl class="sync__pairs">
+      <dt>Save files</dt>
+      <dd>
+        @if (sync.saveDir(); as path) {
+          <code [title]="path">{{ path }}</code>
+        } @else {
+          <span class="sync__muted">RetroArch's own folder</span>
+        }
+        @if (sync.adopted()) {
+          <button hlmBtn size="sm" variant="ghost" (click)="chooseAdoptedFolder('saves')">
+            Change…
+          </button>
+        }
+      </dd>
+      <dt>Savestates</dt>
+      <dd>
+        @if (sync.stateDir(); as path) {
+          <code [title]="path">{{ path }}</code>
+        } @else {
+          <span class="sync__muted">RetroArch's own folder</span>
+        }
+        @if (sync.adopted()) {
+          <button hlmBtn size="sm" variant="ghost" (click)="chooseAdoptedFolder('states')">
+            Change…
+          </button>
+        }
+      </dd>
+    </dl>
+    <div class="sync__row sync__row--wrap">
+      @if (sync.configured() && !sync.adopted()) {
+        <button hlmBtn size="sm" variant="outline" (click)="chooseFolder()">
+          <ng-icon name="lucideFolderOpen" />Change folder…
+        </button>
+      }
+      @if (sync.configured()) {
+        <button hlmBtn size="sm" variant="ghost" (click)="stopOverriding()">
+          <ng-icon name="lucideUndo2" />Leave it to RetroArch
         </button>
       }
       <span class="sync__spacer"></span>

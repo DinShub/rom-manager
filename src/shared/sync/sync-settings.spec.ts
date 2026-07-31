@@ -92,6 +92,30 @@ describe('the sync settings block (§23.14, task 27.3)', () => {
     expect(resolveSaveDirs(both)?.saveDir).toBe('C:\\RA\\saves');
   });
 
+  it('re-points one half of a pair without dropping the other', () => {
+    // The pair is both-or-neither, so a patch naming one alone would clear both
+    // — which would look like the app forgetting where the saves went.
+    const adopted = applySyncPatch(defaultSyncSettings(), {
+      saveDir: 'C:\\RA\\saves',
+      stateDir: 'C:\\RA\\states',
+    });
+    const moved = applySyncPatch(adopted, { saveDir: 'D:\\Elsewhere\\saves' });
+    expect(resolveSaveDirs(moved)).toEqual({
+      saveDir: 'D:\\Elsewhere\\saves',
+      stateDir: 'C:\\RA\\states',
+    });
+  });
+
+  it('stops overriding entirely when both halves and the folder are cleared', () => {
+    const adopted = applySyncPatch(defaultSyncSettings(), {
+      saveDir: 'C:\\RA\\saves',
+      stateDir: 'C:\\RA\\states',
+    });
+    const cleared = applySyncPatch(adopted, { saveDir: '', stateDir: '', sharedSavesPath: '' });
+    expect(resolveSaveDirs(cleared)).toBeUndefined();
+    expect(isSyncConfigured(cleared)).toBe(false);
+  });
+
   it('clears the shared folder with an empty string, and stops overriding', () => {
     const chosen = applySyncPatch(defaultSyncSettings(), { sharedSavesPath: 'E:\\Saves' });
     const cleared = applySyncPatch(chosen, { sharedSavesPath: '' });

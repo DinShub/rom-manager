@@ -994,10 +994,16 @@ export function registerIpcHandlers({
   });
 
   handle(logger, 'sync:choose-directory', async (request, event) => {
-    const forCard = request !== null && typeof request === 'object' && request.purpose === 'card';
+    const purpose =
+      request !== null && typeof request === 'object' ? request.purpose : 'saves';
+    const forCard = purpose === 'card';
     const owner = BrowserWindow.fromWebContents(event.sender);
     const options: OpenDialogOptions = {
-      title: forCard ? 'Choose the muOS card' : 'Choose a folder for shared saves',
+      title: forCard
+        ? 'Choose the muOS card'
+        : purpose === 'states'
+          ? 'Choose the folder for savestates'
+          : 'Choose the folder for save files',
       buttonLabel: 'Use this folder',
       properties: ['openDirectory', ...(forCard ? [] : (['createDirectory'] as const))],
     };

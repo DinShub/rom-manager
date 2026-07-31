@@ -497,8 +497,15 @@ export interface IpcContract {
   'sync:migrate-saves': { request: { rootPath: string }; response: MigrateSavesResult };
   /** Applies a change to the §23 settings block — the folder, the three switches. */
   'sync:configure': { request: SyncSettingsPatch; response: AppSettings };
-  /** Native folder picker for the shared saves folder, or a muOS card (§23.12). */
-  'sync:choose-directory': { request: { purpose: 'saves' | 'card' }; response: ChosenPath };
+  /**
+   * Native folder picker for the save folder, the savestate folder, or a muOS
+   * card (§23.12). Savestates get their own purpose because an adopted setup has
+   * the two in unrelated places (task 27.13).
+   */
+  'sync:choose-directory': {
+    request: { purpose: 'saves' | 'states' | 'card' };
+    response: ChosenPath;
+  };
   /**
    * Starts §23.11's `/rest/events` long poll while the panel is open, pushing
    * `sync:changed` when something moves. A **subscription, not a task**: the app

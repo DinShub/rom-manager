@@ -59,6 +59,11 @@ export class SyncService {
     return presence?.status === 'ready' ? presence.myId : undefined;
   });
   readonly sharedSavesPath = computed(() => this.#status()?.sharedSavesPath);
+  /** Where saves and savestates go right now — two directories, always. */
+  readonly saveDir = computed(() => this.#status()?.saveDir);
+  readonly stateDir = computed(() => this.#status()?.stateDir);
+  /** True when those are folders the user already had rather than ones the app made. */
+  readonly adopted = computed(() => this.#status()?.adopted === true);
   readonly folder = computed(() => this.#status()?.folder);
   readonly folderProblems = computed(() => this.#status()?.folderProblems ?? []);
   readonly transfer = computed(() => this.#status()?.transfer);
@@ -296,7 +301,7 @@ export class SyncService {
   }
 
   /** Native folder picker for the shared saves folder, or for a muOS card. */
-  async chooseDirectory(purpose: 'saves' | 'card'): Promise<string | undefined> {
+  async chooseDirectory(purpose: 'saves' | 'states' | 'card'): Promise<string | undefined> {
     if (!this.#ipc.available()) {
       return undefined;
     }

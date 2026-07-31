@@ -33,6 +33,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { existsSync } from 'node:fs';
+
+import { RetroArchInstaller } from '../electron/launch/retroarch-install';
 import { IndexStore } from '../electron/library/index-store';
 import { listLegacySaves, scanSaves } from '../electron/library/save-scanner';
 import { SettingsStore } from '../electron/settings-store';
@@ -415,12 +418,33 @@ async function main(): Promise<void> {
   // cannot prove. Read-only: it probes and reports, and creates no folder.
   const userData = path.join(work, 'userData');
   await mkdir(userData, { recursive: true });
+  // Point the store at whatever real RetroArch this machine has, read-only, so
+  // "where do saves go today?" is answered from a real `retroarch.cfg` — the
+  // exact reading task 27.12's adoption and 27.13's two-directory display rest
+  // on. Absent, the store answers "unknown", which is also correct.
+  const realRetroArch =
+    process.env['ROM_MANAGER_REAL_RETROARCH']?.trim() ||
+    (existsSync('C:/RetroArch-Win64/retroarch.exe') ? 'C:/RetroArch-Win64' : undefined);
+  const storeSettings = new SettingsStore(userData, noopLogger);
+  if (realRetroArch !== undefined) {
+    await storeSettings.update((current) => ({
+      ...current,
+      launch: { ...current.launch, retroarchDir: realRetroArch, retroarchSource: 'external' },
+    }));
+  }
+  const installer = new RetroArchInstaller({
+    fetch: fetch as never,
+    settings: storeSettings,
+    userDataPath: userData,
+    logger: noopLogger,
+  });
   const store = new SyncStore({
-    settings: new SettingsStore(userData, noopLogger),
+    settings: storeSettings,
     indexes: new IndexStore(userData, noopLogger),
     logger: noopLogger,
     fetch: fetch as never,
     userDataPath: userData,
+    installer,
   });
 
   const presence = await store.probe();
@@ -433,8 +457,24 @@ async function main(): Promise<void> {
   const panel = await store.status(libraryRoot);
   check(
     'a fresh library reports itself unconfigured, so nothing is being moved',
-    panel.configured === false,
+    panel.configured === false && panel.adopted === false,
   );
+  // Task 27.13: two directories, always — reporting only the first left the
+  // savestates folder invisible and unchangeable in the panel.
+  if (realRetroArch === undefined) {
+    skip('report where saves go today', 'no real RetroArch on this machine');
+  } else {
+    check(
+      'and still says where saves and savestates go today, separately',
+      panel.saveDir !== undefined && panel.stateDir !== undefined && panel.saveDir !== panel.stateDir,
+      `${panel.saveDir ?? 'unknown'} + ${panel.stateDir ?? 'unknown'}`,
+    );
+    check(
+      "those are RetroArch's own, resolved from its `:` install-root token",
+      panel.saveDir?.toLowerCase().includes('retroarch') === true,
+      panel.saveDir ?? 'unknown',
+    );
+  }
   check(
     'status proposes <library>/Saves without applying it',
     panel.sharedSavesPath.replace(/\\/g, '/').endsWith('/library/Saves'),
@@ -448,20 +488,25 @@ async function main(): Promise<void> {
   // Configure it, and the whole Q31 path wires up: userDataPath → the legacy
   // walk → the pure planner → an offer with a sentence attached. Section 6
   // seeded this run's userData with three pre-§23.3 saves.
-  const settingsStore = new SettingsStore(userData, noopLogger);
-  await settingsStore.update((current) => ({
+  await storeSettings.update((current) => ({
     ...current,
     sync: { ...current.sync, sharedSavesPath: shared },
   }));
   const configuredStore = new SyncStore({
-    settings: settingsStore,
+    settings: storeSettings,
     indexes: new IndexStore(userData, noopLogger),
     logger: noopLogger,
     fetch: fetch as never,
     userDataPath: userData,
+    installer,
   });
   const afterSetup = await configuredStore.status(libraryRoot);
   check('once configured, it says so', afterSetup.configured === true);
+  check(
+    'and reports both directories under the folder it made',
+    afterSetup.saveDir?.endsWith('/file') === true && afterSetup.stateDir?.endsWith('/state') === true,
+    `${afterSetup.saveDir ?? '?'} + ${afterSetup.stateDir ?? '?'}`,
+  );
   // Two move, one is skipped: section 4 already put that save in the shared
   // folder, and a destination that exists is never overwritten.
   check(
