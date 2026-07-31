@@ -12,6 +12,7 @@ import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmDialogImports } from '@spartan-ng/helm/dialog';
 
 import type { BiosCoverage, BiosEntryStatus } from '../../../../shared/bios/bios-coverage';
+import { fileNameOf } from '../../../../shared/library/paths';
 import { describeSystem } from '../../../../shared/library/system-table';
 import { BiosService } from '../../../core/bios/bios.service';
 import { formatFileSize } from '../../../core/library/game-details';
@@ -62,8 +63,22 @@ export class BiosPanel {
   readonly confirming = signal<string | undefined>(undefined);
 
   readonly biosPath = computed(() => this.#bios.inventory()?.biosPath);
+
+  /**
+   * A duplicate's location, relative to the BIOS folder — `psx\scph5501.bin`
+   * or just the file name for the flat copy. The full path is the `title`.
+   */
+  shortPath(path: string): string {
+    const root = this.biosPath();
+    if (root === undefined || !path.toLowerCase().startsWith(root.toLowerCase())) {
+      return fileNameOf(path);
+    }
+    return path.slice(root.length).replace(/^[\/]+/, '');
+  }
   readonly hasInventory = computed(() => this.#bios.inventory() !== undefined);
   readonly unknownFiles = this.#bios.unknownFiles;
+  /** §22.6: the same image in the flat folder and a per-system one. */
+  readonly duplicates = this.#bios.duplicates;
 
   readonly systems = computed<SystemCoverageView[]>(() =>
     this.#bios.coverage().map((coverage) => ({

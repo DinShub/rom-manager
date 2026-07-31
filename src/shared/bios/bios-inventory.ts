@@ -115,6 +115,61 @@ export function identifyInventory(inventory: BiosInventory | undefined): Identif
 }
 
 /**
+ * One BIOS held in more than one place (§22.6, task 24.3).
+ *
+ * Accepting `BIOS/<system>/` beside the flat layout means the same image can
+ * legitimately sit in both. Identity is the content hash, so the app knows they
+ * are one BIOS — and says so. It does **not** delete either: warn, never filter
+ * (§18.2), and which copy an emulator wants is the user's business.
+ */
+export interface DuplicateBios {
+  /** The MD5 they share — the identity (§10.3). */
+  readonly md5: string;
+  /** Every path holding it, in inventory order. */
+  readonly paths: readonly string[];
+  /** The requirement it resolves to, when the table knows it. */
+  readonly requirement?: BiosRequirement;
+}
+
+/**
+ * The same content found at more than one path. Files with no hash cannot be
+ * compared by content and are never reported — a name collision across two
+ * folders is not evidence of anything (§10.3).
+ */
+export function duplicateBiosFiles(
+  identified: readonly IdentifiedBiosFile[],
+): DuplicateBios[] {
+  const byHash = new Map<string, IdentifiedBiosFile[]>();
+  for (const entry of identified) {
+    const md5 = entry.file.md5;
+    if (md5 === undefined) {
+      continue;
+    }
+    const key = md5.toLowerCase();
+    const list = byHash.get(key);
+    if (list === undefined) {
+      byHash.set(key, [entry]);
+    } else {
+      list.push(entry);
+    }
+  }
+  const duplicates: DuplicateBios[] = [];
+  for (const [md5, entries] of byHash) {
+    if (entries.length < 2) {
+      continue;
+    }
+    duplicates.push({
+      md5,
+      paths: entries.map((entry) => entry.file.path),
+      ...(entries.find((entry) => entry.requirement !== undefined)?.requirement === undefined
+        ? {}
+        : { requirement: entries.find((entry) => entry.requirement !== undefined)!.requirement }),
+    });
+  }
+  return duplicates;
+}
+
+/**
  * What a file wearing a known name, whose content matches nothing, actually is
  * (§22.5, task 24.1).
  *

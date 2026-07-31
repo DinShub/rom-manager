@@ -142,6 +142,33 @@
         </section>
       }
 
+      @if (duplicates().length > 0) {
+        <section class="bios__system">
+          <header class="bios__system-head">
+            <span class="bios__system-name">Held in more than one place</span>
+            <span hlmBadge variant="secondary">{{ duplicates().length }}</span>
+          </header>
+          <p class="bios__note bios__note--block">
+            The same image is in both the main folder and a per-system one. That is fine — it is
+            counted once, and nothing is removed on its own.
+          </p>
+          <ul class="bios__entries">
+            @for (duplicate of duplicates(); track duplicate.md5) {
+              <li class="bios__entry">
+                <span class="bios__entry-name">
+                  {{ duplicate.requirement?.filename ?? duplicate.md5 }}
+                </span>
+                <span class="bios__entry-meta">
+                  @for (path of duplicate.paths; track path) {
+                    <span class="bios__note" [title]="path">{{ shortPath(path) }}</span>
+                  }
+                </span>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
       @if (unknownFiles().length > 0) {
         <section class="bios__system">
           <header class="bios__system-head">

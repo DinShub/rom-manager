@@ -1,4 +1,4 @@
-import { filterGamelist, planExport, resolveExportGames } from './export-plan';
+import { filterGamelist, planBiosFiles, planExport, resolveExportGames } from './export-plan';
 import { mergeScan } from './library-index';
 import type { IndexedGame, LibraryIndex } from './library-index';
 import { scanLibrary } from './scanner';
@@ -213,5 +213,57 @@ describe('planExport — BIOS (§10.7, task 12.8)', () => {
     );
     // The corrupt gba_bios.bin now travels, under its on-disk name.
     expect(plan.files.some((file) => file.path === 'BIOS/gba_bios.bin')).toBe(true);
+  });
+});
+
+describe('BIOS subfolders are an input, never an output (§22.6, task 24.4)', () => {
+  const PSX_MD5 = '490f666e1afb15b7362b406ed1cea246';
+
+  async function withSubfolderBios(
+    files: readonly { path: string; md5?: string }[],
+  ): Promise<LibraryIndex> {
+    return {
+      ...(await buildIndex()),
+      bios: {
+        biosPath: `${FIXTURE_ROOT}/BIOS`,
+        scannedAt: '2026-07-31T00:00:00.000Z',
+        files: files.map((file, index) => ({
+          path: file.path,
+          size: 524288,
+          mtimeMs: index + 1,
+          ...(file.md5 === undefined ? {} : { md5: file.md5 }),
+        })),
+      },
+    };
+  }
+
+  it('exports a subfoldered BIOS into a flat BIOS/ folder', async () => {
+    // RetroArch's `system_directory` is one folder (§11.4), so that is what a
+    // package must contain, whatever shape the library keeps locally.
+    const index = await withSubfolderBios([
+      { path: `${FIXTURE_ROOT}/BIOS/psx/scph5501.bin`, md5: PSX_MD5 },
+    ]);
+    const files = planBiosFiles(index, new Set(['psx']), true, { includeBios: true });
+    expect(files).toHaveLength(1);
+    expect(files[0]?.path).toBe('BIOS/scph5501.bin');
+    expect(files[0]?.from).toBe(`${FIXTURE_ROOT}/BIOS/psx/scph5501.bin`);
+  });
+
+  it('exports one copy when the same BIOS is held in both layouts', async () => {
+    const index = await withSubfolderBios([
+      { path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`, md5: PSX_MD5 },
+      { path: `${FIXTURE_ROOT}/BIOS/psx/scph5501.bin`, md5: PSX_MD5 },
+    ]);
+    const files = planBiosFiles(index, new Set(['psx']), true, { includeBios: true });
+    expect(files.map((file) => file.path)).toEqual(['BIOS/scph5501.bin']);
+  });
+
+  it('flattens an unidentified file out of its subfolder too', async () => {
+    const index = await withSubfolderBios([{ path: `${FIXTURE_ROOT}/BIOS/saturn/mystery.bin` }]);
+    const files = planBiosFiles(index, new Set(['saturn']), true, {
+      includeBios: true,
+      includeUnidentifiedBios: true,
+    });
+    expect(files.map((file) => file.path)).toEqual(['BIOS/mystery.bin']);
   });
 });

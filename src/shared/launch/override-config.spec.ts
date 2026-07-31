@@ -1,6 +1,15 @@
 import { buildOverrideConfig, toConfigPath } from './override-config';
 
 describe('override config (§11.4, task 13.5)', () => {
+  it('names the BIOS root, never a per-system subfolder (§22.6, task 24.4)', () => {
+    // §22.6 lets the *library* hold `BIOS/<system>/` folders; RetroArch's
+    // `system_directory` is still one folder, and that is the root. The
+    // subfolder layout is an input the app tolerates, not an output it produces.
+    const cfg = buildOverrideConfig({ systemDir: 'D:\\Emulators Stuff\\BIOS' });
+    expect(cfg).toContain('system_directory = "D:/Emulators Stuff/BIOS"');
+    expect(cfg).not.toMatch(/system_directory = "[^"]*\/(psx|snes|dreamcast)"/);
+  });
+
   it('points system_directory at the library BIOS folder', () => {
     const cfg = buildOverrideConfig({ systemDir: 'D:\\Emulators Stuff\\BIOS' });
     expect(cfg).toContain('system_directory = "D:/Emulators Stuff/BIOS"');

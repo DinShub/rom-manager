@@ -104,7 +104,15 @@ export class BiosStore {
     return { biosPath, inventory, summary };
   }
 
-  /** Walks the (flat, §10.2) BIOS folder, hashing what a table entry could match. */
+  /**
+   * Walks the BIOS folder, hashing what a table entry could match.
+   *
+   * Flat (§10.2) **and** one level of `BIOS/<system>/` subfolders (§22.6, task
+   * 24.3): both layouts are read, neither is imposed, and no file is ever moved
+   * between them. Identity stays the content hash, so the same image found in
+   * both places is one BIOS in two locations — reported by `duplicateBiosFiles`,
+   * never deleted. One level only: a BIOS folder is not a place to recurse.
+   */
   async #build(
     biosPath: string,
     previous: BiosInventory | undefined,
@@ -116,6 +124,19 @@ export class BiosStore {
       .filter((entry) => isFileLike(entry.kind))
       .map((entry) => entry.name)
       .sort(compareNames);
+    // Subfolders come after the flat files, each folder's contents in name
+    // order, so the inventory reads the way the folder looks.
+    const subfolders = entries
+      .filter((entry) => entry.kind === 'directory')
+      .map((entry) => entry.name)
+      .sort(compareNames);
+    for (const folder of subfolders) {
+      const dir = this.#fs.join(biosPath, folder);
+      const inner = await this.#fs.readDirectory(dir).catch(() => []);
+      for (const entry of inner.filter((child) => isFileLike(child.kind)).sort((a, b) => compareNames(a.name, b.name))) {
+        names.push(this.#fs.join(folder, entry.name));
+      }
+    }
 
     const files: BiosFile[] = [];
     let hashed = 0;
@@ -129,8 +150,11 @@ export class BiosStore {
         continue;
       }
 
+      // A name may now carry its subfolder (`psx/scph5501.bin`); the table and
+      // every message want the file name alone.
+      const fileName = fileNameOf(name);
       let md5: string | undefined;
-      if (biosFileNeedsHash(name, info.size)) {
+      if (biosFileNeedsHash(fileName, info.size)) {
         const prior = cached.get(pathKey(full));
         if (prior?.md5 !== undefined && prior.size === info.size && prior.mtimeMs === info.mtimeMs) {
           md5 = prior.md5; // unchanged since last scan — reuse the hash (§5.5)
@@ -142,7 +166,7 @@ export class BiosStore {
               options.onProgress?.({
                 completed: done,
                 total: names.length,
-                message: `Hashing ${name} (${percent(bytes, total)})`,
+                message: `Hashing ${fileName} (${percent(bytes, total)})`,
               }),
           });
           hashed += 1;
@@ -151,7 +175,7 @@ export class BiosStore {
 
       files.push({ path: full, size: info.size, mtimeMs: info.mtimeMs, ...(md5 === undefined ? {} : { md5 }) });
       done += 1;
-      options.onProgress?.({ completed: done, total: names.length, message: name });
+      options.onProgress?.({ completed: done, total: names.length, message: fileName });
     }
 
     return { files, hashed, reused };
@@ -200,7 +224,10 @@ export class BiosStore {
       throw fail('invalid-request', `${fileNameOf(path)} is not a misnamed BIOS file.`);
     }
 
-    const destination = this.#fs.join(biosPath, identified.requirement.filename);
+    // §22.6 (task 24.3): the copy lands beside the original, whether that is the
+    // flat folder or a `BIOS/<system>/` one. Fixing a name is not a licence to
+    // relocate somebody's file.
+    const destination = this.#fs.join(directoryOf(path), identified.requirement.filename);
     await copyFileAtomic(path, destination);
     // Copy-and-keep by default (§16.7 leans this way); the caller may ask for the
     // original to be removed, but never the file we just wrote.
@@ -261,10 +288,18 @@ export class BiosStore {
   }
 
   /** A BIOS write may only touch the (flat) BIOS folder, never anywhere else. */
+  /**
+   * Writes stay inside the BIOS folder — now flat **or** one level down (§22.6),
+   * since that is exactly what the scan accepts. Deliberately still one level:
+   * `directoryOf(directoryOf(path))` is as far as this reaches, so a path that
+   * climbs out (or burrows deeper) is refused as it always was.
+   */
   #guardInside(biosPath: string, path: string): void {
-    if (!samePath(directoryOf(path), biosPath)) {
-      throw fail('invalid-request', 'That file is not inside the BIOS folder.');
+    const parent = directoryOf(path);
+    if (samePath(parent, biosPath) || samePath(directoryOf(parent), biosPath)) {
+      return;
     }
+    throw fail('invalid-request', 'That file is not inside the BIOS folder.');
   }
 
   async #patch(rootPath: string, inventory: BiosInventory): Promise<void> {

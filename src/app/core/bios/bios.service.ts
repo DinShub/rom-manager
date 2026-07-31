@@ -1,7 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 
 import { deriveBiosCoverage, unsatisfiedBiosSystemCount } from '../../../shared/bios/bios-coverage';
-import { identifyInventory } from '../../../shared/bios/bios-inventory';
+import { duplicateBiosFiles, identifyInventory } from '../../../shared/bios/bios-inventory';
 import type { BiosChangeResult, BiosImportResult } from '../../../shared/ipc/contract';
 import { IpcCallError } from '../../../shared/ipc/errors';
 import { samePath } from '../../../shared/library/paths';
@@ -38,6 +38,13 @@ export class BiosService {
   readonly coverage = computed(() => deriveBiosCoverage(this.#store.bios()));
   /** Files matching no known BIOS — the "unknown files" section (§10.6). */
   readonly unknownFiles = computed(() => this.files().filter((file) => file.state === 'unknown'));
+
+  /**
+   * The same BIOS held in more than one place (§22.6) — normal once
+   * `BIOS/<system>/` folders are accepted beside the flat layout. Reported so
+   * the user knows, never resolved for them: warn, never filter.
+   */
+  readonly duplicates = computed(() => duplicateBiosFiles(this.files()));
   /** Systems whose required BIOS are unsatisfied — the header badge count (§10.6). */
   readonly unsatisfiedCount = computed(() => unsatisfiedBiosSystemCount(this.coverage()));
 
