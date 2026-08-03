@@ -1,5 +1,7 @@
 import {
   MUOS_ARTWORK_TARGETS,
+  MUOS_PANEL_TARGETS,
+  artworkTargetsFor,
   describeArtworkSaving,
   planArtworkResize,
   planImageResize,
@@ -61,6 +63,45 @@ describe('downscaling artwork for a handheld (§22.9, task 26.1)', () => {
       width: MUOS_ARTWORK_TARGETS.splash,
       height: MUOS_ARTWORK_TARGETS.splash,
     });
+  });
+
+  it('never targets more pixels than the panel that shows the image', () => {
+    // The whole point of the option: artwork that overflows the device screen.
+    // Every target must fit the panel's own longest edge.
+    for (const [panel, longestEdge] of [
+      ['sd', 640],
+      ['hd', 1280],
+    ] as const) {
+      for (const [kind, target] of Object.entries(artworkTargetsFor(panel))) {
+        expect(target, `${panel}/${kind}`).toBeLessThanOrEqual(longestEdge);
+      }
+    }
+  });
+
+  it('gives a bigger panel bigger targets, kind for kind', () => {
+    const sd = artworkTargetsFor('sd');
+    const hd = artworkTargetsFor('hd');
+    for (const kind of ['box', 'preview', 'splash', 'grid'] as const) {
+      expect(hd[kind], kind).toBeGreaterThan(sd[kind]);
+    }
+    // Video is never re-encoded, whatever the panel.
+    expect(sd.video).toBe(0);
+    expect(hd.video).toBe(0);
+  });
+
+  it('defaults to the smaller panel — too small beats overflowing the screen', () => {
+    expect(artworkTargetsFor()).toEqual(MUOS_PANEL_TARGETS.sd);
+    expect(MUOS_ARTWORK_TARGETS).toEqual(MUOS_PANEL_TARGETS.sd);
+    // An unknown value from an older payload falls back rather than throwing.
+    expect(artworkTargetsFor('720p' as never)).toEqual(MUOS_PANEL_TARGETS.sd);
+  });
+
+  it('resizes against the chosen panel, not a fixed table', () => {
+    const size = { width: 1200, height: 1600 };
+    const sd = planArtworkResize('box', size, artworkTargetsFor('sd'));
+    const hd = planArtworkResize('box', size, artworkTargetsFor('hd'));
+    expect(sd?.height).toBe(MUOS_PANEL_TARGETS.sd.box);
+    expect(hd?.height).toBe(MUOS_PANEL_TARGETS.hd.box);
   });
 
   it('reports a saving only when there was one', () => {

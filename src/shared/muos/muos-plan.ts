@@ -3,7 +3,8 @@ import type { SystemEntry } from '../library/model';
 import type { MediaType } from '../library/media';
 import type { ExportDocument, ExportFile, ExportPlan, ExportScope } from '../library/export-plan';
 import { planBiosFiles, posix, resolveExportGames } from '../library/export-plan';
-import { MUOS_ARTWORK_TARGETS } from './artwork-scale';
+import { artworkTargetsFor } from './artwork-scale';
+import type { MuosPanel } from './artwork-scale';
 import { MUOS_DISC_DIRECTORY, groupDiscs } from './multi-disc';
 import type { DiscGroup } from './multi-disc';
 import { normaliseCollections } from '../library/collections';
@@ -73,10 +74,15 @@ export interface MuosExportOptions {
   /** Which slot the card mounts in — only matters with `favourites`. Default SD1. */
   readonly sdSlot?: MuosSdSlot;
   /**
-   * §22.9 (task 26.1): downscale artwork for the device's panel. Opt-in, and a
-   * ceiling only — an image already smaller than its target is copied untouched.
+   * §22.9 (task 26.1): downscale artwork for the device's panel. A ceiling
+   * only — an image already smaller than its target is copied untouched.
    */
   readonly downscaleArtwork?: boolean;
+  /**
+   * Which panel the downscale fits — the targets are only meaningful against a
+   * screen size, and muOS spans 640×480 to 720p. Defaults to the smaller one.
+   */
+  readonly artworkPanel?: MuosPanel;
   /**
    * §22.10 (task 26.2): write a `.m3u` for each multi-disc game and move its
    * discs into a folder the device does not browse, so a two-disc game shows as
@@ -244,6 +250,7 @@ export function planMuosExport(
   options: MuosExportOptions = {},
 ): ExportPlan {
   const artwork = new Set(options.artwork ?? DEFAULT_MUOS_ARTWORK);
+  const artworkTargets = artworkTargetsFor(options.artworkPanel);
   const withDescriptions = options.descriptions !== false;
   const withDisplayNames = options.displayNames !== false;
   const withFavourites = options.favourites === true;
@@ -400,7 +407,7 @@ export function planMuosExport(
             // leaves anything already smaller exactly as it is.
             const maxEdge =
               options.downscaleArtwork === true && set !== 'video'
-                ? MUOS_ARTWORK_TARGETS[set]
+                ? artworkTargets[set]
                 : undefined;
             files.push({
               from: source,

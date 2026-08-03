@@ -16,7 +16,11 @@
     [closeOnOutsidePointerEvents]="!running()"
     [disableClose]="running()"
   >
-    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[40rem]" [showCloseButton]="!running()">
+    <hlm-dialog-content
+      *hlmDialogPortal
+      class="sm:!max-w-[40rem] max-h-[85vh] overflow-y-auto export__dialog"
+      [showCloseButton]="!running()"
+    >
       <hlm-dialog-header>
         <h2 hlmDialogTitle>Export library</h2>
       </hlm-dialog-header>
@@ -32,7 +36,7 @@
             [disabled]="running()"
           >
             <hlm-select-trigger class="w-full">
-              <hlm-select-value />
+              <span class="export__select-label">{{ formatLabel() }}</span>
             </hlm-select-trigger>
             <hlm-select-content *hlmSelectPortal>
               @for (option of formatOptions; track option.value) {
@@ -50,7 +54,7 @@
             [disabled]="running()"
           >
             <hlm-select-trigger class="w-full">
-              <hlm-select-value />
+              <span class="export__select-label">{{ scopeLabel() }}</span>
             </hlm-select-trigger>
             <hlm-select-content *hlmSelectPortal>
               @for (option of scopeOptions(); track option.value) {
@@ -71,7 +75,7 @@
               [disabled]="running()"
             >
               <hlm-select-trigger class="w-full">
-                <hlm-select-value />
+                <span class="export__select-label">{{ collectionLabel() }}</span>
               </hlm-select-trigger>
               <hlm-select-content *hlmSelectPortal>
                 @for (collection of collections(); track collection.key) {
@@ -86,6 +90,59 @@
         }
       </section>
 
+      <!-- Which systems, when systems are the scope — any number of them -->
+      @if (scopeKind() === 'systems') {
+        <section class="export__section">
+          <div class="export__picker-head">
+            <h4 class="export__heading">Systems to export</h4>
+            <span class="export__picker-actions">
+              <button
+                hlmBtn
+                size="sm"
+                variant="link"
+                [disabled]="running()"
+                (click)="pickAllSystems()"
+              >
+                All
+              </button>
+              <button
+                hlmBtn
+                size="sm"
+                variant="link"
+                [disabled]="running()"
+                (click)="pickNoSystems()"
+              >
+                None
+              </button>
+            </span>
+          </div>
+          <div class="export__systems-picker">
+            @for (system of systems(); track system.key) {
+              <label class="export__option export__option--inline" [attr.for]="'sys-' + system.key">
+                <hlm-checkbox
+                  [inputId]="'sys-' + system.key"
+                  [ngModel]="isSystemPicked(system.key)"
+                  (ngModelChange)="toggleSystem(system.key, $event)"
+                  [disabled]="running()"
+                />
+                <span class="export__option-label">
+                  {{ system.displayName }}
+                  <small
+                    >{{ system.key }} · {{ system.gameCount }}
+                    {{ system.gameCount === 1 ? 'game' : 'games' }}</small
+                  >
+                </span>
+              </label>
+            }
+          </div>
+          @if (pickedSystems().size === 0) {
+            <p class="export__warn export__warn--muted">
+              <ng-icon name="lucideInfo" /> Tick at least one system.
+            </p>
+          }
+        </section>
+      }
+
       <!-- Target (tasks 9.4–9.5; §19 adds sync) -->
       <section class="export__section">
         <label class="export__field">
@@ -97,7 +154,7 @@
             [disabled]="running()"
           >
             <hlm-select-trigger class="w-full">
-              <hlm-select-value />
+              <span class="export__select-label">{{ targetLabel() }}</span>
             </hlm-select-trigger>
             <hlm-select-content *hlmSelectPortal>
               @for (option of targetOptions; track option.value) {
@@ -199,9 +256,35 @@
               [disabled]="running()"
             />
             <span class="export__option-label">
-              Downscale artwork <small>fit the handheld's panel — smaller card, faster browsing</small>
+              Downscale artwork
+              <small>fit the handheld's panel — smaller card, faster browsing</small>
             </span>
           </label>
+
+          @if (downscaleArtwork()) {
+            <label class="export__field export__field--nested">
+              <span class="export__field-label">Fit artwork to</span>
+              <hlm-select
+                class="export__select"
+                [ngModel]="artworkPanel()"
+                (ngModelChange)="setArtworkPanel($event)"
+                [disabled]="running()"
+              >
+                <hlm-select-trigger class="w-full">
+                  <span class="export__select-label">{{ panelLabel() }}</span>
+                </hlm-select-trigger>
+                <hlm-select-content *hlmSelectPortal>
+                  @for (option of panelOptions; track option.value) {
+                    <hlm-select-item [value]="option.value">{{ option.label }}</hlm-select-item>
+                  }
+                </hlm-select-content>
+              </hlm-select>
+              <small class="export__field-hint">
+                A ceiling, never an upscale — art already smaller than the panel is copied
+                untouched.
+              </small>
+            </label>
+          }
 
           <label class="export__option export__option--inline" for="muos-m3u">
             <hlm-checkbox
@@ -240,7 +323,7 @@
                 [disabled]="running()"
               >
                 <hlm-select-trigger class="w-full">
-                  <hlm-select-value />
+                  <span class="export__select-label">{{ sdSlotLabel() }}</span>
                 </hlm-select-trigger>
                 <hlm-select-content *hlmSelectPortal>
                   @for (option of sdSlotOptions; track option.value) {

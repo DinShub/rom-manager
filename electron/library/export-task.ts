@@ -18,6 +18,7 @@ import type {
 import { applyTargetProfile, resolveTargetProfile } from '../../src/shared/library/target-scan';
 import { planMuosExport } from '../../src/shared/muos/muos-plan';
 import type { MuosArtwork, MuosSdSlot } from '../../src/shared/muos/muos-plan';
+import type { MuosPanel } from '../../src/shared/muos/artwork-scale';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import type { LibraryIndex } from '../../src/shared/library/library-index';
 import type { TaskContext, TaskRunner } from '../../src/shared/tasks/task-manager';
@@ -128,6 +129,7 @@ export function buildExportPlan(
         favourites: options.muos?.favourites,
         customCollections: options.muos?.customCollections,
         downscaleArtwork: options.muos?.downscaleArtwork,
+        artworkPanel: normalisePanel(options.muos?.artworkPanel),
         multiDiscPlaylists: options.muos?.multiDiscPlaylists,
         sdSlot: normaliseSlot(options.muos?.sdSlot),
         includeBios,
@@ -178,6 +180,10 @@ function normaliseArtwork(value: unknown): readonly MuosArtwork[] | undefined {
 
 function normaliseSlot(value: unknown): MuosSdSlot | undefined {
   return value === 'sd1' || value === 'sd2' ? value : undefined;
+}
+
+function normalisePanel(value: unknown): MuosPanel | undefined {
+  return value === 'sd' || value === 'hd' ? value : undefined;
 }
 
 /** Coerces the crossed-IPC scope into one the planner accepts, or `undefined`. */

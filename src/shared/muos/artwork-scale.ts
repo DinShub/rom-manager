@@ -15,19 +15,59 @@ import type { MuosArtwork } from './muos-plan';
  * shrink an image, never to invent pixels.
  */
 
-/** The longest edge each artwork kind is worth keeping, in pixels. */
-export const MUOS_ARTWORK_TARGETS: Readonly<Record<MuosArtwork, number>> = {
-  // Box art is browsed as a grid of thumbnails and opened at panel height.
-  box: 480,
-  // A preview fills more of the screen, so it keeps a little more.
-  preview: 640,
-  // A splash is drawn full-screen on a 720p panel at most.
-  splash: 720,
-  // Grid tiles are small by definition.
-  grid: 320,
-  // Video is never re-encoded here; the entry exists so the record is total.
-  video: 0,
-};
+/**
+ * Which panel the artwork is being fitted to.
+ *
+ * The targets below are only defensible against a screen size, and muOS runs on
+ * everything from a 640×480 RG35XX to a 720p panel — so the size is the user's
+ * to state, not the app's to assume. `sd` is the default because too small is a
+ * thumbnail and too large is artwork that overflows the screen.
+ */
+export type MuosPanel = 'sd' | 'hd';
+
+export const MUOS_PANELS: readonly { readonly key: MuosPanel; readonly label: string }[] = [
+  { key: 'sd', label: '640×480 — most muOS handhelds' },
+  { key: 'hd', label: '1280×720 — 720p handhelds' },
+];
+
+/**
+ * The longest edge each artwork kind is worth keeping, in pixels, per panel.
+ *
+ * The rule behind every number: **no image is worth more pixels than the screen
+ * that shows it**. A theme that draws catalogue art at its native size makes an
+ * oversized scan overflow the panel, so each target is capped by the screen's
+ * own longest edge and cut further for the kinds drawn small.
+ */
+export const MUOS_PANEL_TARGETS: Readonly<Record<MuosPanel, Readonly<Record<MuosArtwork, number>>>> =
+  {
+    sd: {
+      // Box art is drawn in a panel beside the list, never full-screen.
+      box: 320,
+      // A preview fills more of the screen, so it keeps a little more.
+      preview: 480,
+      // A splash is drawn full-screen — the panel's own longest edge.
+      splash: 640,
+      // Grid tiles are small by definition.
+      grid: 240,
+      // Video is never re-encoded here; the entry exists so the record is total.
+      video: 0,
+    },
+    hd: {
+      box: 480,
+      preview: 720,
+      splash: 1280,
+      grid: 360,
+      video: 0,
+    },
+  };
+
+/** The per-kind targets for a panel, defaulting to the smaller one. */
+export function artworkTargetsFor(panel: MuosPanel = 'sd'): Readonly<Record<MuosArtwork, number>> {
+  return MUOS_PANEL_TARGETS[panel] ?? MUOS_PANEL_TARGETS.sd;
+}
+
+/** The default panel's targets — kept as a name because most callers want them. */
+export const MUOS_ARTWORK_TARGETS: Readonly<Record<MuosArtwork, number>> = MUOS_PANEL_TARGETS.sd;
 
 export interface ImageSize {
   readonly width: number;

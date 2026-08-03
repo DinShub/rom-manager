@@ -4,6 +4,7 @@ import type { IndexedGame, LibraryIndex } from '../library/library-index';
 import type { GameMetadata, SystemEntry } from '../library/model';
 import { scanLibrary } from '../library/scanner';
 import { FIXTURE_ROOT, createFixtureLibrary } from '../library/testing/fixture-library';
+import { MUOS_PANEL_TARGETS } from './artwork-scale';
 import {
   DEFAULT_MUOS_ARTWORK,
   fnv1a32Hex,
@@ -100,6 +101,39 @@ describe('planMuosExport — layout and exact-case rename (§18.1)', () => {
     expect(DEFAULT_MUOS_ARTWORK).toEqual(['box', 'preview']);
     expect(plan.files.some((f) => f.path.includes('/video/'))).toBe(false);
     expect(plan.files.some((f) => f.path.includes('/splash/'))).toBe(false);
+  });
+
+  it('carries no resize ceiling unless the downscale is asked for (§22.9)', async () => {
+    const plan = planMuosExport(await buildIndex(), { kind: 'systems', systems: ['gba'] });
+    expect(plan.files.filter((file) => file.role === 'media').length).toBeGreaterThan(0);
+    for (const file of plan.files) {
+      expect(file.maxEdge, file.path).toBeUndefined();
+    }
+  });
+
+  it('puts each artwork kind under the chosen panel’s ceiling (§22.9)', async () => {
+    const index = await buildIndex();
+    const scope = { kind: 'systems', systems: ['gba'] } as const;
+    const artwork = ['box', 'preview', 'splash', 'grid', 'video'] as const;
+
+    const sd = planMuosExport(index, scope, { artwork, downscaleArtwork: true });
+    const hd = planMuosExport(index, scope, {
+      artwork,
+      downscaleArtwork: true,
+      artworkPanel: 'hd',
+    });
+
+    const box = (plan: { files: readonly ExportFile[] }): number | undefined =>
+      plan.files.find((file) => file.path.includes('/box/'))?.maxEdge;
+    expect(box(sd)).toBe(MUOS_PANEL_TARGETS.sd.box);
+    expect(box(hd)).toBe(MUOS_PANEL_TARGETS.hd.box);
+
+    // Video is copied whole whichever panel is chosen — a zero target is "leave it".
+    for (const plan of [sd, hd]) {
+      expect(plan.files.find((file) => file.path.includes('/video/'))?.maxEdge).toBeUndefined();
+    }
+    // The ROM itself is never re-encoded, only the pictures.
+    expect(sd.files.find((file) => file.role === 'rom')?.maxEdge).toBeUndefined();
   });
 
   it('includes .mp4 video only when the video set is chosen (§18.3)', async () => {

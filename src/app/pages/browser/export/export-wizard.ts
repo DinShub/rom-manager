@@ -20,6 +20,8 @@ import type { ScanExportTargetResult } from '../../../../shared/ipc/contract';
 import type { ExportFormat, ExportScope } from '../../../../shared/library/export-plan';
 import { applyTargetProfile } from '../../../../shared/library/target-scan';
 import type { MuosArtwork, MuosExportOptions, MuosSdSlot } from '../../../../shared/muos/muos-plan';
+import { MUOS_PANELS } from '../../../../shared/muos/artwork-scale';
+import type { MuosPanel } from '../../../../shared/muos/artwork-scale';
 import { sameCollection } from '../../../../shared/library/collections';
 import { fileNameOf } from '../../../../shared/library/paths';
 import { formatFileSize } from '../../../core/library/game-details';
@@ -28,6 +30,14 @@ import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { MediaService } from '../../../core/media/media.service';
 import { NotificationService } from '../../../core/ui/notification.service';
+
+/** The label an option list gives a value, falling back to the value itself. */
+function label<T extends string>(
+  options: readonly { readonly label: string; readonly value: T }[],
+  value: T,
+): string {
+  return options.find((option) => option.value === value)?.label ?? value;
+}
 
 type ScopeKind = ExportScope['kind'];
 /** `sync` scans an existing card and writes only the difference (§19). */
@@ -75,6 +85,14 @@ export class ExportWizard {
   /** ES-DE's tree (§9) or muOS's (§18) — the choice that swaps the option block. */
   readonly format = signal<ExportFormat>('es-de');
   readonly scopeKind = signal<ScopeKind>('library');
+  /**
+   * The systems ticked in the picker — what the `systems` scope actually means.
+   *
+   * The scope used to be "whichever system the browser is filtered to", which
+   * made "these four systems" impossible without exporting the whole library.
+   * `ExportScope` has always carried a list; this is the UI that fills it.
+   */
+  readonly pickedSystems = signal<ReadonlySet<string>>(new Set<string>());
   /** §22.7 (task 25.3): the collection to export, when the scope is one. */
   readonly collectionName = signal<string | undefined>(undefined);
   readonly targetKind = signal<TargetKind>('folder');
@@ -97,8 +115,15 @@ export class ExportWizard {
   readonly favourites = signal(false);
   /** §22.7 (task 25.3): write each custom collection natively on the card too. */
   readonly customCollections = signal(false);
-  /** §22.9 (task 26.1): re-encode artwork down to what the panel can show. */
-  readonly downscaleArtwork = signal(false);
+  /**
+   * §22.9 (task 26.1): re-encode artwork down to what the panel can show.
+   * On by default for a muOS export — the format *is* a handheld, and a 1200px
+   * scan on a 640×480 screen is the case the option exists for; it is still one
+   * visible checkbox away from off.
+   */
+  readonly downscaleArtwork = signal(true);
+  /** Which panel that downscale fits — the user's device, not our guess. */
+  readonly artworkPanel = signal<MuosPanel>('sd');
   /** §22.10 (task 26.2): one `.m3u` entry for a multi-disc game. */
   readonly multiDiscPlaylists = signal(false);
   readonly sdSlot = signal<MuosSdSlot>('sd1');
@@ -137,18 +162,20 @@ export class ExportWizard {
     { label: 'SD1 — /mnt/mmc', value: 'sd1' },
     { label: 'SD2 — /mnt/sdcard', value: 'sd2' },
   ];
+  readonly panelOptions: { label: string; value: MuosPanel }[] = MUOS_PANELS.map((panel) => ({
+    label: panel.label,
+    value: panel.key,
+  }));
 
   /** The scope choices for the dropdown, labelled with their live game counts. */
   readonly scopeOptions = computed<{ label: string; value: ScopeKind }[]>(() => {
     const options: { label: string; value: ScopeKind }[] = [
       { label: `Whole library — ${this.totalGames()} games`, value: 'library' },
     ];
-    const system = this.selectedSystem();
-    if (system !== undefined) {
-      options.push({
-        label: `${system.displayName} — ${this.systemGameCount()} games`,
-        value: 'systems',
-      });
+    // Always offered, whatever the browser is filtered to: the systems the user
+    // ticks below, which is the only way to say "these four and not the rest".
+    if (this.systems().length > 0) {
+      options.push({ label: this.systemsScopeLabel(), value: 'systems' });
     }
     if (this.selectionCount() > 0) {
       options.push({ label: `Selected games — ${this.selectionCount()} chosen`, value: 'games' });
@@ -189,10 +216,33 @@ export class ExportWizard {
   readonly selectedSystem = computed(() => this.#store.selectedSystem());
   readonly selectionCount = this.#store.selectionCount;
   readonly totalGames = this.#store.gameCount;
+  /** Every system in the library, the picker's rows. */
+  readonly systems = this.#store.systems;
 
+  /** Games across the ticked systems — what the `systems` scope would export. */
   readonly systemGameCount = computed(() => {
-    const system = this.selectedSystem();
-    return system === undefined ? 0 : this.#store.gamesFor(system.key).length;
+    const picked = this.pickedSystems();
+    let total = 0;
+    for (const system of this.systems()) {
+      if (picked.has(system.key)) {
+        total += system.gameCount;
+      }
+    }
+    return total;
+  });
+
+  /** How the `systems` scope reads in the dropdown, whatever is ticked. */
+  readonly systemsScopeLabel = computed(() => {
+    const picked = this.pickedSystems();
+    if (picked.size === 0) {
+      return 'Choose systems…';
+    }
+    const games = this.systemGameCount();
+    if (picked.size === 1) {
+      const only = this.systems().find((system) => picked.has(system.key));
+      return `${only?.displayName ?? 'One system'} — ${games} games`;
+    }
+    return `${picked.size} systems — ${games} games`;
   });
 
   /** The scope the current choice resolves to, or `undefined` if it cannot. */
@@ -201,8 +251,10 @@ export class ExportWizard {
       case 'library':
         return { kind: 'library' };
       case 'systems': {
-        const system = this.selectedSystem();
-        return system === undefined ? undefined : { kind: 'systems', systems: [system.key] };
+        const picked = this.systems()
+          .map((system) => system.key)
+          .filter((key) => this.pickedSystems().has(key));
+        return picked.length === 0 ? undefined : { kind: 'systems', systems: picked };
       }
       case 'games': {
         const games = this.#store.selectedGames();
@@ -258,29 +310,28 @@ export class ExportWizard {
     return games.length === 0 ? undefined : { kind: 'games', games };
   });
 
-  /** The muOS options as the planner takes them. */
-  readonly muosOptions = computed<MuosExportOptions>(() => ({
+  /**
+   * The muOS choices as they cross IPC (§18.12) — the **single** description of
+   * what the user asked for. The preview, the sync scan and the run that
+   * actually copies files all read this one value, so a toggle can never be
+   * shown in the preview and then dropped on the way to the exporter.
+   */
+  readonly muosPayload = computed<MuosExportPayloadOptions>(() => ({
     artwork: [...this.artworkSets()],
     descriptions: this.descriptions(),
     displayNames: this.displayNames(),
     favourites: this.favourites(),
     customCollections: this.customCollections(),
     downscaleArtwork: this.downscaleArtwork(),
+    artworkPanel: this.artworkPanel(),
     multiDiscPlaylists: this.multiDiscPlaylists(),
     sdSlot: this.sdSlot(),
-    includeBios: this.includeBios(),
   }));
 
-  /** The muOS choices as the sync scan carries them across IPC (§18.12). */
-  readonly #muosPayload = computed<MuosExportPayloadOptions>(() => ({
-    artwork: [...this.artworkSets()],
-    descriptions: this.descriptions(),
-    displayNames: this.displayNames(),
-    favourites: this.favourites(),
-    customCollections: this.customCollections(),
-    downscaleArtwork: this.downscaleArtwork(),
-    multiDiscPlaylists: this.multiDiscPlaylists(),
-    sdSlot: this.sdSlot(),
+  /** The same choices as the planner takes them, for the live preview. */
+  readonly muosOptions = computed<MuosExportOptions>(() => ({
+    ...this.muosPayload(),
+    includeBios: this.includeBios(),
   }));
 
   /** The live preview of what would be exported — the same pure plan (task 9.1, §18.9). */
@@ -356,7 +407,7 @@ export class ExportWizard {
       const destination = this.destination();
       const scope = this.effectiveScope();
       const format = this.format();
-      const muos = format === 'muos' ? this.#muosPayload() : undefined;
+      const muos = format === 'muos' ? this.muosPayload() : undefined;
       const includeBios = this.includeBios();
 
       if (target !== 'sync' || destination === undefined || scope === undefined) {
@@ -447,8 +498,10 @@ export class ExportWizard {
   /** A friendly default file name for the zip save dialog. */
   readonly suggestedArchiveName = computed(() => {
     switch (this.scopeKind()) {
-      case 'systems':
-        return `${this.selectedSystem()?.key ?? 'system'}.zip`;
+      case 'systems': {
+        const picked = [...this.pickedSystems()];
+        return picked.length === 1 ? `${picked[0]}.zip` : `${picked.length}-systems.zip`;
+      }
       case 'games':
         return 'selection.zip';
       case 'collection':
@@ -466,10 +519,32 @@ export class ExportWizard {
     return path === undefined ? undefined : fileNameOf(path);
   });
 
+  // --- Trigger labels ---------------------------------------------------------
+  // The select's own value display reads the options, which live in a portal
+  // that is only built once the dropdown has been opened — so until then it
+  // falls back to the raw value and the closed field reads `muos`, `library`,
+  // `folder`. Naming the label here means the field always reads as its choice.
+
+  readonly formatLabel = computed(() => label(this.formatOptions, this.format()));
+  readonly scopeLabel = computed(() => label(this.scopeOptions(), this.scopeKind()));
+  readonly targetLabel = computed(() => label(this.targetOptions, this.targetKind()));
+  readonly sdSlotLabel = computed(() => label(this.sdSlotOptions, this.sdSlot()));
+  readonly panelLabel = computed(() => label(this.panelOptions, this.artworkPanel()));
+  readonly collectionLabel = computed(() => {
+    const active = this.activeCollection();
+    return active === undefined
+      ? 'Choose a collection…'
+      : `${active.name} — ${active.gameCount} ${active.gameCount === 1 ? 'game' : 'games'}`;
+  });
+
   show(): void {
     // Default the scope to whatever the user's current context implies: a
     // deliberate multi-selection means "these games", otherwise the whole library.
     this.scopeKind.set(this.selectionCount() > 1 ? 'games' : 'library');
+    // Seed the picker from the browser's filter, so the system on screen is
+    // already ticked — but every other system is one click away, not a reopen.
+    this.pickedSystems.set(this.#defaultPickedSystems());
+    this.collectionName.set(undefined);
     this.format.set('es-de');
     this.targetKind.set('folder');
     this.destination.set(undefined);
@@ -480,12 +555,24 @@ export class ExportWizard {
     this.descriptions.set(true);
     this.displayNames.set(true);
     this.favourites.set(false);
+    this.customCollections.set(false);
+    this.downscaleArtwork.set(true);
+    this.artworkPanel.set('sd');
+    this.multiDiscPlaylists.set(false);
     this.sdSlot.set('sd1');
     this.excluded.set(new Set<string>());
     this.syncScan.set(undefined);
     this.#lastScanKey = undefined;
     this.run.set(undefined);
     this.open.set(true);
+  }
+
+  /** The system on screen if the browser is filtered to one, else all of them. */
+  #defaultPickedSystems(): ReadonlySet<string> {
+    const selected = this.selectedSystem();
+    return selected === undefined
+      ? new Set(this.systems().map((system) => system.key))
+      : new Set([selected.key]);
   }
 
   hide(): void {
@@ -511,12 +598,46 @@ export class ExportWizard {
 
   setScopeKind(kind: ScopeKind): void {
     this.scopeKind.set(kind);
+    if (kind === 'systems' && this.pickedSystems().size === 0) {
+      // Landing on an empty picker would read as "nothing to export"; the
+      // browser's own filter is the better opening position.
+      this.pickedSystems.set(this.#defaultPickedSystems());
+    }
     if (kind === 'collection' && this.collectionName() === undefined) {
       // Default to the collection the browser is filtered by, else the first.
       this.collectionName.set(this.#store.activeCollection() ?? this.collections()[0]?.name);
     }
     // The excluded set names systems in the old scope; it no longer applies.
     this.excluded.set(new Set<string>());
+    this.#reset();
+  }
+
+  // --- The system picker (the `systems` scope) --------------------------------
+
+  isSystemPicked(key: string): boolean {
+    return this.pickedSystems().has(key);
+  }
+
+  toggleSystem(key: string, on: boolean): void {
+    this.pickedSystems.update((previous) => {
+      const next = new Set(previous);
+      if (on) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      return next;
+    });
+    this.#reset();
+  }
+
+  pickAllSystems(): void {
+    this.pickedSystems.set(new Set(this.systems().map((system) => system.key)));
+    this.#reset();
+  }
+
+  pickNoSystems(): void {
+    this.pickedSystems.set(new Set<string>());
     this.#reset();
   }
 
@@ -564,6 +685,12 @@ export class ExportWizard {
     this.#reset();
   }
 
+  /** Which panel that downscale fits — the sizes come from the device. */
+  setArtworkPanel(panel: MuosPanel): void {
+    this.artworkPanel.set(panel);
+    this.#reset();
+  }
+
   /** §22.10 (task 26.2): one `.m3u` entry per multi-disc game. */
   setMultiDiscPlaylists(value: boolean): void {
     this.multiDiscPlaylists.set(value);
@@ -587,7 +714,20 @@ export class ExportWizard {
     if (keys.length === 0) {
       return;
     }
-    this.excluded.update((previous) => new Set([...previous, ...keys]));
+    if (this.scopeKind() === 'systems') {
+      // The picker is the scope here, so unticking *is* the deselection — two
+      // representations of the same choice would let the boxes disagree with
+      // the preview.
+      this.pickedSystems.update((previous) => {
+        const next = new Set(previous);
+        for (const key of keys) {
+          next.delete(key);
+        }
+        return next;
+      });
+    } else {
+      this.excluded.update((previous) => new Set([...previous, ...keys]));
+    }
     this.#reset();
   }
 
@@ -648,17 +788,7 @@ export class ExportWizard {
       { kind: this.targetKind(), path },
       this.overwrite(),
       this.format() === 'muos'
-        ? {
-            format: 'muos',
-            includeBios: this.includeBios(),
-            muos: {
-              artwork: [...this.artworkSets()],
-              descriptions: this.descriptions(),
-              displayNames: this.displayNames(),
-              favourites: this.favourites(),
-              sdSlot: this.sdSlot(),
-            },
-          }
+        ? { format: 'muos', includeBios: this.includeBios(), muos: this.muosPayload() }
         : { includeBios: this.includeBios() },
     );
     if (run !== undefined) {

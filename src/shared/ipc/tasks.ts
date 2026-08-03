@@ -2,6 +2,7 @@ import type { IpcError } from './errors';
 import type { LibraryChangeSummary, LibraryDiff } from '../library/diff';
 import type { ExportFormat, ExportScope, ExportTarget } from '../library/export-plan';
 import type { MuosArtwork, MuosSdSlot } from '../muos/muos-plan';
+import type { MuosPanel } from '../muos/artwork-scale';
 import type { CollisionMode, ImportOverride } from '../library/import-plan';
 import type { CoreInstallChoice } from '../launch/launch-ipc';
 import type { GameRef, LibraryIndex } from '../library/library-index';
@@ -112,6 +113,8 @@ export interface MuosExportPayloadOptions {
   readonly customCollections?: boolean;
   /** §22.9 (task 26.1): re-encode artwork down to what a handheld panel shows. */
   readonly downscaleArtwork?: boolean;
+  /** Which panel that downscale fits — muOS spans 640×480 to 720p. */
+  readonly artworkPanel?: MuosPanel;
   /** §22.10 (task 26.2): one `.m3u` entry per multi-disc game. */
   readonly multiDiscPlaylists?: boolean;
   readonly sdSlot?: MuosSdSlot;
