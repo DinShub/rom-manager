@@ -47,6 +47,10 @@ const common = {
   format: 'cjs',
   target: 'node20',
   external: ['electron'],
+  // External maps are kept for crash triage of a packaged build, but they must never
+  // ride along inside it: `main.js.map` alone was 2.17 MB of a 3.70 MB asar (59%), and
+  // it carries `sourcesContent` for all 287 sources. `!dist/electron/**/*.map` in
+  // package.json's `build.files` is what keeps them out — the two go together.
   sourcemap: dev ? 'inline' : true,
   minify: !dev,
   logLevel: 'info',

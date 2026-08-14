@@ -1,0 +1,18 @@
+{
+  "$comment": [
+    "The exact 7-Zip build ROM Manager bundles. `scripts/fetch-7zip.mjs` reads this file,",
+    "downloads the MSI, refuses to proceed unless its SHA-256 matches, extracts it with",
+    "Windows' own msiexec (no 7-Zip needed to bootstrap), and checks the two binaries it",
+    "keeps against their own hashes. Bumping the version means replacing all four values.",
+    "Hashes were taken from the official ip7z/7zip GitHub release, lowercase hex, SHA-256."
+  ],
+  "version": "26.02",
+  "released": "2026-06-25",
+  "url": "https://github.com/ip7z/7zip/releases/download/26.02/7z2602-x64.msi",
+  "license": "LGPL-2.1-or-later, with the unRAR licence restriction on the RAR decoder",
+  "sha256": {
+    "msi": "db407a4f6d4999e5c7bc00ce8a882be94717b56e7fa68140fe3f12605d91643e",
+    "7z.exe": "83967f1b02b43c4efeda302795722c809e0e81b8307de73558d10484d5676a7d",
+    "7z.dll": "69fd4df057985c40e510e2fac182881c7f85e90aa13ec703f763a8fdb2ce61f8"
+  }
+}

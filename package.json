@@ -1,8 +1,9 @@
 {
   "name": "rom-manager",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Desktop manager for an ES-DE style ROM library",
   "author": "Din Shub",
+  "license": "MIT",
   "main": "dist/electron/main.js",
   "scripts": {
     "ng": "ng",
@@ -16,9 +17,11 @@
     "electron": "electron .",
     "desktop": "npm run build:electron -- --dev && concurrently -k \"ng serve\" \"wait-on http://localhost:4200 && electron . --dev\"",
     "desktop:prod": "npm run build && electron .",
-    "package": "npm run build && electron-builder --win",
-    "package:portable": "npm run build && electron-builder --win portable",
-    "package:dir": "npm run build && electron-builder --win --dir"
+    "fetch:7zip": "node scripts/fetch-7zip.mjs",
+    "check:7zip": "node scripts/fetch-7zip.mjs --check",
+    "package": "npm run fetch:7zip && npm run build && electron-builder --win",
+    "package:portable": "npm run fetch:7zip && npm run build && electron-builder --win portable",
+    "package:dir": "npm run fetch:7zip && npm run build && electron-builder --win --dir"
   },
   "private": true,
   "packageManager": "npm@11.17.0",
@@ -31,7 +34,11 @@
     },
     "files": [
       "dist/electron/**/*",
+      "!dist/electron/**/*.map",
       "dist/rom-manager/browser/**/*",
+      "dist/rom-manager/3rdpartylicenses.txt",
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md",
       "package.json",
       "!node_modules/**/*"
     ],
@@ -49,7 +56,8 @@
         "to": "7-Zip",
         "filter": [
           "7z.exe",
-          "7z.dll"
+          "7z.dll",
+          "7-Zip-License.txt"
         ]
       }
     ],
@@ -106,5 +114,8 @@
     "typescript": "~6.0.2",
     "vitest": "^4.0.8",
     "wait-on": "^9.1.0"
+  },
+  "overrides": {
+    "js-yaml": "^4.3.1"
   }
 }

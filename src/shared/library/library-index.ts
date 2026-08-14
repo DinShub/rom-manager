@@ -333,8 +333,14 @@ function patchOrphans(orphans: LibraryOrphans, patch: IndexPatch): LibraryOrphan
   };
 }
 
+/**
+ * A collision-proof composite key: NUL is the one byte a filename cannot contain,
+ * so no two (system, basename) pairs can spell the same key. It is written as the
+ * escape sequence rather than the raw byte on purpose — a literal NUL makes GNU
+ * `grep` classify this whole file as binary and suppress every matching line.
+ */
 function orphanEntryKey(entry: OrphanEntryRef): string {
-  return `${entry.system.toLowerCase()} ${entry.basename.toLowerCase()}`;
+  return `${entry.system.toLowerCase()}\u0000${entry.basename.toLowerCase()}`;
 }
 
 /**

@@ -183,7 +183,7 @@
                   <li class="ra__item">
                     <span hlmBadge variant="secondary">served</span>
                     <span class="ra__system">{{ displayNameFor(row.row.system) }}</span>
-                    <span class="ra__games">by {{ coreLabel(row.row.installed[0] ?? '') }}</span>
+                    <span class="ra__games">by {{ coreLabel(row.row.installed.at(0) ?? '') }}</span>
                     <hlm-select
                       class="ra__select"
                       [attr.aria-label]="'Core for ' + displayNameFor(row.row.system)"
@@ -239,7 +239,8 @@
           <p class="ra__count">{{ summaryLine() }}</p>
           <p class="ra__muted">
             Only the cores folder is written. An existing core is never replaced unless you ask,
-            and your <code>retroarch.cfg</code>, playlists and saves are never touched.
+            and nothing else of yours is — your <code>retroarch.cfg</code> is read to find your
+            layout, never changed, and your playlists and saves aren't touched at all.
           </p>
           @if (run(); as run) {
             @if (!run.finished()) {

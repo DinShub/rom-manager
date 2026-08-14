@@ -5,13 +5,18 @@ name: Release
 # (`latest.yml` + the blockmap, §20.2 — without them an update is impossible).
 #
 # Runs when:
-#   • a tag like `v1.2.3` is pushed  → builds AND publishes a Release for that tag
+#   • a tag like `v1.2.3` is pushed  → builds AND cuts a DRAFT Release for that tag
 #   • triggered manually (Actions ▸ Release ▸ Run workflow):
-#       - with a `tag` input   → builds AND publishes a Release for that tag
+#       - with a `tag` input   → builds AND cuts a DRAFT Release for that tag
 #       - with no `tag` input   → builds only, uploading the exes as run artifacts
 #
 # Every run uploads the exes as workflow artifacts, so you can smoke-test the
 # pipeline without cutting a Release.
+#
+# **The Release is a draft and stays one until a human presses Publish.** A draft is
+# not served to electron-updater, so no installed copy sees it. That is the only
+# rollback this project has: `allowDowngrade` is false, so once a release is public a
+# bad build can be superseded but never recalled. Verify the actual artifact first.
 #
 # Repository configuration required — see the two secrets below (both OPTIONAL):
 #   Settings ▸ Secrets and variables ▸ Actions ▸ New repository secret
@@ -78,27 +83,27 @@ jobs:
         shell: bash
         run: npm pkg set version="${{ steps.meta.outputs.version }}"   # in-place, no git interaction
 
-      # The bundled 7-Zip console is gitignored (redistributable but large), so CI
-      # supplies it from the runner's pre-installed 7-Zip. electron-builder's
-      # `extraResources` filter then ships resources/7-Zip/{7z.exe,7z.dll}. Enables
-      # .7z/.rar import and unpacking the managed RetroArch .7z at runtime.
-      - name: Stage bundled 7-Zip console
-        shell: pwsh
+      # The bundled 7-Zip console is gitignored (redistributable but large), so it is
+      # fetched here from the *pinned* release named in resources/7-Zip/7zip.lock.json
+      # and refused unless its SHA-256 matches. It used to be copied off whatever the
+      # runner image happened to carry, which made releases unreproducible, injected an
+      # unverified third-party exe into the artifact, and left the LGPL/unRAR
+      # obligations undischargeable because the shipped version was unknown.
+      # electron-builder's `extraResources` filter then ships
+      # resources/7-Zip/{7z.exe,7z.dll,7-Zip-License.txt}, enabling .7z/.rar import and
+      # unpacking the managed RetroArch .7z at runtime.
+      - name: Stage bundled 7-Zip console (pinned + hash-verified)
+        run: npm run fetch:7zip
+
+      - name: Record the bundled 7-Zip version
+        id: sevenzip
+        shell: bash
         run: |
-          $dest = "resources/7-Zip"
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          $src = "C:\Program Files\7-Zip"
-          if (-not (Test-Path "$src\7z.exe")) {
-            $cmd = Get-Command 7z -ErrorAction SilentlyContinue
-            if ($cmd) { $src = Split-Path $cmd.Source }
-          }
-          if (-not (Test-Path "$src\7z.exe") -or -not (Test-Path "$src\7z.dll")) {
-            Write-Error "Could not find 7z.exe and 7z.dll on the runner (looked in '$src')."
-            exit 1
-          }
-          Copy-Item "$src\7z.exe" "$dest/7z.exe" -Force
-          Copy-Item "$src\7z.dll" "$dest/7z.dll" -Force
-          Write-Host "Staged 7-Zip from $src"
+          VERSION=$(node -p "require('./resources/7-Zip/7zip.lock.json').version")
+          LICENSE=$(node -p "require('./resources/7-Zip/7zip.lock.json').license")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "license=$LICENSE" >> "$GITHUB_OUTPUT"
+          echo "Bundling 7-Zip $VERSION ($LICENSE)"
 
       - name: Type-check (Electron main/preload)
         run: npm run typecheck:electron
@@ -146,16 +151,29 @@ jobs:
       # instead of ~100; without it, electron-updater silently fetches the whole
       # file. Artifact names are space-free (§20.12), so the name on disk, the name
       # in `latest.yml` and the uploaded asset name are the same string.
-      - name: Publish GitHub Release
+      # `draft: true` is deliberate and load-bearing. `autoUpdater.allowDowngrade` is
+      # false (updater.ts:172), so a release cannot be recalled once every installed
+      # copy has polled it — only superseded, after the damage. A draft is invisible to
+      # the update feed, which makes publishing a two-step act: cut it, verify the real
+      # artifact by hand (the manual Phase 22 checks), then press Publish. Flip this to
+      # false only if those checks ever become automatic.
+      - name: Publish GitHub Release (draft)
         if: steps.meta.outputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ROM Manager ${{ steps.meta.outputs.tag }}
-          draft: false
+          draft: true
           prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+          body: |
+            ROM Manager is MIT licensed. It bundles **7-Zip ${{ steps.sevenzip.outputs.version }}**
+            (${{ steps.sevenzip.outputs.license }}); the licence text ships beside the binaries in
+            `resources/7-Zip/7-Zip-License.txt` inside the install. The app only *extracts* RAR
+            archives, never creates them. Third-party notices: `THIRD-PARTY-NOTICES.md`.
+
+            The build is unsigned — Windows shows a one-time SmartScreen prompt on first run.
           files: |
             release/*.exe
             release/latest.yml

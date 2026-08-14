@@ -52,10 +52,13 @@ Thumbs.db
 # Electron packaging output
 /release
 
-# Bundled 7-Zip console binaries (redistributable but large/version-specific,
-# added per build machine — §8.5.2, task 14.1). The README is kept.
+# Bundled 7-Zip console binaries (redistributable but large). Not committed: they
+# are fetched and hash-verified from the pinned release by `npm run fetch:7zip`
+# (§8.5.2, task 14.1). The README, the lock file and its licence text are kept —
+# the lock file is what makes the shipped build reproducible.
 /resources/7-Zip/*
 !/resources/7-Zip/README.md
+!/resources/7-Zip/7zip.lock.json
 
 # ScreenScraper developer key — never commit (§7.1). This is the app author's
 # secret, embedded into the build by scripts/build-electron.mjs (or via the

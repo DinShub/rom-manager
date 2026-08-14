@@ -141,9 +141,12 @@ A **Play** action on any game runs it in an emulator:
   several systems. **Check cores** re-runs that audit whenever your install or your
   library changes.
   Three guarantees when it writes into an install you own: **only the `cores/` folder**,
-  **never over an existing core** unless you tick *Replace*, and your `retroarch.cfg`,
-  playlists, saves and thumbnails are **never read or written** — the app has always
-  passed its own settings with `--appendconfig`. A read-only install (the usual
+  **never over an existing core** unless you tick *Replace*, and **nothing else of yours
+  is ever written** — your `retroarch.cfg` included. The app passes its own settings with
+  `--appendconfig`, which leaves that file alone. It does *read* it, so that an install
+  which keeps its cores or its system files somewhere non-standard is understood rather
+  than assumed; your playlists, saves and thumbnails are neither read nor written.
+  A read-only install (the usual
   `C:\Program Files` case) still launches games; it just says so and offers to put new
   cores in the app-managed install instead.
 - **Custom emulator:** point at any `.exe` on your machine with a `%ROM%` argument
@@ -538,10 +541,16 @@ will still load — start the game normally rather than resuming the state.
 
 #### My library has `*.sync-conflict-*` files in it
 
-If your **ROM library** (not your saves) also lives inside a Syncthing folder, be aware that
-conflict copies keep the original extension — `Sonic.sync-conflict-….gba` — and this app
-currently indexes them as separate games. Delete them, or add these ignore patterns to that
-folder (**Edit Folder → Ignore Patterns**):
+If your **ROM library** (not your saves) also lives inside a Syncthing folder, conflict
+copies keep the original extension — `Sonic.sync-conflict-….gba`. The app **does not index
+them as games**: the scan skips them, along with `.stversions/` and in-flight
+`~syncthing~….tmp` files, and tells you which system they turned up in. They are reported
+rather than silently dropped, because a conflict copy means two devices disagreed about a
+file you own.
+
+Nothing breaks if you leave them, but they are dead weight. Delete them once you have
+picked a winner, or keep them out of the folder in the first place with these ignore
+patterns (**Edit Folder → Ignore Patterns**):
 
 ```
 (?d).stversions
@@ -632,23 +641,27 @@ That's enough to build and run everything **except** two optional, author-suppli
 extras — `.7z`/`.rar` import and the ScreenScraper scraper. Set those up next if you need
 them.
 
-### 3. (Optional) Bundle the 7-Zip console — for `.7z` / `.rar`
+### 3. (Optional) Fetch the 7-Zip console — for `.7z` / `.rar`
 
 Plain `.zip` import and export work out of the box (in-process zlib). Extracting **`.7z`
 and `.rar`** archives — and unpacking the managed RetroArch `.7z` build — needs the 7-Zip
-**console** binaries, which are **not committed** (redistributable but large and
-version-specific). Add them per build machine:
+**console** binaries, which are **not committed** (redistributable, but ~2.4 MB of
+version-specific binary). One command gets them:
 
 ```
-resources/7-Zip/
-├── 7z.exe
-└── 7z.dll
+npm run fetch:7zip     # → resources/7-Zip/{7z.exe, 7z.dll, 7-Zip-License.txt}
 ```
 
-Get them from the official [7-Zip](https://www.7-zip.org/) "extra" package or your local
-7-Zip install. At runtime the app also honours a `ROM_MANAGER_7ZIP` env var or a
-`7z`/`7za` on your `PATH`. Without them, `.zip` still works — only `.7z`/`.rar` are
-affected.
+The version, download URL and three SHA-256 hashes are pinned in
+`resources/7-Zip/7zip.lock.json`, and the script refuses to stage anything whose bytes
+don't match — so the 7-Zip in a release is provably the one the lock file names.
+Extraction uses Windows' own `msiexec`, not an existing 7-Zip, since bootstrapping the
+pinned copy with an unpinned one would defeat the point.
+
+All three `npm run package*` commands run this first, so a packaged build can't silently
+come out with no extractor in it. At runtime the app also honours a `ROM_MANAGER_7ZIP` env
+var or a `7z`/`7za` on your `PATH`. Without any of them, `.zip` still works — only
+`.7z`/`.rar` are affected.
 
 ### 4. (Optional) Embed a ScreenScraper developer key — for scraping
 
@@ -683,8 +696,10 @@ Artifacts land in **`release/`**:
 
 ```
 release/
-├── ROM Manager-<version>-x64-setup.exe       the NSIS installer
-└── ROM Manager-<version>-x64-portable.exe     the self-contained portable build
+├── ROM-Manager-<version>-x64-setup.exe      the NSIS installer
+├── ROM-Manager-<version>-x64-portable.exe   the self-contained portable build
+├── latest.yml                               the update feed the installed build reads
+└── ROM-Manager-<version>-x64-setup.exe.blockmap   differential-download map
 ```
 
 (The version comes from `package.json`; app id `com.dinshub.rommanager`, icons from
@@ -696,8 +711,8 @@ The repo ships a workflow — [`.github/workflows/release.yml`](.github/workflow
 that builds the Windows installer + portable exe and publishes them to a GitHub Release.
 It runs when you **push a tag** like `v1.2.3` (and can also be run manually from the
 **Actions** tab, with an optional tag input; every run uploads the exes as workflow
-artifacts, tag runs additionally cut a Release). The workflow stages the 7-Zip binaries
-from the runner automatically, so no committed binaries are needed.
+artifacts, tag runs additionally cut a Release). The workflow fetches the pinned 7-Zip
+itself, so no committed binaries are needed.
 
 Cutting a release is just:
 
@@ -705,6 +720,11 @@ Cutting a release is just:
 git tag v1.2.3
 git push origin v1.2.3
 ```
+
+**The Release it cuts is a draft**, and stays one until you press Publish. That is the
+only rollback this project has: `allowDowngrade` is off, so once a release is public a bad
+build can be superseded but never recalled. Install the actual artifact, open it, launch a
+game — then publish.
 
 The tag drives the version stamped into the artifact filenames.
 
@@ -766,7 +786,7 @@ src/
     core/            renderer IPC clients, index-backed library store, services
     pages/           lazy-loaded routes: welcome + the three-pane browser and its dialogs
 scripts/             build helpers (build-electron.mjs, table generators)
-resources/7-Zip/     bundled extractor (binaries added per machine; see above)
+resources/7-Zip/     bundled extractor (pinned + fetched, not committed; see above)
 build/               packaging resources (icons)
 ```
 
@@ -827,7 +847,7 @@ is separate and doesn't enable scraping on its own.
 <details>
 <summary><strong>Can't import <code>.7z</code> or <code>.rar</code> (but <code>.zip</code> works)</strong></summary>
 
-The 7-Zip console binaries aren't present. Add `7z.exe` + `7z.dll` to `resources/7-Zip/`,
+The 7-Zip console binaries aren't present. Run `npm run fetch:7zip`,
 set `ROM_MANAGER_7ZIP`, or put `7z`/`7za` on your `PATH` (step 3 of
 [Building from source](#building-from-source)).
 </details>
@@ -858,10 +878,12 @@ subfolder (empty placeholder folders and media-only systems are intentionally hi
 - **ScreenScraper** metadata/artwork is fetched under ScreenScraper's terms; a member
   account is optional and only raises your quota. Credentials are stored encrypted (Windows
   DPAPI) and redacted from all logs.
-- **7-Zip** (used for `.7z`/`.rar` and RetroArch extraction) is licensed under the GNU
-  LGPL with an unRAR-license restriction on the RAR code; the app only *extracts* RAR
-  archives, never creates them.
+- **7-Zip** (used for `.7z`/`.rar` and RetroArch extraction) is bundled, at the exact
+  version pinned in [`resources/7-Zip/7zip.lock.json`](resources/7-Zip/7zip.lock.json). It
+  is licensed under the GNU LGPL-2.1-or-later with an unRAR-license restriction on the RAR
+  code; the app only *extracts* RAR archives, never creates them. Its licence text ships
+  beside the binaries, and the bundled copy is replaceable (`ROM_MANAGER_7ZIP`).
 
-No open-source license file is currently included in this repository, so the source is
-"all rights reserved" by the author by default. If you intend to redistribute or fork it,
-open an issue or add a `LICENSE` to clarify terms.
+ROM Manager is licensed under the **MIT License** — see [`LICENSE`](LICENSE). What it
+redistributes, what it merely downloads on your behalf, and what it never touches at all
+are set out in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
