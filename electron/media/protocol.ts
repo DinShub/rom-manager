@@ -104,10 +104,14 @@ export function serveMedia({ logger, thumbnails }: MediaProtocolDependencies): v
       return plain('Forbidden', 403);
     }
 
+    const versioned = media.version !== undefined;
+
     if (media.kind === 'thumb') {
       const thumbnail = await thumbnails.get(media.path, media.size ?? DEFAULT_THUMBNAIL_SIZE);
       if (thumbnail !== undefined) {
-        return new Response(new Uint8Array(thumbnail.bytes), { headers: mediaHeaders(thumbnail.contentType) });
+        return new Response(new Uint8Array(thumbnail.bytes), {
+          headers: mediaHeaders(thumbnail.contentType, versioned),
+        });
       }
       // Nothing to shrink, or nothing that could be shrunk. The original is
       // always a correct answer to "show me this picture".
@@ -119,7 +123,7 @@ export function serveMedia({ logger, thumbnails }: MediaProtocolDependencies): v
       if (!response.ok) {
         return plain('Not found', 404);
       }
-      const headers = mediaHeaders(contentTypeOf(media.path));
+      const headers = mediaHeaders(contentTypeOf(media.path), versioned);
       // Preserve the byte-range and length headers a `<video>` needs to seek.
       for (const header of ['content-length', 'content-range', 'accept-ranges']) {
         const value = response.headers.get(header);
@@ -145,11 +149,19 @@ function contentTypeOf(filePath: string): string {
  * files inside the open library and nowhere else, and that path check — not the
  * origin — is the boundary. CORS would never stop a page that could not reach
  * the scheme in the first place.
+ *
+ * Caching turns on `versioned`, and the two halves of that decision were
+ * cancelling each other out. Media URLs carry `?v=<mtime>` precisely so that
+ * replacing a cover changes its URL (§6.5) — which makes every versioned URL
+ * immutable by construction — and then `no-cache` told the browser to
+ * revalidate all of them anyway, so a grid re-fetched and re-decoded artwork on
+ * every scroll that could not possibly have changed. A URL without `v=` gets
+ * the old behaviour, because for that one the path really is all there is.
  */
-function mediaHeaders(contentType: string): Headers {
+function mediaHeaders(contentType: string, versioned = false): Headers {
   return new Headers({
     'content-type': contentType,
-    'cache-control': 'no-cache',
+    'cache-control': versioned ? 'public, max-age=31536000, immutable' : 'no-cache',
     'access-control-allow-origin': '*',
   });
 }

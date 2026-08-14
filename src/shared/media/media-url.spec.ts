@@ -41,13 +41,26 @@ describe('media URLs', () => {
     // The URL changes with the file, even though the path did not.
     expect(before).not.toBe(after);
     expect(mediaFileUrl(path)).not.toContain('v=');
-    // The version is opaque to the handler — it still resolves to the same file.
-    expect(parseMediaUrl(before)).toEqual({ kind: 'file', path });
+    // The version never selects bytes — both resolve to the same file — but it
+    // is reported, because a versioned URL is immutable and may be cached
+    // forever while an unversioned one may not.
+    expect(parseMediaUrl(before)).toEqual({ kind: 'file', path, version: 1000 });
     expect(parseMediaUrl(mediaThumbnailUrl(path, 320, 2000))).toEqual({
       kind: 'thumb',
       path,
       size: 320,
+      version: 2000,
     });
+    expect(parseMediaUrl(mediaFileUrl(path))?.version).toBeUndefined();
+  });
+
+  it('reports no version for a `v=` that is not a number', () => {
+    // Hand-typed, or a stale URL from an older build. Caching those forever on
+    // the strength of an unreadable value is the one mistake worth avoiding.
+    const path = 'D:\\Roms\\gba\\cover.png';
+
+    expect(parseMediaUrl(`${mediaFileUrl(path)}?v=`)?.version).toBeUndefined();
+    expect(parseMediaUrl(`${mediaFileUrl(path)}?v=soon`)?.version).toBeUndefined();
   });
 
   it('clamps a nonsensical size instead of asking the resizer for it', () => {

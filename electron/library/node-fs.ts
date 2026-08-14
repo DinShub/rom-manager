@@ -9,6 +9,7 @@ import type {
   LibraryMutateFs,
 } from '../../src/shared/library/fs';
 import { moveFileAcrossVolumes, writeFileAtomic } from '../fs-atomic';
+import { noteSelfWrite } from './self-writes';
 
 /**
  * The real filesystem behind the scanner's `LibraryFs` port.
@@ -76,6 +77,7 @@ export const nodeLibraryFs: LibraryMutateFs = {
   // `force` so a file already gone is not an error — the staged-delete cleanup
   // and the port contract both depend on that.
   deleteFile: async (filePath) => {
+    noteSelfWrite(filePath);
     await rm(filePath, { force: true });
   },
 };

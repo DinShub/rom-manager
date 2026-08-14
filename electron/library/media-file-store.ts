@@ -10,6 +10,7 @@ import type { MediaType } from '../../src/shared/library/media';
 import { extensionOf, pathKey, stemOf } from '../../src/shared/library/paths';
 import { deriveScrapeState } from '../../src/shared/library/scrape-state';
 import { copyFileAtomic } from '../fs-atomic';
+import { noteSelfWrite } from './self-writes';
 import type { Logger } from '../logger';
 import { isInsideMediaRoot } from '../media/protocol';
 import type { IndexStore } from './index-store';
@@ -82,6 +83,7 @@ export class MediaFileStore {
 
     await copyFileAtomic(sourcePath, destination);
     for (const sibling of replaced) {
+      noteSelfWrite(sibling); // ours, so the watcher does not ask for a rescan
       await rm(sibling, { force: true }).catch((cause: unknown) => {
         this.#logger.warn('Could not remove a shadowed media file', {
           sibling,
@@ -127,6 +129,7 @@ export class MediaFileStore {
       throw fail('invalid-request', 'That file is not inside the open library.');
     }
 
+    noteSelfWrite(target);
     await rm(target, { force: true });
 
     const media = { ...game.media };

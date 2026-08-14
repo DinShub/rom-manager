@@ -1,3 +1,9 @@
+// `UV_THREADPOOL_SIZE` is set in `scripts/build-electron.mjs`'s **banner**, not
+// here. libuv sizes its pool the first time anything uses it and ignores the
+// variable afterwards, and esbuild runs every bundled module's body before this
+// file's — so a statement at the top of this file is not actually first. The
+// banner is the only place in the output that is. See the comment there for why
+// the default of 4 was the wrong number for a scanner.
 import { app, BrowserWindow, Menu, net, shell } from 'electron';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -21,7 +27,7 @@ import { RomFileStore } from './library/rom-file-store';
 import { nodeLibraryFs } from './library/node-fs';
 import { watchLibrary } from './library/watcher';
 import type { LibraryWatcher } from './library/watcher';
-import { createLogger } from './logger';
+import { createLogger, flushLogs } from './logger';
 import type { Logger } from './logger';
 import { registerMediaScheme, serveMedia, setMediaRoot } from './media/protocol';
 import { ThumbnailCache } from './media/thumbnails';
@@ -56,6 +62,8 @@ let tasks: TaskManager;
 let launchStore: LaunchStore | undefined;
 let updater: Updater | undefined;
 let watcher: LibraryWatcher | undefined;
+/** Held only so `before-quit` can flush the debounced index write. */
+let indexStore: IndexStore | undefined;
 /** The library currently open, so watching can be re-evaluated on a settings change. */
 let openRoot: string | undefined;
 
@@ -191,6 +199,7 @@ function bootstrap(): void {
     }),
   );
   const indexes = new IndexStore(userDataPath, logger);
+  indexStore = indexes;
   const thumbnails = new ThumbnailCache(userDataPath, logger);
   serveMedia({ logger, thumbnails });
   // Honour a saved thumbnail-cache-folder override once settings are read (10.1).
@@ -422,5 +431,14 @@ app.on('before-quit', () => {
   launchStore?.terminateAll();
   updater?.dispose();
   watcher?.close();
+  // The index's write is debounced, so a quit within the window would drop the
+  // last patches. Best-effort: `before-quit` does not wait, but the write is
+  // one `writeJsonAtomic` and normally beats the process going away — and if it
+  // does not, the loss is a stale index that the next scan corrects.
+  void indexStore?.flush();
   logger?.info('Shutting down');
+  // Last, and synchronous: log lines are batched now, so anything still in the
+  // buffer — including the shutdown line above — exists only in memory until
+  // this runs.
+  flushLogs();
 });

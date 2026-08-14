@@ -24,6 +24,17 @@ import { hashRom } from './rom-hasher';
  */
 const HASH_CONCURRENCY = 4;
 
+/**
+ * How often the *within-a-file* byte progress may reach the renderer.
+ *
+ * `hashRom` reports per 1 MiB chunk, so a 40 GB library produced roughly 40 000
+ * IPC events — for a percentage in a popover that no display can redraw at that
+ * rate, competing with real traffic the whole time. Ten a second is already more
+ * than the eye resolves, and the per-file report below is unthrottled, so the
+ * count of files done is never late.
+ */
+const PROGRESS_INTERVAL_MS = 100;
+
 export function createHashRunner(
   logger: Logger,
   indexes: IndexStore,
@@ -54,6 +65,19 @@ export function createHashRunner(
 
     let done = 0;
     let failed = 0;
+    // Shared across the four concurrent files deliberately: the bar shows one
+    // task, so four streams each reporting on their own schedule is four times
+    // the traffic for the same one line.
+    let lastProgressAt = 0;
+    const reportProgress = (message: string): void => {
+      const now = Date.now();
+      if (now - lastProgressAt < PROGRESS_INTERVAL_MS) {
+        return;
+      }
+      lastProgressAt = now;
+      context.report({ completed: done, total: targets.length, message });
+    };
+
     const hashed = await pooledMap(
       targets,
       HASH_CONCURRENCY,
@@ -63,11 +87,7 @@ export function createHashRunner(
           const result = await hashRom(game.romPath, {
             signal: context.signal,
             onProgress: (bytes, total) =>
-              context.report({
-                completed: done,
-                total: targets.length,
-                message: `Hashing ${game.basename} (${percent(bytes, total)})`,
-              }),
+              reportProgress(`Hashing ${game.basename} (${percent(bytes, total)})`),
           });
           done += 1;
           context.report({ completed: done, total: targets.length, message: game.basename });

@@ -4,12 +4,7 @@ import type {
   LibraryScanPayload,
   LibraryScanResult,
 } from '../../src/shared/ipc/tasks';
-import {
-  describeChanges,
-  diffIndexes,
-  emptySummary,
-  summariseDiff,
-} from '../../src/shared/library/diff';
+import { describeChanges, emptySummary, summariseDiff } from '../../src/shared/library/diff';
 import type { LibraryDiff } from '../../src/shared/library/diff';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import { mergeScan } from '../../src/shared/library/library-index';
@@ -71,16 +66,28 @@ export function createScanRunner(
       onProgress: (progress) => context.report(progress),
     });
 
-    const next = mergeScan(previous, scan, {
-      revision: store.nextRevision(scan.scannedAt),
-      ...(scope === undefined ? {} : { scope }),
-    });
-    const diff = previous === undefined ? undefined : diffIndexes(previous, next);
-
     // Cancellation between the scan and the write would persist a half-scoped
     // index, so the last check happens as late as possible.
     context.throwIfCancelled();
-    await store.save(next, { durationMs: scan.durationMs, appVersion: appVersion() });
+
+    // Merged onto the index as it is *now*, not onto `previous` — the snapshot
+    // this scan began with. A BIOS scan runs alongside the first scan of every
+    // launch and patches the index while this one walks the tree; building on
+    // the stale snapshot dropped its results and produced a diff based on a
+    // revision nobody held. See `IndexStore.commitScan`.
+    const committed = await store.commitScan(
+      rootPath,
+      (base) =>
+        mergeScan(rebuild ? undefined : base, scan, {
+          revision: store.nextRevision(scan.scannedAt),
+          ...(scope === undefined ? {} : { scope }),
+        }),
+      { durationMs: scan.durationMs, appVersion: appVersion() },
+    );
+    const next = committed.index;
+    // A rebuild deliberately throws the old index away, so it reports the new
+    // one whole rather than as a delta from something the user asked to discard.
+    const diff = rebuild ? undefined : committed.diff;
 
     const outcome = resolveOutcome(previous, rebuild, scope);
     const summary = diff === undefined ? emptySummary() : summariseDiff(diff);
@@ -111,16 +118,29 @@ export function createScanRunner(
 }
 
 /**
- * A diff is only safe to send when the renderer holds exactly the index it was
- * computed against. Anything else — a first run, a reopened root, a renderer
- * that reloaded — gets the whole index.
+ * A renderer that holds no index at all gets the whole one; anything else gets
+ * the diff.
+ *
+ * This used to also require `baseRevision` — the revision the renderer reported
+ * when it *asked* for the scan — to equal the diff's base. Those two are
+ * separated by the whole duration of the scan, during which the app patches its
+ * own index and the renderer follows along over `library:patched`. So they
+ * disagreed routinely, the whole index was sent every launch, and the diff path
+ * was dead code in practice.
+ *
+ * The check was in the wrong process. Whether a diff applies depends on what
+ * the renderer holds *at the moment it applies it*, which only the renderer
+ * knows — and it already checks, in `applyDiff`, and asks for a full reload
+ * when the answer is no. That is the guard; this is only the optimistic choice
+ * in front of it, and with `commitScan` basing the diff on the live index it is
+ * now usually right.
  */
 function patchOrWhole(
   next: LibraryIndex,
   diff: LibraryDiff | undefined,
   baseRevision: string | undefined,
 ): { index: LibraryIndex } | { diff: LibraryDiff } {
-  return diff !== undefined && baseRevision === diff.baseRevision ? { diff } : { index: next };
+  return diff !== undefined && baseRevision !== undefined ? { diff } : { index: next };
 }
 
 function resolveOutcome(

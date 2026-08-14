@@ -61,8 +61,27 @@ const common = {
   },
 };
 
+/**
+ * The first statement in the main bundle, before any module body runs.
+ *
+ * libuv sizes its thread pool the first time anything uses it and ignores
+ * `UV_THREADPOOL_SIZE` from then on, so this has to beat every import — and a
+ * top-level statement in `electron/main.ts` does not, because esbuild runs each
+ * bundled module's body before the entry point's. A banner does.
+ *
+ * The default is 4, while this app's heaviest work is exactly what that pool
+ * serves: a scan walks tens of thousands of directory entries, and hashing
+ * streams whole ROMs off disk four files at a time (§7.2). `??=` so an
+ * environment that already pinned a value keeps it.
+ */
+const threadPoolBanner = `process.env.UV_THREADPOOL_SIZE ??= '16';`;
+
 const targets = [
-  { entryPoints: ['electron/main.ts'], outfile: 'dist/electron/main.js' },
+  {
+    entryPoints: ['electron/main.ts'],
+    outfile: 'dist/electron/main.js',
+    banner: { js: threadPoolBanner },
+  },
   { entryPoints: ['electron/preload.ts'], outfile: 'dist/electron/preload.js' },
 ];
 

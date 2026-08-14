@@ -26,6 +26,19 @@ import type { Logger } from '../logger';
  * Loads never throw. Missing, truncated, hand-edited, or written by an older
  * schema all mean the same thing to the caller — there is no index, scan (3.3).
  */
+/**
+ * How long a patched index may live only in memory.
+ *
+ * Long enough that a batch scrape's stream of per-game patches collapses into
+ * one write; short enough that an idle app is never more than this behind. The
+ * cost of the window is bounded and small: the *files* a patch describes —
+ * gamelist, artwork, the ROM itself — are already on disk when the patch is
+ * made, so an index that misses them is stale, not wrong, and a scan finds them
+ * again. That is the whole reason the index is allowed to be lossy and settings
+ * are not.
+ */
+const FLUSH_DEBOUNCE_MS = 2_000;
+
 export class IndexStore {
   readonly directory: string;
   readonly #logger: Logger;
@@ -33,6 +46,9 @@ export class IndexStore {
   #cached: LibraryIndex | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   #revisions = 0;
+  /** Set when `#cached` holds changes the file does not, with the meta to write. */
+  #unwritten: { durationMs: number; appVersion?: string } | undefined;
+  #flushTimer: NodeJS.Timeout | undefined;
 
   constructor(userDataPath: string, logger: Logger) {
     this.directory = path.join(userDataPath, INDEX_DIRECTORY_NAME);
@@ -127,7 +143,52 @@ export class IndexStore {
   ): Promise<void> {
     await this.#run(async () => {
       this.#cached = index;
+      // A scan is a milestone and happens once, so it writes through rather
+      // than joining the debounce below. Anything still unwritten is dropped
+      // rather than flushed first: this index replaces `#cached` wholesale, so
+      // flushing the old one would only write bytes that are about to be
+      // overwritten. A full scan superseding a patch is the existing contract.
+      this.#unwritten = undefined;
+      this.#cancelFlush();
       await this.#writeToDisk(index, extra);
+    });
+  }
+
+  /**
+   * Folds a finished scan into the index **as it stands now**, and persists it.
+   *
+   * A scan takes time, and the app patches its own index while one is running —
+   * at startup a BIOS scan runs alongside the first incremental scan and does
+   * exactly that. Merging the scan onto the snapshot it *started* from therefore
+   * had two consequences, and the second is the expensive one:
+   *
+   * - the patches made in between were dropped, because `next` was built from a
+   *   base that predates them and then replaced the cache wholesale; and
+   * - the diff's base was a revision that no longer existed anywhere, so the
+   *   renderer — which had been following those same patches over
+   *   `library:patched` and was correctly *ahead* — could not apply it and
+   *   reloaded the whole index instead. The app's own log recorded that on every
+   *   launch, 27 times across three weeks: the diff mechanism the architecture
+   *   is built around, never once taking effect.
+   *
+   * Running the merge inside the queue is what makes "as it stands now" true:
+   * nothing can patch between reading the base and writing the result.
+   */
+  async commitScan(
+    rootPath: string,
+    merge: (base: LibraryIndex | undefined) => LibraryIndex,
+    extra: { durationMs: number; appVersion?: string },
+  ): Promise<{ index: LibraryIndex; diff: LibraryDiff | undefined }> {
+    return this.#run(async () => {
+      const base = this.current(rootPath) ?? (await this.load(rootPath));
+      const next = merge(base);
+      this.#cached = next;
+      // Written through, like `save` — a scan is a milestone, and the debounce
+      // exists for streams of small patches, not for this.
+      this.#unwritten = undefined;
+      this.#cancelFlush();
+      await this.#writeToDisk(next, extra);
+      return { index: next, diff: base === undefined ? undefined : diffIndexes(base, next) };
     });
   }
 
@@ -144,6 +205,20 @@ export class IndexStore {
    * metadata and media at once (§7.6) — cannot both read the same base and have
    * the second silently drop the first's entry. This is the concurrent-writer
    * seam Phases 4 and 6 deferred `IndexStore.patch`'s serialisation to.
+   *
+   * **The disk write is debounced; the in-memory index is not.** Each patch used
+   * to rewrite the whole index file, pretty-printed, with no coalescing — and a
+   * batch scrape issues at least two patches per game. At a measured 3 118 bytes
+   * per fully-scraped game that is ~15 MB re-serialised and re-written per patch
+   * at 5 000 games, twice per game: on the order of an hour of blocked main
+   * thread and a terabyte written, for a file whose final state is the only one
+   * anybody wanted. The queue's serialisation also meant the scraper's
+   * concurrency of 4 bought nothing, because every worker ended up waiting on
+   * the same rewrite.
+   *
+   * The returned diff is unaffected — the renderer still sees each change the
+   * moment it happens. Only the file lags, by at most {@link FLUSH_DEBOUNCE_MS},
+   * and {@link flush} closes that at the end of a task and on quit.
    */
   async patch(
     rootPath: string,
@@ -159,9 +234,48 @@ export class IndexStore {
       }
       const next = patchIndex(previous, patch, this.nextRevision(previous.scannedAt));
       this.#cached = next;
-      await this.#writeToDisk(next, { durationMs: extra.durationMs ?? 0, ...extra });
+      this.#markUnwritten({ durationMs: extra.durationMs ?? 0, ...extra });
       return diffIndexes(previous, next);
     });
+  }
+
+  /**
+   * Writes the in-memory index out now, if it is ahead of the file.
+   *
+   * Called at the end of every task and on `before-quit`, which is what keeps
+   * the debounce above a latency optimisation rather than a durability change:
+   * by the time anything reports itself finished, the file matches.
+   */
+  async flush(): Promise<void> {
+    await this.#run(async () => {
+      const extra = this.#unwritten;
+      const index = this.#cached;
+      if (extra === undefined || index === undefined) {
+        return;
+      }
+      this.#unwritten = undefined;
+      this.#cancelFlush();
+      await this.#writeToDisk(index, extra);
+    });
+  }
+
+  /** Marks the cache ahead of the file and (re)arms the trailing flush. */
+  #markUnwritten(extra: { durationMs: number; appVersion?: string }): void {
+    this.#unwritten = extra;
+    this.#cancelFlush();
+    this.#flushTimer = setTimeout(() => {
+      this.#flushTimer = undefined;
+      void this.flush();
+    }, FLUSH_DEBOUNCE_MS);
+    // Never a reason to hold the process open for it; quit flushes explicitly.
+    this.#flushTimer.unref?.();
+  }
+
+  #cancelFlush(): void {
+    if (this.#flushTimer !== undefined) {
+      clearTimeout(this.#flushTimer);
+      this.#flushTimer = undefined;
+    }
   }
 
   /**
@@ -199,6 +313,10 @@ export class IndexStore {
     await this.#run(async () => {
       if (this.current(rootPath) !== undefined) {
         this.#cached = undefined;
+        // Whatever was pending belonged to the index just dropped; flushing it
+        // would write the file back out behind the delete.
+        this.#unwritten = undefined;
+        this.#cancelFlush();
       }
       await Promise.all(
         [this.indexPath(rootPath), this.metaPath(rootPath)].map((filePath) =>

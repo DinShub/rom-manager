@@ -1,6 +1,8 @@
 import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { noteSelfWrite } from './library/self-writes';
+
 /**
  * Atomic file writes (§10 Safety): write a sibling temp file, then rename over
  * the target. A crash mid-write leaves the previous version intact instead of a
@@ -28,6 +30,9 @@ export async function writeFileAtomic(
 
   try {
     await writeFile(temporaryPath, contents, 'utf8');
+    // Noted *before* the rename that publishes it: the watcher's event can
+    // arrive while the `await` below is still settling.
+    noteSelfWrite(filePath);
     await rename(temporaryPath, filePath);
   } catch (cause) {
     await rm(temporaryPath, { force: true }).catch(() => undefined);
@@ -64,6 +69,9 @@ export async function writeJsonAtomic(filePath: string, value: unknown): Promise
  */
 export async function moveFileAcrossVolumes(fromPath: string, toPath: string): Promise<void> {
   await mkdir(path.dirname(toPath), { recursive: true });
+  // Both ends: a move shows up to the watcher as a removal *and* a creation.
+  noteSelfWrite(fromPath);
+  noteSelfWrite(toPath);
   try {
     await rename(fromPath, toPath);
     return;
@@ -111,6 +119,7 @@ export async function copyFileAtomic(sourcePath: string, filePath: string): Prom
 
   try {
     await copyFile(sourcePath, temporaryPath);
+    noteSelfWrite(filePath);
     await rename(temporaryPath, filePath);
   } catch (cause) {
     await rm(temporaryPath, { force: true }).catch(() => undefined);

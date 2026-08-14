@@ -37,6 +37,15 @@ export interface MediaRequest {
   readonly path: string;
   /** Longest edge in pixels; only meaningful for `thumb`. */
   readonly size?: number;
+  /**
+   * The `v=` cache-buster, when the URL carried one.
+   *
+   * Nothing routes on it — the same bytes are served either way. What it tells
+   * the handler is that *this URL is immutable*: the version is the media
+   * file's mtime, so a different file is a different URL by construction, and
+   * the response can be cached forever instead of revalidated on every scroll.
+   */
+  readonly version?: number;
 }
 
 /**
@@ -62,7 +71,7 @@ export function mediaThumbnailUrl(filePath: string, size: number, version?: numb
   return `${MEDIA_SCHEME}://${MEDIA_HOST}/thumb/${encodePath(filePath)}?s=${clampSize(size)}${versionQuery('&', version)}`;
 }
 
-/** `?v=…` / `&v=…`, or nothing — the parser ignores it, so it only ever cache-busts. */
+/** `?v=…` / `&v=…`, or nothing. It never selects bytes — it only versions them. */
 function versionQuery(separator: '?' | '&', version: number | undefined): string {
   return version === undefined || !Number.isFinite(version)
     ? ''
@@ -101,10 +110,12 @@ export function parseMediaUrl(url: string): MediaRequest | undefined {
   }
 
   const size = Number.parseInt(parsed.searchParams.get('s') ?? '', 10);
+  const version = Number.parseInt(parsed.searchParams.get('v') ?? '', 10);
   return {
     kind,
     path: filePath,
     ...(kind === 'thumb' && Number.isFinite(size) ? { size: clampSize(size) } : {}),
+    ...(Number.isFinite(version) ? { version } : {}),
   };
 }
 

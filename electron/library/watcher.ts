@@ -8,6 +8,7 @@ import {
   LIBRARY_ROMS_DIRECTORY,
 } from '../../src/shared/library/model';
 import type { Logger } from '../logger';
+import { wasSelfWritten } from './self-writes';
 
 /**
  * Debounced filesystem watching on the library root (§5.6, task 3.13).
@@ -74,8 +75,18 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
     }
   };
 
-  const record = (relativePath: string | null): void => {
+  /**
+   * `watchedDir` is the absolute folder the event came from, so `relativePath`
+   * can be resolved back to the file the app may have just written itself.
+   */
+  const record = (watchedDir: string, relativePath: string | null): void => {
     if (closed || (relativePath !== null && isTemporary(relativePath))) {
+      return;
+    }
+    // Our own write, echoing back. Rescanning for it would be work the
+    // operation that made it has already done — an import or an export used to
+    // trigger, thousands of times over, exactly the rescans it exists to avoid.
+    if (relativePath !== null && wasSelfWritten(path.join(watchedDir, relativePath))) {
       return;
     }
     // The first segment under `Roms/`, `Data/` or `gamelists/` is the system.
@@ -103,7 +114,7 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
     const target = path.join(rootPath, directory);
     try {
       const watcher = watch(target, { recursive: true, persistent: false }, (_event, name) =>
-        record(typeof name === 'string' ? name : null),
+        record(target, typeof name === 'string' ? name : null),
       );
       watcher.on('error', (cause) => {
         log.warn('Stopped watching a library folder', { target, cause: String(cause) });
@@ -129,8 +140,14 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
         onBiosChange();
       }
     };
+    const biosRoot = options.biosPath;
     const recordBios = (name: string | null): void => {
       if (closed || (name !== null && isTemporary(name))) {
+        return;
+      }
+      // Importing or renaming a BIOS image is a write the store already
+      // accounted for; rescanning the folder for it is pure duplication.
+      if (name !== null && wasSelfWritten(path.join(biosRoot, name))) {
         return;
       }
       if (biosTimer !== undefined) {
@@ -140,8 +157,10 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
       biosTimer.unref?.();
     };
     try {
-      const watcher = watch(options.biosPath, { recursive: true, persistent: false }, (_event, name) =>
-        recordBios(typeof name === 'string' ? name : null),
+      const watcher = watch(
+        options.biosPath,
+        { recursive: true, persistent: false },
+        (_event, name) => recordBios(typeof name === 'string' ? name : null),
       );
       watcher.on('error', (cause) => {
         log.warn('Stopped watching the BIOS folder', {

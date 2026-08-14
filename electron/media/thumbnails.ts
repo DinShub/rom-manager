@@ -1,5 +1,5 @@
 import { nativeImage } from 'electron';
-import { readFile, readdir, rm, stat } from 'node:fs/promises';
+import { readFile, readdir, rm, stat, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
 
 import { pathKey } from '../../src/shared/library/paths';
@@ -36,6 +36,47 @@ const TRANSPARENT_EXTENSIONS = new Set(['.png', '.webp', '.ico']);
 
 const JPEG_QUALITY = 82;
 
+/**
+ * How large the cache may get before entries start being dropped.
+ *
+ * There was no ceiling at all: `clear()` was the only removal path and its only
+ * caller is the button in Settings, so the cache grew forever and kept every
+ * thumbnail of every cover that had since been replaced. Measured on the
+ * author's machine at 20 MB across 271 files for 68 games — about 75 KB a game,
+ * which is roughly 1.5 GB at 20 000 and unbounded after that, since the cache
+ * key includes the source's mtime and a re-scrape orphans the old entry rather
+ * than replacing it.
+ *
+ * 2 GiB is deliberately generous for files this size: the cap exists to stop a
+ * cache eating a disk, not to keep it small. Re-deriving an evicted tile costs
+ * one decode.
+ */
+const DEFAULT_MAX_CACHE_BYTES = 2 * 1024 * 1024 * 1024;
+
+/**
+ * How far under the cap a sweep goes. Evicting exactly to the line would mean
+ * another full sweep on the very next write; a fifth of the cache buys a long
+ * quiet period for one pass.
+ */
+const EVICTION_TARGET_RATIO = 0.8;
+
+/**
+ * How many thumbnails may be generated at once.
+ *
+ * A **memory** bound, and stated as one because that is all the evidence
+ * supports. Each in-flight generation holds a fully decoded bitmap — a
+ * 2400×2400 source is 23 MB of RGBA — and a grid asks for a screenful at once,
+ * so uncapped this is a transient of several hundred megabytes. Two at a time
+ * bounds that at tens.
+ *
+ * It was *not* shown to reduce main-thread stalls: with the cap and without it,
+ * eight concurrent generations measured within a few milliseconds of each other
+ * (74 ms against 81 ms, either way round on repeat runs). The stall in that
+ * measurement is dominated by collecting the bitmaps, not by holding them, and
+ * the honest reading is that this bounds a spike rather than removing a pause.
+ */
+const MAX_CONCURRENT_ENCODES = 2;
+
 export interface Thumbnail {
   readonly bytes: Buffer;
   readonly contentType: string;
@@ -44,16 +85,32 @@ export interface Thumbnail {
 export class ThumbnailCache {
   #directory: string;
   readonly #logger: Logger;
+  readonly #maxBytes: number;
   /**
    * Requests in flight, keyed by cache file. A grid scrolled quickly asks for
    * the same tile several times before the first answer lands, and decoding a
    * 4 MB PNG four times over is the one thing this class exists to avoid.
    */
   readonly #inFlight = new Map<string, Promise<Thumbnail | undefined>>();
+  /**
+   * Bytes on disk, or `undefined` until something has counted them.
+   *
+   * Counting means stat-ing every file in the folder, which for a large library
+   * is tens of thousands of them — far too much to do at startup for a number
+   * that only matters once the cache is big. So it is measured lazily, on the
+   * first write, and tracked from there.
+   */
+  #totalBytes: number | undefined;
+  /** True while a sweep is running, so writes during it do not start another. */
+  #sweeping = false;
+  /** Generations running right now, and the calls waiting for a slot. */
+  #encoding = 0;
+  readonly #waiting: (() => void)[] = [];
 
-  constructor(baseDir: string, logger: Logger) {
+  constructor(baseDir: string, logger: Logger, maxBytes = DEFAULT_MAX_CACHE_BYTES) {
     this.#directory = path.join(baseDir, THUMBNAIL_DIRECTORY_NAME);
     this.#logger = logger.child('thumbnails');
+    this.#maxBytes = maxBytes;
   }
 
   get directory(): string {
@@ -74,6 +131,7 @@ export class ThumbnailCache {
     }
     this.#directory = next;
     this.#inFlight.clear();
+    this.#totalBytes = undefined; // a different folder, a different total
   }
 
   /**
@@ -93,6 +151,7 @@ export class ThumbnailCache {
     // folder (`writeFileAtomic` makes it), so removing it whole is safe.
     await rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
     this.#inFlight.clear();
+    this.#totalBytes = 0;
     return count;
   }
 
@@ -142,40 +201,203 @@ export class ThumbnailCache {
   ): Promise<Thumbnail | undefined> {
     const contentType = png ? 'image/png' : 'image/jpeg';
     try {
-      return { bytes: await readFile(cachePath), contentType };
+      const bytes = await readFile(cachePath);
+      this.#touch(cachePath);
+      return { bytes, contentType };
     } catch {
       // Not cached yet — the normal path on first sight of a game.
     }
 
     try {
+      const bytes = await this.#encode(filePath, size, png);
+      if (bytes === undefined) {
+        return undefined;
+      }
+
+      // Atomic, so a crash mid-write cannot leave a truncated image that would
+      // be served as a broken tile for the rest of the file's life.
+      await writeFileAtomic(cachePath, Buffer.from(bytes));
+      this.#account(bytes.length);
+      return { bytes: Buffer.from(bytes), contentType };
+    } catch (cause) {
+      this.#logger.debug('Could not build a thumbnail', { filePath, cause: String(cause) });
+      return undefined;
+    }
+  }
+
+  /**
+   * Decodes, resizes and encodes, synchronously, on the main process.
+   *
+   * **This is deliberately unchanged, and the reasoning is worth keeping.** The
+   * 2026-08 review filed it as a freeze — every cache miss blocking every IPC
+   * reply, because the main process is single-threaded — and proposed moving
+   * the work to an Electron `utilityProcess` or a worker pool. Two things came
+   * out of trying it:
+   *
+   * 1. **It cannot be moved.** `resize` and `toPNG` are `nativeImage`, a
+   *    main-process API. A `worker_thread` does not have it, and neither does a
+   *    `utilityProcess` — verified rather than assumed: `require('electron')`
+   *    inside one returns a module carrying exactly `net` and
+   *    `systemPreferences`. The only route off this thread is an image
+   *    dependency, which §8's no-dependency ethos exists to refuse.
+   * 2. **It is not costing what the card thought.** Measured under Electron on
+   *    a 2400×2400 source — a scanned box front, the size that should hurt
+   *    most — eight tiles take about 16 ms *in total* once the codecs are warm,
+   *    roughly 2 ms each. A screenful of thirty misses is tens of milliseconds,
+   *    not the hundreds the card projected. An earlier reading of 14 ms a tile
+   *    was a cold first call averaged into five runs.
+   *
+   * Yielding between the three steps was written and measured, and made the
+   * longest stall slightly *worse* — three timer hops per tile against about
+   * 2 ms of work. It is not here, because a change that only helps in theory is
+   * how a codebase accumulates machinery nobody can later justify.
+   */
+  async #encode(filePath: string, size: number, png: boolean): Promise<Uint8Array | undefined> {
+    await this.#acquire();
+    try {
       const image = nativeImage.createFromPath(filePath);
       if (image.isEmpty()) {
         return undefined;
       }
-
       const { width, height } = image.getSize();
       if (width <= size && height <= size) {
         // Already tile-sized. Re-encoding it would cost bytes and quality for
         // nothing, and the original serves perfectly well.
         return undefined;
       }
-
       const resized = image.resize(
         width >= height ? { width: size, quality: 'good' } : { height: size, quality: 'good' },
       );
       const bytes = png ? resized.toPNG() : resized.toJPEG(JPEG_QUALITY);
-      if (bytes.length === 0) {
-        return undefined;
+      return bytes.length === 0 ? undefined : bytes;
+    } finally {
+      this.#release();
+    }
+  }
+
+  /** Waits for a generation slot. See {@link MAX_CONCURRENT_ENCODES}. */
+  async #acquire(): Promise<void> {
+    if (this.#encoding < MAX_CONCURRENT_ENCODES) {
+      this.#encoding++;
+      return;
+    }
+    await new Promise<void>((resolve) => this.#waiting.push(resolve));
+    this.#encoding++;
+  }
+
+  #release(): void {
+    this.#encoding--;
+    this.#waiting.shift()?.();
+  }
+
+  /**
+   * Marks a cache file as used, now, on disk.
+   *
+   * Eviction below orders by mtime, and without this that would be *oldest
+   * created* rather than *least recently used* — which for a cache means
+   * throwing away the tiles of the system browsed most, because it was scraped
+   * first. Deliberately not awaited: it is bookkeeping on the fast path, and a
+   * hit that could not be stamped is still a hit.
+   */
+  #touch(cachePath: string): void {
+    const now = new Date();
+    void utimes(cachePath, now, now).catch(() => undefined);
+  }
+
+  /** Adds a written entry to the running total, sweeping if that puts it over. */
+  #account(bytes: number): void {
+    if (this.#totalBytes === undefined) {
+      // First write of the session: find out what is already there, then let
+      // the sweep decide. Unawaited — a thumbnail must not wait on a headcount.
+      void this.#measureThenSweep(bytes);
+      return;
+    }
+    this.#totalBytes += bytes;
+    if (this.#totalBytes > this.#maxBytes) {
+      void this.#sweep();
+    }
+  }
+
+  async #measureThenSweep(justWritten: number): Promise<void> {
+    if (this.#totalBytes !== undefined) {
+      return;
+    }
+    this.#totalBytes = justWritten; // a floor, so a second write does not re-measure
+    const entries = await this.#listEntries();
+    this.#totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+    if (this.#totalBytes > this.#maxBytes) {
+      await this.#sweep();
+    }
+  }
+
+  /**
+   * Drops least-recently-used entries until the cache is comfortably under the
+   * cap. Everything here is derived and rebuilt on the next miss, so the only
+   * cost of being wrong about what to drop is one decode.
+   */
+  async #sweep(): Promise<void> {
+    if (this.#sweeping) {
+      return;
+    }
+    this.#sweeping = true;
+    try {
+      const entries = await this.#listEntries();
+      let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
+      const target = this.#maxBytes * EVICTION_TARGET_RATIO;
+      if (total <= target) {
+        this.#totalBytes = total;
+        return;
       }
 
-      // Atomic, so a crash mid-write cannot leave a truncated image that would
-      // be served as a broken tile for the rest of the file's life.
-      await writeFileAtomic(cachePath, bytes);
-      return { bytes, contentType };
+      // Oldest first — `#touch` is what makes that mean "least recently used".
+      entries.sort((a, b) => a.usedAt - b.usedAt);
+      let removed = 0;
+      for (const entry of entries) {
+        if (total <= target) {
+          break;
+        }
+        try {
+          await unlink(entry.path);
+          total -= entry.bytes;
+          removed++;
+        } catch {
+          // Being read right now, most likely. It will be caught next sweep.
+        }
+      }
+      this.#totalBytes = total;
+      this.#logger.info('Trimmed the thumbnail cache', {
+        removed,
+        remainingBytes: total,
+        capBytes: this.#maxBytes,
+      });
     } catch (cause) {
-      this.#logger.debug('Could not build a thumbnail', { filePath, cause: String(cause) });
-      return undefined;
+      this.#logger.debug('Could not trim the thumbnail cache', { cause: String(cause) });
+    } finally {
+      this.#sweeping = false;
     }
+  }
+
+  /** Every cache file with its size and last-used time. */
+  async #listEntries(): Promise<{ path: string; bytes: number; usedAt: number }[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.#directory);
+    } catch {
+      return []; // never written to
+    }
+    const entries: { path: string; bytes: number; usedAt: number }[] = [];
+    for (const name of names) {
+      const filePath = path.join(this.#directory, name);
+      try {
+        const stats = await stat(filePath);
+        if (stats.isFile()) {
+          entries.push({ path: filePath, bytes: stats.size, usedAt: stats.mtimeMs });
+        }
+      } catch {
+        // Vanished between the listing and the stat; nothing to account for.
+      }
+    }
+    return entries;
   }
 }
 

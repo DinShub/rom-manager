@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { isTerminalTaskEvent } from '../src/shared/ipc/tasks';
 import type { LibraryDiff } from '../src/shared/library/diff';
 import type { LibraryFs } from '../src/shared/library/fs';
 import { TaskManager } from '../src/shared/tasks/task-manager';
@@ -56,6 +57,14 @@ export function createTaskManager(deps: TaskManagerDeps): TaskManager {
         taskLog.debug(`Task ${event.type}`, event);
       }
       broadcast('task:event', event);
+      // The index's disk write is debounced (see `IndexStore.patch`), so a task
+      // that reports itself finished could otherwise leave its own changes in
+      // memory only. Here rather than in each runner: it applies to every task
+      // that patches, including the ones that fail or are cancelled part-way,
+      // which are exactly the ones whose partial work should still be kept.
+      if (isTerminalTaskEvent(event)) {
+        void indexes.flush();
+      }
     },
     onFailure: (handle, error) => {
       taskLog.error(`Task ${handle.kind} failed`, { handle, error });

@@ -7,6 +7,7 @@ import { extensionOf, pathKey, stemOf } from '../../src/shared/library/paths';
 import { classifyHttpStatus } from '../../src/shared/scrape/screenscraper-parse';
 import type { ScraperError } from '../../src/shared/scrape/screenscraper';
 import { writeFileAtomic } from '../fs-atomic';
+import { noteSelfWrite } from '../library/self-writes';
 
 /**
  * Downloading and placing scraped media (§7.4, task 7.13).
@@ -39,7 +40,9 @@ export async function fetchMediaBytes(
     if (signal?.aborted === true) {
       throw cause;
     }
-    return { error: { kind: 'network', message: 'Could not download the media file.', retryable: true } };
+    return {
+      error: { kind: 'network', message: 'Could not download the media file.', retryable: true },
+    };
   }
   const httpError = classifyHttpStatus(response.status);
   if (httpError !== undefined) {
@@ -47,7 +50,13 @@ export async function fetchMediaBytes(
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length === 0) {
-    return { error: { kind: 'bad-response', message: 'ScreenScraper returned an empty media file.', retryable: true } };
+    return {
+      error: {
+        kind: 'bad-response',
+        message: 'ScreenScraper returned an empty media file.',
+        retryable: true,
+      },
+    };
   }
   return { bytes };
 }
@@ -74,6 +83,7 @@ export async function installMediaBytes(params: {
   const shadows = await shadowingSiblings(folder, params.basename, params.type, destination);
   await writeFileAtomic(destination, params.bytes);
   for (const sibling of shadows) {
+    noteSelfWrite(sibling); // ours, so the watcher does not ask for a rescan
     await rm(sibling, { force: true }).catch(() => undefined);
   }
 
