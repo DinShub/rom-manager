@@ -1,4 +1,5 @@
 import type { TaskProgress } from '../ipc/tasks';
+import { humaniseErrorMessage } from '../ipc/error-message';
 import { isDirectoryLike, isFileLike, pooledMap } from './fs';
 import type { DirectoryEntry, LibraryFs } from './fs';
 import type { GamelistEntry } from './gamelist';
@@ -90,12 +91,35 @@ export async function scanLibrary(fs: LibraryFs, options: ScanOptions): Promise<
     signal?.throwIfAborted();
     report(`Scanning ${key}…`);
 
-    const scanned = await scanSystem(fs, layout, key, {
-      concurrency,
-      signal,
-      warnings,
-      gamelistLocation: options.gamelistLocation ?? DEFAULT_GAMELIST_LOCATION,
-    });
+    // One system that will not read is one system, not the library. A folder
+    // Windows denies, a drive that went away mid-scan, a junction pointing at
+    // nothing: all of them used to abort the whole walk and lose every system
+    // already scanned — against §10's own rule, *warn, never filter*. The
+    // `system-unreadable` warning code already existed for exactly this and had
+    // nothing that raised it.
+    //
+    // A cancellation is not a scan failure and still stops everything.
+    let scanned: ScannedSystem;
+    try {
+      scanned = await scanSystem(fs, layout, key, {
+        concurrency,
+        signal,
+        warnings,
+        gamelistLocation: options.gamelistLocation ?? DEFAULT_GAMELIST_LOCATION,
+      });
+    } catch (cause) {
+      signal?.throwIfAborted();
+      warnings.push({
+        code: 'system-unreadable',
+        system: key,
+        message: `${key} could not be read, so it is missing from this scan — ${humaniseErrorMessage(
+          cause instanceof Error ? cause.message : String(cause),
+        )}`,
+      });
+      completed++;
+      report(`Could not read ${key}`);
+      continue;
+    }
     if (scanned.games.length === 0) {
       emptySystems.push(key);
     } else {

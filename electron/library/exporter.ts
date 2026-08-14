@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -312,6 +313,14 @@ async function exportToArchive(
     await finished(out);
   } catch (cause) {
     out.destroy();
+    // Wait for the handle to actually close before unlinking. `destroy()` closes
+    // asynchronously and Windows will not remove a file something still holds
+    // open, so without this the removal fails — silently, into the `.catch`
+    // below — and a cancelled export leaves a `.partial` on the user's card.
+    // Intermittent by nature: it is a race, and it lost about one run in four.
+    if (!out.closed) {
+      await once(out, 'close').catch(() => undefined);
+    }
     await rm(temporaryPath, { force: true }).catch(() => undefined);
     throw cause;
   }

@@ -111,6 +111,26 @@ export class ScrapeBatch {
       : undefined,
   );
   readonly failed = computed(() => this.status() === 'failed');
+  /**
+   * A cancelled run is a third ending, and it had no branch.
+   *
+   * `summary` is only set for `completed` and `failed` only for `failed`, so
+   * `cancelled` — which is what pressing Cancel produces — fell through every
+   * condition to the `@else`, which is the *setup form*. Stopping a scrape
+   * therefore looked exactly like never having started one, with no word about
+   * the games it had already written metadata and artwork for.
+   */
+  readonly cancelled = computed(() => this.status() === 'cancelled');
+  /**
+   * What a cancelled run got through before it stopped.
+   *
+   * The task carries its last result even when it did not finish, so the counts
+   * are real rather than a guess; absent, the dialog says the honest thing
+   * instead of a zero it cannot stand behind.
+   */
+  readonly partial = computed(() =>
+    this.cancelled() ? (this.run()?.result() as LibraryScrapeResult | undefined) : undefined,
+  );
 
   show(): void {
     // Default to the most specific scope the context implies.

@@ -90,6 +90,34 @@ describe('installing cores as administrator (§22.3, task 23.4)', () => {
       expect(launcher).toContain('QQBCAEMA');
       expect(launcher).toContain('exit $p.ExitCode');
     });
+
+    // Every assertion above passed while the launcher was a **parse error** —
+    // the four statements were joined with a space, so PowerShell read
+    // `$ErrorActionPreference = 'Stop' $p = Start-Process …` and answered
+    // "Unexpected token '$p' in expression or statement". Substrings cannot
+    // tell you a script runs; separation between statements is what does, and
+    // that is what these pin. `scripts/smoke-s4.mjs` puts the real parser on it.
+    it('separates its statements, which is what makes it run at all', () => {
+      const launcher = elevatedLauncherScript('QQBCAEMA');
+
+      // Three statements, three of them complete: assignment, call, exit.
+      const statements = launcher.split(';').map((part) => part.trim());
+      expect(statements).toHaveLength(3);
+      expect(statements[0]).toBe(`$ErrorActionPreference = 'Stop'`);
+      expect(statements[1]?.startsWith('$p = Start-Process')).toBe(true);
+      expect(statements[2]).toBe('exit $p.ExitCode');
+    });
+
+    it('keeps -ArgumentList in the same statement as Start-Process', () => {
+      // It used to sit on its own line, and a line that continues the previous
+      // one is exactly what breaks when the lines are joined by anything else.
+      const launcher = elevatedLauncherScript('QQBCAEMA');
+      const startProcess = launcher.split(';').find((part) => part.includes('Start-Process'));
+
+      expect(startProcess).toContain('-ArgumentList');
+      // No statement may span a newline: this is a one-line `-Command` payload.
+      expect(launcher).not.toContain('\n');
+    });
   });
 
   describe('a declined prompt is an outcome, not an error', () => {

@@ -424,6 +424,22 @@ export class ExportWizard {
     });
   }
 
+  /**
+   * Which card scan is the current one.
+   *
+   * The path check below is necessary and was not sufficient. The scan re-runs
+   * whenever the scope, the format or the options change, so two can be in
+   * flight for the *same* path at once — and if the older finishes last it
+   * overwrote the newer with a diff computed for a scope the user has already
+   * changed. Swapping to another card and back reaches the same state by a
+   * different route: the path matches again, so a result for the first card
+   * would be accepted as a description of the second.
+   *
+   * A monotonic token says "this is the answer to the question being asked"
+   * in a way a path cannot.
+   */
+  #scanToken = 0;
+
   async #scanCard(
     path: string,
     format: ExportFormat,
@@ -431,6 +447,7 @@ export class ExportWizard {
     includeBios: boolean,
     muos: MuosExportPayloadOptions | undefined,
   ): Promise<void> {
+    const token = ++this.#scanToken;
     this.syncScan.set(undefined);
     this.scanningTarget.set(true);
     try {
@@ -438,12 +455,21 @@ export class ExportWizard {
         includeBios,
         ...(muos ? { muos } : {}),
       });
-      // Ignore a result the user has already navigated away from.
-      if (this.targetKind() === 'sync' && this.destination() === path) {
+      // Ignore a result the user has already navigated away from, or one that a
+      // newer scan has superseded.
+      if (
+        token === this.#scanToken &&
+        this.targetKind() === 'sync' &&
+        this.destination() === path
+      ) {
         this.syncScan.set(result);
       }
     } finally {
-      this.scanningTarget.set(false);
+      // Only the newest scan owns the spinner — an older one finishing must not
+      // report "done" while the current one is still reading the card.
+      if (token === this.#scanToken) {
+        this.scanningTarget.set(false);
+      }
     }
   }
 

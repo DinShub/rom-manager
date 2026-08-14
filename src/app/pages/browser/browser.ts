@@ -1,4 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { NgIcon } from '@ng-icons/core';
 import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
@@ -7,7 +14,7 @@ import { HlmProgressImports } from '@spartan-ng/helm/progress';
 import { LibraryService } from '../../core/library/library.service';
 import { LibraryStore } from '../../core/library/library-store';
 import { ScraperService } from '../../core/scrape/scraper.service';
-import { PANE_LIMITS, ViewPreferencesService } from '../../core/ui/view-preferences';
+import { PANE_LIMITS, ViewPreferencesService, fitPaneWidths } from '../../core/ui/view-preferences';
 import { AboutDialog } from './about-dialog/about-dialog';
 import { AddGames } from './add-games/add-games';
 import { BiosPanel } from './bios/bios-panel';
@@ -63,6 +70,11 @@ import { UpdateBanner } from './update-banner/update-banner';
   templateUrl: './browser.html',
   styleUrl: './browser.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    // Re-fit the panes as the window changes, so a window dragged narrow
+    // squeezes them rather than pushing the details pane off the edge.
+    '(window:resize)': 'onWindowResize()',
+  },
 })
 export default class Browser {
   readonly library = inject(LibraryService);
@@ -83,8 +95,25 @@ export default class Browser {
     void this.#scraper.loadStatus();
   }
 
-  readonly leftWidth = this.#preferences.leftPaneWidth;
-  readonly rightWidth = this.#preferences.rightPaneWidth;
+  /**
+   * The window's width, tracked so the panes can be fitted to it.
+   *
+   * Stored preferences are clamped against each pane's own limits, which say
+   * nothing about how much room there is: 480 + 720 of side panes does not fit
+   * the 900 px minimum window, and the details pane clipped.
+   */
+  readonly #windowWidth = signal(
+    typeof window === 'undefined' ? Number.POSITIVE_INFINITY : window.innerWidth,
+  );
+
+  readonly #fitted = computed(() =>
+    fitPaneWidths(
+      { left: this.#preferences.leftPaneWidth(), right: this.#preferences.rightPaneWidth() },
+      this.#windowWidth(),
+    ),
+  );
+  readonly leftWidth = computed(() => this.#fitted().left);
+  readonly rightWidth = computed(() => this.#fitted().right);
 
   readonly hasLibrary = computed(
     () => this.library.currentRoot() !== undefined || this.store.loaded(),
@@ -109,6 +138,10 @@ export default class Browser {
   // service clamps. Dragging past a limit simply pins there and releases on the
   // first move back — no hidden accumulator to unwind, which is what a resizer
   // that tracks the pointer is supposed to feel like.
+  onWindowResize(): void {
+    this.#windowWidth.set(window.innerWidth);
+  }
+
   resizeLeft(delta: number): void {
     this.#preferences.setPaneWidths({ left: this.leftWidth() + delta });
   }

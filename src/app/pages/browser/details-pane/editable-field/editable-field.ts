@@ -2,8 +2,11 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   effect,
+  inject,
   input,
   output,
   signal,
@@ -40,12 +43,24 @@ import type {
   },
 })
 export class EditableField {
+  /** Captured so `afterNextRender` can be scheduled from an event handler. */
+  readonly #injector = inject(Injector);
+
   /** The gamelist field, which decides how a commit is validated. */
   readonly field = input.required<Field>();
   readonly label = input.required<string>();
   readonly kind = input.required<EditKind>();
   /** The current value as an editable string — the editor's seed. */
   readonly value = input('');
+  /**
+   * Whose value this is. Changing it closes and clears the editor.
+   *
+   * Watching `value` alone was not enough: two games with the same text in a
+   * field — most obviously two with none — leave it unchanged across a
+   * selection change, so a half-typed edit stayed open and committed against
+   * the newly selected game. See the note on `DetailsPane.selectedKey`.
+   */
+  readonly owner = input('');
   /** A prettier rendering for the read-only state; falls back to `value`. */
   readonly display = input('');
   /** Shown in place of an empty value; defaults to "Add <label>". */
@@ -67,11 +82,15 @@ export class EditableField {
   readonly hint = computed(() => this.placeholder() || `Add ${this.label().toLowerCase()}`);
 
   constructor() {
-    // Selecting another game replaces the seed value, which abandons a
-    // half-typed edit rather than carrying it onto a different game.
+    // Selecting another game abandons a half-typed edit rather than carrying it
+    // onto a different game. Keyed on `owner` as well as `value`, and the draft
+    // is cleared too — leaving it set meant the next `startWith` had something
+    // stale to fall back to.
     effect(() => {
+      this.owner();
       this.value();
       this.editing.set(false);
+      this.draft.set('');
       this.error.set(undefined);
     });
   }
@@ -92,13 +111,20 @@ export class EditableField {
     this.draft.set(seed);
     this.error.set(undefined);
     this.editing.set(true);
-    queueMicrotask(() => {
-      const element = this.inputRef()?.nativeElement;
-      element?.focus();
-      if (element instanceof HTMLInputElement && element.type === 'text') {
-        element.select();
-      }
-    });
+    // `afterNextRender`, not `queueMicrotask`: the input does not exist until
+    // Angular has re-rendered for `editing`, and a microtask runs before that —
+    // so `inputRef()` was reliably `undefined` and the editor never actually
+    // took focus. Clicking a field left the caret wherever it already was.
+    afterNextRender(
+      () => {
+        const element = this.inputRef()?.nativeElement;
+        element?.focus();
+        if (element instanceof HTMLInputElement && element.type === 'text') {
+          element.select();
+        }
+      },
+      { injector: this.#injector },
+    );
   }
 
   cancel(): void {

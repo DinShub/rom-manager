@@ -59,6 +59,8 @@ export class NormalizeNames {
   /** Changing rows the user unticked, by game key — opt-out from "all changed". */
   readonly #excluded = signal<ReadonlySet<string>>(new Set<string>());
   readonly summary = signal<{ renamed: number; unchanged: number } | undefined>(undefined);
+  /** Why the apply did not happen. A failure with nothing said is not a failure. */
+  readonly error = signal<string | undefined>(undefined);
 
   readonly selectionCount = this.#store.selectionCount;
   readonly selectedSystem = this.#store.selectedSystem;
@@ -161,13 +163,25 @@ export class NormalizeNames {
 
     const unchanged = this.unchangedCount();
     this.applying.set(true);
-    // A hand-chosen title, so it is marked manual and protected from a later
-    // overwrite-scrape (§8.1), exactly as the single-game action does.
-    const written = await this.#library.saveMetadataBatch(edits, { manual: true });
-    this.applying.set(false);
-    if (written !== undefined) {
+    this.error.set(undefined);
+    try {
+      // A hand-chosen title, so it is marked manual and protected from a later
+      // overwrite-scrape (§8.1), exactly as the single-game action does.
+      const written = await this.#library.saveMetadataBatch(edits, { manual: true });
+      if (written === undefined) {
+        // The write did not happen, and this branch used to be empty: the
+        // dialog sat there with the button re-enabled and nothing said, which
+        // reads as "nothing was worth doing" rather than "that did not work".
+        this.error.set(
+          `Those ${edits.length} name${edits.length === 1 ? '' : 's'} could not be written. ` +
+            'Nothing was changed — check the library is still connected and try again.',
+        );
+        return;
+      }
       this.summary.set({ renamed: written, unchanged });
       this.#notify.success('Names normalized', `${written} renamed · ${unchanged} unchanged`);
+    } finally {
+      this.applying.set(false);
     }
   }
 }

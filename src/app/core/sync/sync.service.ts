@@ -174,7 +174,11 @@ export class SyncService {
     this.#busy.set(true);
     try {
       const result = await this.#ipc.invoke('sync:configure-folder', { rootPath });
-      this.#notify.info(result.message);
+      if (result.ok) {
+        this.#notify.success(result.message);
+      } else {
+        this.#notify.failure('Could not set up the saves folder', result.message);
+      }
       for (const problem of result.problems) {
         // Reported, never corrected: an adopted folder belongs to whoever made it.
         this.#notify.info('The folder Syncthing already has', problem);
@@ -202,7 +206,7 @@ export class SyncService {
           this.#notify.info('Worth knowing about that folder', problem);
         }
       } else {
-        this.#notify.info('Could not use the existing folders', result.message);
+        this.#notify.failure('Could not use the existing folders', result.message);
       }
       await this.refresh();
       await this.scanSaves();
@@ -225,7 +229,7 @@ export class SyncService {
       if (result.ok) {
         this.#notify.success(result.message);
       } else {
-        this.#notify.info(result.message);
+        this.#notify.failure('Could not write the ignore patterns', result.message);
       }
       await this.refresh();
     } catch (cause) {
@@ -257,7 +261,7 @@ export class SyncService {
           );
         }
       } else {
-        this.#notify.info('Pairing did not complete', result.message);
+        this.#notify.failure('Pairing did not complete', result.message);
       }
       await this.refresh();
     } catch (cause) {

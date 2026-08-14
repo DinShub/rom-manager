@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { toast } from '@spartan-ng/brain/sonner';
 
 import type { AppErrorNotice } from '../../../shared/ipc/contract';
+import { humaniseErrorMessage } from '../../../shared/ipc/error-message';
 import type { IpcError } from '../../../shared/ipc/errors';
 import { IpcService } from './ipc.service';
 
@@ -42,15 +43,22 @@ export class AppErrorService {
   }
 }
 
+/**
+ * The description under a toast's title.
+ *
+ * `error.message` used to go through verbatim, which meant a user hitting a
+ * missing file read `File system error — ENOENT: no such file or directory,
+ * open 'D:\Emulators Stuff\Roms\gba\Golden Sun.gba'`. The intent not to do that
+ * was already written down — on `IpcError.details`, the field that is never
+ * displayed — so this applies it to the one that is.
+ *
+ * The `code` prefixes are gone with it. `humaniseErrorMessage` already says
+ * *what* happened in words; "File system error — That file is open in another
+ * program" is a label in front of a sentence that did not need one.
+ */
 function describe(error: IpcError): string {
-  switch (error.code) {
-    case 'unavailable':
-      return 'This action requires the desktop app.';
-    case 'not-found':
-      return `Not found — ${error.message}`;
-    case 'io':
-      return `File system error — ${error.message}`;
-    default:
-      return error.message;
+  if (error.code === 'unavailable') {
+    return 'This action requires the desktop app.';
   }
+  return humaniseErrorMessage(error.message);
 }

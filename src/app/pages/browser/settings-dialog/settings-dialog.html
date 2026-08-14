@@ -156,7 +156,7 @@
                 autocomplete="new-password"
               />
               @if (memberError()) {
-                <small class="settings__error">{{ memberError() }}</small>
+                <small class="settings__error" role="alert">{{ memberError() }}</small>
               }
             </div>
 

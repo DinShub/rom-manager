@@ -367,7 +367,9 @@ export class RetroArchSetup {
         const elevated = (result as LibraryPrepareLaunchResult | undefined)?.elevated;
         if (elevated?.status === 'declined') {
           this.elevatedNote.set(UAC_DECLINED_MESSAGE);
-          this.#notify.info('Nothing was installed', 'Windows did not grant permission.');
+          // An outcome rather than an error — but the user asked for an install
+          // and did not get one, so it must not arrive looking like a success.
+          this.#notify.failure('Nothing was installed', 'Windows did not grant permission.');
           return;
         }
         if (elevated?.status === 'failed') {

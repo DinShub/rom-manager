@@ -217,6 +217,17 @@ export class DetailsPane {
     const game = this.game();
     return game === undefined ? undefined : gameKey(game);
   });
+  /**
+   * The selected game's identity, handed to each inline editor.
+   *
+   * They used to abandon a half-typed edit by watching their own `value` input,
+   * which fails in the case that matters: two games whose field happens to hold
+   * the same text — two unrated games, two with no description — produce no
+   * change for the editor to notice, so it stayed open and the draft committed
+   * against whichever game was now selected. Identity changes even when the
+   * value does not.
+   */
+  readonly selectedKey = computed(() => this.#selectedKey() ?? '');
   readonly canUndo = computed(() => {
     const edit = this.#lastEdit();
     return edit !== undefined && edit.key === this.#selectedKey();

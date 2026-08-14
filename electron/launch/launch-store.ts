@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { coverageForSystem } from '../../src/shared/bios/bios-coverage';
 import { identifyInventory } from '../../src/shared/bios/bios-inventory';
+import { humaniseErrorMessage } from '../../src/shared/ipc/error-message';
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import { biosDirectoryFor } from '../../src/shared/library/layout';
@@ -616,14 +617,24 @@ export class LaunchStore {
     }
   }
 
-  /** Spawns the child, tracks it, and wires its exit to play tracking + a broadcast. */
-  #spawn(
+  /**
+   * Spawns the child, tracks it, and wires its exit to play tracking + a
+   * broadcast.
+   *
+   * **Waits for the spawn to actually happen before reporting it.** `spawn()`
+   * returns a `ChildProcess` immediately and reports failure later, on the
+   * `error` event — so returning `{ launched: true }` on the next line said
+   * "Launching" for an executable that was never going to start, and the user
+   * watched for a window that never came. Node emits exactly one of `spawn` or
+   * `error`, which makes the wait bounded and the answer definite.
+   */
+  async #spawn(
     request: LaunchRequest,
     basename: string,
     kind: EmulatorKind,
     executablePath: string,
     args: readonly string[],
-  ): LaunchResult {
+  ): Promise<LaunchResult> {
     const launchId = String(this.#nextId++);
     const game: RunningGame = {
       launchId,
@@ -647,8 +658,34 @@ export class LaunchStore {
       windowsHide: false,
     });
 
+    // Exactly one of these fires, and until one of them does there is nothing
+    // truthful to tell the user.
+    const failure = await new Promise<Error | undefined>((resolve) => {
+      child.once('spawn', () => resolve(undefined));
+      child.once('error', (cause: Error) => resolve(cause));
+    });
+
+    if (failure !== undefined) {
+      this.#deps.logger.error('Emulator failed to start', {
+        executablePath,
+        cause: String(failure),
+      });
+      // Never entered `#running`, so there is no session to finish and no play
+      // time to record — a game that did not start did not run for 0 seconds.
+      return {
+        launched: false,
+        reason: 'launch-failed',
+        detail: humaniseErrorMessage(failure.message),
+      };
+    }
+
     child.on('error', (cause) => {
-      this.#deps.logger.error('Emulator failed to start', { executablePath, cause: String(cause) });
+      // After a successful spawn this is a mid-flight failure, not a start-up
+      // one; the child is tracked by now, so it has to be finished properly.
+      this.#deps.logger.error('The emulator stopped unexpectedly', {
+        executablePath,
+        cause: String(cause),
+      });
       this.#finish(launchId, null);
     });
     child.on('exit', (code) => this.#finish(launchId, code));

@@ -84,10 +84,15 @@
   (scroll)="onScroll()"
   (keydown)="onKeydown($event)"
 >
-  @if (system() === undefined) {
+  @if (system() === undefined && collection() === undefined) {
     <div class="grid__empty">
       <ng-icon name="lucideLayoutGrid" />
       <p>Pick a system on the left to see its games.</p>
+    </div>
+  } @else if (collection() !== undefined && allGames().length === 0) {
+    <div class="grid__empty">
+      <ng-icon name="lucideInbox" />
+      <p>Nothing is in “{{ collection() }}” yet.</p>
     </div>
   } @else if (allGames().length === 0) {
     <div class="grid__empty">

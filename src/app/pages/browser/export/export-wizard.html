@@ -615,7 +615,9 @@
             <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
               <hlm-progress-indicator />
             </hlm-progress>
-            <small>{{ progressMessage() ?? 'Exporting…' }}</small>
+            <small role="status" aria-live="polite">{{
+              progressMessage() ?? 'Exporting…'
+            }}</small>
           </div>
         } @else if (summary(); as summary) {
           <div class="export__summary">
@@ -631,9 +633,9 @@
             </div>
           </div>
         } @else if (status() === 'cancelled') {
-          <p class="export__error"><ng-icon name="lucideBan" /> Export cancelled.</p>
+          <p class="export__error" role="alert"><ng-icon name="lucideBan" /> Export cancelled.</p>
         } @else if (failed()) {
-          <p class="export__error">
+          <p class="export__error" role="alert">
             <ng-icon name="lucideCircleAlert" />
             {{ run.error()?.message ?? 'The export failed.' }}
           </p>

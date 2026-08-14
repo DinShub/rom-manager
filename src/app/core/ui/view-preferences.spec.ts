@@ -1,10 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 
 import {
+  MIN_GRID_WIDTH,
   PANE_LIMITS,
   ViewPreferencesService,
   clearStoredViewPreferences,
   defaultViewPreferences,
+  fitPaneWidths,
   normaliseViewPreferences,
 } from './view-preferences';
 
@@ -112,5 +114,52 @@ describe('ViewPreferencesService', () => {
   it('clamps a width set through the service', () => {
     service.setPaneWidths({ left: 5 });
     expect(service.leftPaneWidth()).toBe(PANE_LIMITS.left.min);
+  });
+});
+
+describe('fitPaneWidths', () => {
+  /** `package.json` sets `minWidth: 900` on the BrowserWindow. */
+  const MINIMUM_WINDOW = 900;
+
+  it('leaves both panes alone when the window has room', () => {
+    expect(fitPaneWidths({ left: 260, right: 380 }, 1400)).toEqual({ left: 260, right: 380 });
+  });
+
+  it('fits both panes and a usable grid into the smallest window the app allows', () => {
+    // Each pane at its own maximum is legal on its own — and 480 + 720 does not
+    // fit in 900, which is how the details pane came to run off the edge.
+    const fitted = fitPaneWidths({ left: 480, right: 720 }, MINIMUM_WINDOW);
+
+    expect(fitted.left + fitted.right + MIN_GRID_WIDTH).toBeLessThanOrEqual(MINIMUM_WINDOW);
+    expect(fitted.left).toBeGreaterThanOrEqual(PANE_LIMITS.left.min);
+    expect(fitted.right).toBeGreaterThanOrEqual(PANE_LIMITS.right.min);
+  });
+
+  it('takes it off the right pane first, and only then the left', () => {
+    // The right is one game's details and narrows readably; the left is a list
+    // of system names and stops being usable much sooner.
+    const gentle = fitPaneWidths({ left: 260, right: 720 }, 1200);
+    expect(gentle.left).toBe(260);
+    expect(gentle.right).toBeLessThan(720);
+
+    const severe = fitPaneWidths({ left: 480, right: 720 }, MINIMUM_WINDOW);
+    expect(severe.right).toBe(PANE_LIMITS.right.min);
+    expect(severe.left).toBeLessThan(480);
+  });
+
+  it('pins both to their minimums rather than going negative in a tiny window', () => {
+    // Smaller than the app claims to support: something must overflow, and the
+    // grid is the thing the window is for.
+    expect(fitPaneWidths({ left: 480, right: 720 }, 400)).toEqual({
+      left: PANE_LIMITS.left.min,
+      right: PANE_LIMITS.right.min,
+    });
+  });
+
+  it('still honours each pane’s own limits', () => {
+    expect(fitPaneWidths({ left: 5, right: 9_000 }, 4000)).toEqual({
+      left: PANE_LIMITS.left.min,
+      right: PANE_LIMITS.right.max,
+    });
   });
 });

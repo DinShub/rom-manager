@@ -181,7 +181,9 @@
             <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
               <hlm-progress-indicator />
             </hlm-progress>
-            <small>{{ progressMessage() ?? 'Importing…' }}</small>
+            <small role="status" aria-live="polite">{{
+              progressMessage() ?? 'Importing…'
+            }}</small>
           </div>
         } @else if (result(); as result) {
           <div class="import__result">
@@ -199,9 +201,9 @@
             </div>
           </div>
         } @else if (status() === 'cancelled') {
-          <p class="import__error"><ng-icon name="lucideBan" /> Import cancelled.</p>
+          <p class="import__error" role="alert"><ng-icon name="lucideBan" /> Import cancelled.</p>
         } @else if (failed()) {
-          <p class="import__error">
+          <p class="import__error" role="alert">
             <ng-icon name="lucideCircleAlert" />
             {{ run.error()?.message ?? 'The import failed.' }}
           </p>

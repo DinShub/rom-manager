@@ -98,6 +98,16 @@ export class GameGrid {
 
   readonly system = this.#store.selectedSystem;
   readonly systemKey = this.#store.selectedSystemKey;
+  /**
+   * The active collection, when one is the filter (§22.7).
+   *
+   * The grid's empty states used to ask `system()` alone, so picking a
+   * collection with no system selected — which is the ordinary way to use one —
+   * answered "Pick a system on the left", the one thing the user had just
+   * decided not to do. What the empty state has to describe is the active
+   * *scope*, and the scope is one of these two.
+   */
+  readonly collection = this.#store.activeCollection;
   readonly selectionCount = this.#store.selectionCount;
 
   readonly artType = computed(() => this.#preferences.artTypeFor(this.systemKey()));

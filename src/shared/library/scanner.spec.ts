@@ -242,6 +242,57 @@ describe('scanLibrary progress and control', () => {
     expect(result.gameCount).toBe(9);
   });
 
+  describe('a system folder that will not read (§10, warn never filter)', () => {
+    it('loses that system, not the scan', async () => {
+      const broken = createFixtureLibrary();
+      // Windows denying a folder, a drive that went away mid-scan, a junction
+      // pointing at nothing. This used to throw out of `scanLibrary` and take
+      // every system already scanned with it.
+      broken.failOn(`${FIXTURE_ROOT}/Roms/gba`, 'EACCES', { onStat: true, onRead: true });
+      const original = broken.readDirectory.bind(broken);
+      broken.readDirectory = async (path: string) => {
+        if (path === `${FIXTURE_ROOT}/Roms/gba`) {
+          const error = new Error(`EACCES: permission denied, scandir '${path}'`) as Error & {
+            code: string;
+          };
+          error.code = 'EACCES';
+          throw error;
+        }
+        return original(path);
+      };
+
+      const result = await scan(broken);
+
+      expect(systemKeys(result)).not.toContain('gba');
+      // Everything else survives — that is the whole point.
+      expect(systemKeys(result)).toContain('snes');
+      expect(systemKeys(result)).toContain('psx');
+      expect(result.gameCount).toBeGreaterThan(0);
+    });
+
+    it('says so, in words, rather than dropping it silently', async () => {
+      const broken = createFixtureLibrary();
+      const original = broken.readDirectory.bind(broken);
+      broken.readDirectory = async (path: string) => {
+        if (path === `${FIXTURE_ROOT}/Roms/gba`) {
+          throw Object.assign(new Error(`EACCES: permission denied, scandir '${path}'`), {
+            code: 'EACCES',
+          });
+        }
+        return original(path);
+      };
+
+      const warning = (await scan(broken)).warnings.find(
+        (candidate) => candidate.code === 'system-unreadable',
+      );
+
+      expect(warning?.system).toBe('gba');
+      // Humanised on the way through: no raw errno, no full path.
+      expect(warning?.message).toContain('gba');
+      expect(warning?.message).not.toContain('EACCES');
+    });
+  });
+
   it('returns an empty result for a root with no Roms folder', async () => {
     const result = await scanLibrary(new MemoryFs(), {
       rootPath: 'L:/not-a-library',

@@ -339,6 +339,16 @@ export class PlayGame {
           this.open.set(true);
         }
         break;
+      case 'launch-failed':
+        // The emulator was spawned and refused to start. This used to be
+        // unreachable, because a launch reported success before the child had
+        // said anything at all — so the user was told "Launching" and then
+        // watched for a window that never came.
+        this.#notify.failure(
+          'The emulator did not start',
+          result.detail ?? 'Windows would not run it. Check the emulator in Settings.',
+        );
+        break;
       default:
         break;
     }

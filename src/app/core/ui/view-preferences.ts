@@ -31,6 +31,53 @@ export const PANE_LIMITS = {
   right: { min: 280, max: 720, initial: 380 },
 } as const;
 
+/**
+ * What the centre pane needs before the side panes may have the rest.
+ *
+ * The grid is the point of the window; a browser whose middle column has been
+ * squeezed to nothing is not a layout, it is two sidebars.
+ */
+export const MIN_GRID_WIDTH = 320;
+
+/**
+ * Pane widths that fit the window they are in.
+ *
+ * Each pane was clamped only against its *own* limits, which are independent of
+ * each other and of the window: 480 + 720 is 1 200 px of side panes, and the
+ * app's minimum window is 900. At that size the details pane simply ran off the
+ * edge and clipped. Nothing was wrong with either width on its own — the sum
+ * was never checked.
+ *
+ * The right pane gives way first: it is the details of one game, and it degrades
+ * to a narrower column readably. The left is a list of system names, which stops
+ * being usable much sooner. Below the point where even both minimums fit, both
+ * are pinned to their minimums — the window is then smaller than the app claims
+ * to support, and something has to overflow; better the panes than the grid.
+ */
+export function fitPaneWidths(
+  widths: { readonly left: number; readonly right: number },
+  windowWidth: number,
+): { left: number; right: number } {
+  const left = clampTo(widths.left, PANE_LIMITS.left);
+  const right = clampTo(widths.right, PANE_LIMITS.right);
+
+  const available = Math.max(0, windowWidth - MIN_GRID_WIDTH);
+  if (left + right <= available) {
+    return { left, right };
+  }
+
+  const fittedRight = Math.max(PANE_LIMITS.right.min, available - left);
+  if (left + fittedRight <= available) {
+    return { left, right: fittedRight };
+  }
+  const fittedLeft = Math.max(PANE_LIMITS.left.min, available - PANE_LIMITS.right.min);
+  return { left: fittedLeft, right: PANE_LIMITS.right.min };
+}
+
+function clampTo(value: number, limits: { min: number; max: number }): number {
+  return Math.min(limits.max, Math.max(limits.min, Math.round(value)));
+}
+
 /** The media a scrape downloads before the user has chosen a set (task 7.12). */
 export const DEFAULT_SCRAPE_MEDIA_TYPES: readonly MediaType[] = [
   'covers',

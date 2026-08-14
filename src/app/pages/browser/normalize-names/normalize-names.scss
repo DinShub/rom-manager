@@ -8,6 +8,12 @@
   gap: 1.25rem;
 }
 
+/* An apply that did not happen, said out loud — matches `.batch__error`. */
+.normalize__error {
+  margin: 0;
+  color: var(--destructive, #f87171);
+}
+
 .normalize__section {
   display: flex;
   flex-direction: column;

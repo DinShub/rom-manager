@@ -25,6 +25,9 @@
         </div>
       } @else {
         <div class="normalize__body">
+          @if (error(); as failure) {
+            <p class="normalize__error" role="alert">{{ failure }}</p>
+          }
           <div class="normalize__section">
             <span class="normalize__heading">What to normalize</span>
             <hlm-toggle-group

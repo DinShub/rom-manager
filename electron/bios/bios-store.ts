@@ -167,16 +167,29 @@ export class BiosStore {
           md5 = prior.md5; // unchanged since last scan — reuse the hash (§5.5)
           reused += 1;
         } else {
-          md5 = await hashFileMd5(full, info.size, {
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-            onProgress: (bytes, total) =>
-              options.onProgress?.({
-                completed: done,
-                total: names.length,
-                message: `Hashing ${fileName} (${percent(bytes, total)})`,
-              }),
-          });
-          hashed += 1;
+          try {
+            md5 = await hashFileMd5(full, info.size, {
+              ...(options.signal === undefined ? {} : { signal: options.signal }),
+              onProgress: (bytes, total) =>
+                options.onProgress?.({
+                  completed: done,
+                  total: names.length,
+                  message: `Hashing ${fileName} (${percent(bytes, total)})`,
+                }),
+            });
+            hashed += 1;
+          } catch (cause) {
+            options.signal?.throwIfAborted();
+            // One file that will not read is one file. Aborting here lost the
+            // whole BIOS scan — and, because this also runs after an import,
+            // failed a write that had already succeeded. Left without a hash it
+            // identifies as `unknown`, which is the honest answer and exactly
+            // what §10's four states exist to express.
+            this.#logger.warn('Could not hash a BIOS file; leaving it unidentified', {
+              path: full,
+              cause: String(cause),
+            });
+          }
         }
       }
 

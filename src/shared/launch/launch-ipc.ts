@@ -63,7 +63,18 @@ export type LaunchRefusal =
   | 'bios-blocked'
   | 'no-core'
   | 'not-configured'
-  | 'emulator-path-invalid';
+  | 'emulator-path-invalid'
+  /**
+   * The emulator was spawned and did not start (§11.5).
+   *
+   * Distinct from `emulator-path-invalid`, which is decided *before* spawning
+   * by looking at the path. This one is the child process itself refusing —
+   * deleted between the check and the spawn, not executable, blocked by
+   * security software. Every launch used to report success the instant `spawn`
+   * returned, which is before Node has emitted either `spawn` or `error`, so a
+   * launch that never happened said "Launching" and then nothing appeared.
+   */
+  | 'launch-failed';
 
 /**
  * A configured emulator path that no longer exists (§17.4) — a custom emulator's
@@ -88,6 +99,8 @@ export interface LaunchResult {
   readonly bios?: BiosLaunchGate;
   /** The broken emulator, when refused for `emulator-path-invalid` (§17.4). */
   readonly emulator?: EmulatorPathProblem;
+  /** Why the spawn failed, when refused for `launch-failed`. */
+  readonly detail?: string;
   /** The running-game handle, when launched. */
   readonly running?: RunningGame;
 }

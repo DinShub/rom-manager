@@ -99,14 +99,24 @@ export function elevatedMoveScript(plan: ElevatedInstallPlan): string {
  * The outer command: one `Start-Process -Verb RunAs`, waited on, whose exit code
  * becomes ours. The inner script travels **base64-encoded** (`-EncodedCommand`)
  * so no amount of quoting in a Windows path can change what runs.
+ *
+ * **The separator is `;` and that is the whole point of this function.** It used
+ * to be built as four lines joined by a *space*, which produces
+ * `$ErrorActionPreference = 'Stop' $p = Start-Process …` — not valid
+ * PowerShell. Its own parser answers *"Unexpected token '$p' in expression or
+ * statement"*, so "Install as administrator" could never do anything but fail,
+ * and it failed **after** the user had been shown and accepted a UAC prompt.
+ *
+ * Each element below is therefore one complete statement, `-ArgumentList`
+ * included: a line that continues onto the next is the shape that made this
+ * wrong in the first place.
  */
 export function elevatedLauncherScript(encodedCommand: string): string {
   return [
     `$ErrorActionPreference = 'Stop'`,
-    `$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden`,
-    `  -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encodedCommand}'`,
+    `$p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encodedCommand}'`,
     `exit $p.ExitCode`,
-  ].join(' ');
+  ].join('; ');
 }
 
 /**

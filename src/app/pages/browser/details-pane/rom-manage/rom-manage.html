@@ -31,7 +31,7 @@
         >
       </div>
       @if (previewError(); as error) {
-        <p class="manage__error"><ng-icon name="lucideCircleAlert" /> {{ error }}</p>
+        <p class="manage__error" role="alert"><ng-icon name="lucideCircleAlert" /> {{ error }}</p>
       }
       @if (plan(); as plan) {
         <ul class="manage__changes">
@@ -82,7 +82,7 @@
         </hlm-select>
       </div>
       @if (previewError(); as error) {
-        <p class="manage__error"><ng-icon name="lucideCircleAlert" /> {{ error }}</p>
+        <p class="manage__error" role="alert"><ng-icon name="lucideCircleAlert" /> {{ error }}</p>
       }
       @if (plan(); as plan) {
         @for (warning of plan.warnings; track $index) {
