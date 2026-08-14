@@ -6,6 +6,7 @@ import {
   isSyncConfigured,
   proposedSavesPath,
   resolveSaveDirs,
+  saveSortingFor,
   savesFolderId,
   usesAdoptedFolders,
   usesDefaultSavesPath,
@@ -33,7 +34,9 @@ describe('the sync settings block (§23.14, task 27.3)', () => {
   });
 
   it('keeps an absolute shared folder and drops anything else', () => {
-    expect(normaliseSyncSettings({ sharedSavesPath: 'E:\\Saves' }).sharedSavesPath).toBe('E:\\Saves');
+    expect(normaliseSyncSettings({ sharedSavesPath: 'E:\\Saves' }).sharedSavesPath).toBe(
+      'E:\\Saves',
+    );
     for (const bad of ['', 'Saves', 42, null]) {
       expect(normaliseSyncSettings({ sharedSavesPath: bad }).sharedSavesPath).toBeUndefined();
     }
@@ -134,9 +137,9 @@ describe('the sync settings block (§23.14, task 27.3)', () => {
   });
 
   it('normalises a manual endpoint to scheme and host, and drops the rest', () => {
-    expect(normaliseSyncSettings({ manualEndpoint: 'http://192.168.1.9:8384/' }).manualEndpoint).toBe(
-      'http://192.168.1.9:8384',
-    );
+    expect(
+      normaliseSyncSettings({ manualEndpoint: 'http://192.168.1.9:8384/' }).manualEndpoint,
+    ).toBe('http://192.168.1.9:8384');
     for (const bad of ['file:///etc/passwd', 'not a url', '', 42]) {
       expect(normaliseSyncSettings({ manualEndpoint: bad }).manualEndpoint).toBeUndefined();
     }
@@ -162,5 +165,54 @@ describe('the sync settings block (§23.14, task 27.3)', () => {
       scanAfterPlay: false,
       warnOnOutstanding: true,
     });
+  });
+});
+
+describe('saveSortingFor (§23.3)', () => {
+  const adopted = normaliseSyncSettings({ saveDir: 'E:\\saves', stateDir: 'E:\\states' });
+
+  it('always sorts a folder the app created — it filled it that way', () => {
+    const created = normaliseSyncSettings({ sharedSavesPath: 'E:\\Shared' });
+
+    // Even against an install that has sorting off: this folder is not theirs,
+    // and re-pointing it flat would strand what earlier launches already wrote.
+    expect(saveSortingFor(created, false)).toBe(true);
+    expect(saveSortingFor(defaultSyncSettings(), false)).toBe(true);
+  });
+
+  it('honours what the adopted install was recorded as doing', () => {
+    const flat = normaliseSyncSettings({ ...adopted, sortSavesByCore: false });
+
+    expect(saveSortingFor(flat, true)).toBe(false);
+    expect(
+      saveSortingFor(normaliseSyncSettings({ ...adopted, sortSavesByCore: true }), false),
+    ).toBe(true);
+  });
+
+  it('asks the install when the setup predates the record', () => {
+    // Adopted under 27.12/27.13, before the flag was stored. Falling straight
+    // to `true` here is what hid the flat saves of anyone who turned it off.
+    expect(adopted.sortSavesByCore).toBeUndefined();
+    expect(saveSortingFor(adopted, false)).toBe(false);
+    expect(saveSortingFor(adopted, true)).toBe(true);
+  });
+
+  it('sorts when there is no install to ask — RetroArch default, old behaviour', () => {
+    expect(saveSortingFor(adopted, undefined)).toBe(true);
+  });
+
+  it('drops a recorded flag when the pair it belonged to goes away', () => {
+    // A created folder replaces an adopted pair; a stale `false` left behind
+    // would flatten a folder this app had been filling sorted.
+    const replaced = normaliseSyncSettings({
+      ...adopted,
+      sortSavesByCore: false,
+      saveDir: undefined,
+      stateDir: undefined,
+      sharedSavesPath: 'E:\\Shared',
+    });
+
+    expect(replaced.sortSavesByCore).toBeUndefined();
+    expect(saveSortingFor(replaced, false)).toBe(true);
   });
 });

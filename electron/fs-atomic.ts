@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -37,6 +37,61 @@ export async function writeFileAtomic(
 
 export async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
   await writeFileAtomic(filePath, `${JSON.stringify(value, undefined, 2)}\n`);
+}
+
+/**
+ * Moves a file, degrading to copy-verify-remove when the two paths are on
+ * different volumes.
+ *
+ * `rename` is atomic and instant on one volume, and throws `EXDEV` across two —
+ * which is not an exotic case here but the ordinary one. A library on `D:` with
+ * its saves synchronised into a folder on `C:` is exactly the setup §23 exists
+ * for, and a ROM folder junctioned onto another drive is how people fit a
+ * library on a small SSD.
+ *
+ * The order is the whole point: **copy, verify, then remove the source.** The
+ * copy lands through {@link copyFileAtomic}, so a torn write never appears at
+ * the destination at all; the size is then checked against the source, because
+ * a card that is failing can complete a short write without erroring. Only once
+ * both agree is the original unlinked. Anything that goes wrong leaves the
+ * source where it was and no file at the destination — the same invariant
+ * `FileTransaction` builds its rollback on.
+ *
+ * Not verified: the bytes themselves. Reading back tens of megabytes of
+ * savestates per file to compare them would cost more than it buys against
+ * `copyFile` plus an atomic rename, and a short copy is what a real failure
+ * looks like.
+ */
+export async function moveFileAcrossVolumes(fromPath: string, toPath: string): Promise<void> {
+  await mkdir(path.dirname(toPath), { recursive: true });
+  try {
+    await rename(fromPath, toPath);
+    return;
+  } catch (cause) {
+    if ((cause as { code?: string } | null)?.code !== 'EXDEV') {
+      throw cause;
+    }
+  }
+
+  const source = await stat(fromPath);
+  await copyFileAtomic(fromPath, toPath);
+  const copied = await stat(toPath).catch(() => undefined);
+  if (copied === undefined || copied.size !== source.size) {
+    await rm(toPath, { force: true }).catch(() => undefined);
+    throw new Error(
+      `Copying ${fromPath} across volumes produced ${copied?.size ?? 'no'} bytes of ${source.size}; ` +
+        'the original was left where it is.',
+    );
+  }
+
+  try {
+    await rm(fromPath);
+  } catch (cause) {
+    // The copy is good but the original will not go. Two files is a mess; one
+    // file in the wrong place with the app believing it moved is data loss.
+    await rm(toPath, { force: true }).catch(() => undefined);
+    throw cause;
+  }
 }
 
 /**

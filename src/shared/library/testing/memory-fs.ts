@@ -20,10 +20,40 @@ export interface MemoryFile {
   readonly unreadable?: boolean;
 }
 
+/**
+ * Which half of a move a rule applies to.
+ *
+ * A move has two paths and the interesting failures are asymmetric: a rollback
+ * that cannot put a file *back* is a different bug from one that could not move
+ * it in the first place, and only `'from'`/`'to'` can tell them apart.
+ */
+export type MoveDirection = 'from' | 'to' | 'both';
+
+/** What a {@link MemoryFs.failOn} rule breaks. Anything omitted still works. */
+export interface FailureRule {
+  readonly onMove?: MoveDirection;
+  readonly onDelete?: boolean;
+  readonly onStat?: boolean;
+  readonly onRead?: boolean;
+  readonly onWrite?: boolean;
+  /**
+   * Fail only the first `times` matching calls, then behave normally — the way
+   * a transient lock does. Unlimited when omitted.
+   */
+  readonly times?: number;
+}
+
+interface ActiveRule extends FailureRule {
+  readonly code: string;
+  remaining: number;
+}
+
 export class MemoryFs implements LibraryMutateFs {
   readonly #files = new Map<string, MemoryFile & { path: string }>();
   /** Lower-cased path → the path as it was written, so case is preserved. */
   readonly #directories = new Map<string, string>();
+  /** Lower-cased path → the injected failure that applies to it. */
+  readonly #failures = new Map<string, ActiveRule>();
   /** Every call, in order — lets tests assert that work is not repeated. */
   readonly calls: string[] = [];
 
@@ -46,6 +76,66 @@ export class MemoryFs implements LibraryMutateFs {
   removeFile(path: string): this {
     this.#files.delete(key(normalise(path)));
     return this;
+  }
+
+  /**
+   * Makes operations on `path` throw a real-shaped `errno` error.
+   *
+   * `unreadable` covers the one case where a file is simply inaccessible, but
+   * the failures that torn rollbacks actually turn on are narrower than that: a
+   * `deleteFile` that throws EBUSY while the bytes are still there, a move that
+   * fails in one direction only, a `stat` that throws EPERM instead of
+   * answering "absent". None of those were constructible, so every rollback
+   * path was proven only against a filesystem that never fails mid-rollback.
+   *
+   * ```ts
+   * // The undo of `move(a, b)` cannot put the file back.
+   * fs.failOn(b, 'EBUSY', { onMove: 'from' });
+   * ```
+   */
+  failOn(path: string, code: string, rule: FailureRule = { onMove: 'both' }): this {
+    this.#failures.set(key(normalise(path)), {
+      ...rule,
+      code,
+      remaining: rule.times ?? Number.POSITIVE_INFINITY,
+    });
+    return this;
+  }
+
+  /** Lifts every injected failure — for a test that recovers and retries. */
+  clearFailures(): this {
+    this.#failures.clear();
+    return this;
+  }
+
+  /** The rule covering `path`, if one is armed. */
+  #ruleFor(path: string): ActiveRule | undefined {
+    const rule = this.#failures.get(key(normalise(path)));
+    return rule !== undefined && rule.remaining > 0 ? rule : undefined;
+  }
+
+  /** Throws if a rule breaks this operation on `path`, consuming one `times`. */
+  #failIfArmed(path: string, operation: 'onDelete' | 'onStat' | 'onRead' | 'onWrite'): void {
+    const rule = this.#ruleFor(path);
+    if (rule?.[operation] !== true) {
+      return;
+    }
+    rule.remaining--;
+    throw errnoError(rule.code, SYSCALL_OF[operation], path);
+  }
+
+  /** As above for a move, where a rule may cover only one end of the pair. */
+  #failIfMoveArmed(fromPath: string, toPath: string): void {
+    for (const [path, direction] of [
+      [fromPath, 'from'],
+      [toPath, 'to'],
+    ] as const) {
+      const rule = this.#ruleFor(path);
+      if (rule?.onMove === direction || rule?.onMove === 'both') {
+        rule.remaining--;
+        throw errnoError(rule.code, 'rename', fromPath, toPath);
+      }
+    }
   }
 
   join(...segments: string[]): string {
@@ -81,6 +171,7 @@ export class MemoryFs implements LibraryMutateFs {
 
   async stat(targetPath: string): Promise<FileStat | undefined> {
     this.calls.push(`stat ${targetPath}`);
+    this.#failIfArmed(targetPath, 'onStat');
     const normalised = key(normalise(targetPath));
     const file = this.#files.get(normalised);
     if (file !== undefined) {
@@ -101,6 +192,7 @@ export class MemoryFs implements LibraryMutateFs {
 
   async readTextFile(filePath: string): Promise<string | undefined> {
     this.calls.push(`readTextFile ${filePath}`);
+    this.#failIfArmed(filePath, 'onRead');
     const file = this.#files.get(key(normalise(filePath)));
     if (file === undefined) {
       return undefined;
@@ -118,6 +210,7 @@ export class MemoryFs implements LibraryMutateFs {
 
   async writeTextFile(filePath: string, contents: string): Promise<void> {
     this.calls.push(`writeTextFile ${filePath}`);
+    this.#failIfArmed(filePath, 'onWrite');
     const existing = this.#files.get(key(normalise(filePath)));
     if (existing?.unreadable === true) {
       throw permissionDenied(filePath);
@@ -138,6 +231,7 @@ export class MemoryFs implements LibraryMutateFs {
    */
   async moveFile(fromPath: string, toPath: string): Promise<void> {
     this.calls.push(`moveFile ${fromPath} ${toPath}`);
+    this.#failIfMoveArmed(fromPath, toPath);
     const fromKey = key(normalise(fromPath));
     const file = this.#files.get(fromKey);
     if (file === undefined) {
@@ -155,6 +249,7 @@ export class MemoryFs implements LibraryMutateFs {
   /** Removes a file; a path that is already gone is not an error. */
   async deleteFile(filePath: string): Promise<void> {
     this.calls.push(`deleteFile ${filePath}`);
+    this.#failIfArmed(filePath, 'onDelete');
     this.#files.delete(key(normalise(filePath)));
   }
 
@@ -162,18 +257,54 @@ export class MemoryFs implements LibraryMutateFs {
   contentOf(filePath: string): string | undefined {
     return this.#files.get(key(normalise(filePath)))?.content;
   }
+
+  /** Every path that still holds bytes — for asserting nothing was orphaned. */
+  paths(): readonly string[] {
+    return [...this.#files.values()].map((file) => file.path).sort();
+  }
+}
+
+/** The syscall Node names in the message for each injectable operation. */
+const SYSCALL_OF = {
+  onDelete: 'unlink',
+  onStat: 'stat',
+  onRead: 'open',
+  onWrite: 'open',
+} as const;
+
+/** What each errno means, so an injected error reads like a real one. */
+const ERRNO_TEXT: Record<string, string> = {
+  EACCES: 'permission denied',
+  EBUSY: 'resource busy or locked',
+  EPERM: 'operation not permitted',
+  EXDEV: 'cross-device link not permitted',
+  ENOENT: 'no such file or directory',
+  EIO: 'i/o error',
+  ENOSPC: 'no space left on device',
+};
+
+/**
+ * An error shaped like Node's: a `code`, and a message in the same
+ * `CODE: text, syscall 'path' -> 'other'` form. Code under test that
+ * discriminates on `code` sees exactly what it would from `fs/promises`.
+ */
+function errnoError(code: string, syscall: string, path: string, other?: string): Error {
+  const target = other === undefined ? `'${path}'` : `'${path}' -> '${other}'`;
+  const error = new Error(
+    `${code}: ${ERRNO_TEXT[code] ?? 'operation failed'}, ${syscall} ${target}`,
+  ) as Error & { code: string; syscall: string; path: string };
+  error.code = code;
+  error.syscall = syscall;
+  error.path = path;
+  return error;
 }
 
 function permissionDenied(path: string): Error {
-  const error = new Error(`EACCES: permission denied, open '${path}'`) as Error & { code: string };
-  error.code = 'EACCES';
-  return error;
+  return errnoError('EACCES', 'open', path);
 }
 
 function notFound(path: string): Error {
-  const error = new Error(`ENOENT: no such file, rename '${path}'`) as Error & { code: string };
-  error.code = 'ENOENT';
-  return error;
+  return errnoError('ENOENT', 'rename', path);
 }
 
 function normalise(path: string): string {

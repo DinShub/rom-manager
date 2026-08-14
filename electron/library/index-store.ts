@@ -95,6 +95,13 @@ export class IndexStore {
       games: index.gameCount,
       scannedAt: index.scannedAt,
     });
+    // Reading megabytes of JSON is not instant, and a save or patch can land in
+    // the meantime. What came off the disk is by definition older than that, so
+    // it is adopted only if nothing arrived while this was in flight.
+    const fresher = this.current(rootPath);
+    if (fresher !== undefined) {
+      return fresher;
+    }
     this.#cached = index;
     return index;
   }
@@ -105,13 +112,23 @@ export class IndexStore {
    * The in-memory copy is updated even if the write fails: the session should
    * still show what it just scanned rather than pretending the scan never
    * happened. The next start simply pays for a full scan again.
+   *
+   * Adopting it happens **inside** the queue, with the write. It used to happen
+   * on the way in, ahead of everything already queued, which let a scan and a
+   * patch disagree about what the index was: the patch read the scan's index as
+   * its base, wrote its result, and then the scan's own write — still waiting
+   * its turn behind it — landed on top and erased the patch from disk while
+   * `#cached` went on holding it. Memory and disk then differed until the next
+   * start, which is the point at which the patch was silently gone.
    */
   async save(
     index: LibraryIndex,
     extra: { durationMs: number; appVersion?: string },
   ): Promise<void> {
-    this.#cached = index;
-    await this.#run(() => this.#writeToDisk(index, extra));
+    await this.#run(async () => {
+      this.#cached = index;
+      await this.#writeToDisk(index, extra);
+    });
   }
 
   /**
@@ -147,7 +164,12 @@ export class IndexStore {
     });
   }
 
-  /** Serialises every disk write — a save, or a patch's read-modify-write. */
+  /**
+   * Serialises every disk write **and every mutation of `#cached`** — a save, a
+   * patch's read-modify-write, a discard. One ordered path in, so what is in
+   * memory and what is on disk can never be the results of two different
+   * orderings of the same operations.
+   */
   #run<T>(operation: () => Promise<T>): Promise<T> {
     const run = this.#queue.then(operation);
     this.#queue = run.catch(() => undefined);
@@ -166,21 +188,29 @@ export class IndexStore {
     }
   }
 
-  /** Forgets a library entirely — the index for a root the user removed. */
+  /**
+   * Forgets a library entirely — the index for a root the user removed.
+   *
+   * Queued like the rest: a patch still waiting would otherwise re-cache the
+   * root just after it was dropped, and write its file back out behind the
+   * delete.
+   */
   async discard(rootPath: string): Promise<void> {
-    if (this.current(rootPath) !== undefined) {
-      this.#cached = undefined;
-    }
-    await Promise.all(
-      [this.indexPath(rootPath), this.metaPath(rootPath)].map((filePath) =>
-        rm(filePath, { force: true }).catch((cause: unknown) => {
-          this.#logger.warn('Could not delete a library index', {
-            filePath,
-            cause: describe(cause),
-          });
-        }),
-      ),
-    );
+    await this.#run(async () => {
+      if (this.current(rootPath) !== undefined) {
+        this.#cached = undefined;
+      }
+      await Promise.all(
+        [this.indexPath(rootPath), this.metaPath(rootPath)].map((filePath) =>
+          rm(filePath, { force: true }).catch((cause: unknown) => {
+            this.#logger.warn('Could not delete a library index', {
+              filePath,
+              cause: describe(cause),
+            });
+          }),
+        ),
+      );
+    });
   }
 }
 

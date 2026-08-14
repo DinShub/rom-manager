@@ -128,8 +128,37 @@ export function broadcast<C extends IpcEventChannel>(
   }
 }
 
+/**
+ * Notices raised before the renderer could hear them.
+ *
+ * `notifyError` is called from the error boundary and from stores built during
+ * `bootstrap`, both of which run before the first window has loaded its
+ * listeners. `webContents.send` into a window that is not listening yet is not
+ * an error — it is simply dropped, which made a startup failure invisible
+ * everywhere but the log. They queue instead, and go out when the renderer is
+ * ready.
+ */
+const pendingErrors: AppErrorNotice[] = [];
+/** A cap, so a boot loop that fails repeatedly cannot grow this without bound. */
+const MAX_PENDING_ERRORS = 10;
+let renderersReady = false;
+
 export function notifyError(notice: AppErrorNotice): void {
+  if (!renderersReady) {
+    if (pendingErrors.length < MAX_PENDING_ERRORS) {
+      pendingErrors.push(notice);
+    }
+    return;
+  }
   broadcast('app:error', notice);
+}
+
+/** Called once the first window has finished loading: delivers what was held. */
+export function flushPendingErrors(): void {
+  renderersReady = true;
+  for (const notice of pendingErrors.splice(0, pendingErrors.length)) {
+    broadcast('app:error', notice);
+  }
 }
 
 /**
@@ -966,7 +995,9 @@ export function registerIpcHandlers({
     return sync.pair(request);
   });
 
-  handle(logger, 'sync:scan-saves', (request) => sync.scanSaves(rootOf(request, 'sync:scan-saves')));
+  handle(logger, 'sync:scan-saves', (request) =>
+    sync.scanSaves(rootOf(request, 'sync:scan-saves')),
+  );
 
   handle(logger, 'sync:migrate-saves', (request) =>
     sync.migrateSaves(rootOf(request, 'sync:migrate-saves')),
@@ -994,8 +1025,7 @@ export function registerIpcHandlers({
   });
 
   handle(logger, 'sync:choose-directory', async (request, event) => {
-    const purpose =
-      request !== null && typeof request === 'object' ? request.purpose : 'saves';
+    const purpose = request !== null && typeof request === 'object' ? request.purpose : 'saves';
     const forCard = purpose === 'card';
     const owner = BrowserWindow.fromWebContents(event.sender);
     const options: OpenDialogOptions = {

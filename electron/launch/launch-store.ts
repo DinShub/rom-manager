@@ -26,12 +26,18 @@ import type {
   RetroArchProbe,
   RunningGame,
 } from '../../src/shared/launch/launch-ipc';
-import { biosLaunchGate, emulatorPathOutcome, prepareTargets, resolveEmulator, distinctCores } from '../../src/shared/launch/launch-plan';
+import {
+  biosLaunchGate,
+  emulatorPathOutcome,
+  prepareTargets,
+  resolveEmulator,
+  distinctCores,
+} from '../../src/shared/launch/launch-plan';
 import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launch-settings';
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
 import { OVERRIDE_CONFIG_NAME, RETROARCH_CORES_DIRNAME } from '../../src/shared/launch/retroarch';
 import { buildOverrideConfig } from '../../src/shared/launch/override-config';
-import { resolveSaveDirs } from '../../src/shared/sync/sync-settings';
+import { resolveSaveDirs, saveSortingFor } from '../../src/shared/sync/sync-settings';
 import type { PreLaunchSaveCheck } from '../../src/shared/sync/sync-status';
 import type { SyncSettings } from '../../src/shared/sync/sync-settings';
 import type { PlayHistoryStore } from './play-history-store';
@@ -150,13 +156,16 @@ export class LaunchStore {
     const { rootPath, system, romPath } = request;
     const settings = await this.#deps.settings.read();
     const resolution = resolveEmulator(settings.launch, system);
-    const kind: EmulatorKind = resolution.config?.kind ?? (resolution.standalonePreferred ? 'custom' : 'retroarch');
+    const kind: EmulatorKind =
+      resolution.config?.kind ?? (resolution.standalonePreferred ? 'custom' : 'retroarch');
     const core = kind === 'retroarch' ? resolveCore(system, resolution.config?.core) : undefined;
 
-    const retroarchReady = kind === 'retroarch' ? await this.#deps.installer.isRetroArchPresent() : true;
-    const coreReady = kind === 'retroarch' && core !== undefined
-      ? await this.#deps.installer.isCorePresent(core)
-      : kind !== 'retroarch';
+    const retroarchReady =
+      kind === 'retroarch' ? await this.#deps.installer.isRetroArchPresent() : true;
+    const coreReady =
+      kind === 'retroarch' && core !== undefined
+        ? await this.#deps.installer.isCorePresent(core)
+        : kind !== 'retroarch';
 
     return {
       system,
@@ -164,7 +173,9 @@ export class LaunchStore {
       needsFirstLaunch: resolution.needsFirstLaunch,
       ...(resolution.config === undefined ? {} : { kind: resolution.config.kind }),
       standalonePreferred: resolution.standalonePreferred,
-      ...(resolution.recommendedCore === undefined ? {} : { recommendedCore: resolution.recommendedCore }),
+      ...(resolution.recommendedCore === undefined
+        ? {}
+        : { recommendedCore: resolution.recommendedCore }),
       ...(core === undefined ? {} : { core }),
       retroarchReady,
       coreReady,
@@ -186,7 +197,8 @@ export class LaunchStore {
     }
     try {
       const index = await this.#deps.indexes.load(request.rootPath);
-      const game = index === undefined ? undefined : findGame(index, request.system, request.romPath);
+      const game =
+        index === undefined ? undefined : findGame(index, request.system, request.romPath);
       if (game === undefined) {
         return {};
       }
@@ -221,7 +233,8 @@ export class LaunchStore {
     report('Preparing RetroArch…');
     const retro = await this.#deps.installer.ensureRetroArch({
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      onProgress: (progress) => options.onProgress?.({ completed, total, message: progress.message }),
+      onProgress: (progress) =>
+        options.onProgress?.({ completed, total, message: progress.message }),
     });
     completed += 1;
 
@@ -243,7 +256,8 @@ export class LaunchStore {
       const outcome = await this.#deps.installer.ensureCore(core, {
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         ...(replacing.has(core) ? { replace: true } : {}),
-        onProgress: (progress) => options.onProgress?.({ completed, total, message: progress.message }),
+        onProgress: (progress) =>
+          options.onProgress?.({ completed, total, message: progress.message }),
       });
       if (outcome.installed) {
         coresInstalled += 1;
@@ -359,8 +373,10 @@ export class LaunchStore {
     // §22.2/§22.4: where the cores really are, and what RetroArch calls them.
     // Both are read-only refinements — an install with neither a config nor an
     // `info/` folder produces exactly the Phase 21 payload.
-    const coresDir = installDir === undefined ? undefined : this.#deps.installer.coresDir(installDir);
-    const info = installDir === undefined ? {} : await this.#deps.installer.readCoreInfo(installDir);
+    const coresDir =
+      installDir === undefined ? undefined : this.#deps.installer.coresDir(installDir);
+    const info =
+      installDir === undefined ? {} : await this.#deps.installer.readCoreInfo(installDir);
     const coreLabels: Record<string, string> = {};
     for (const [core, entry] of Object.entries(info)) {
       const label = labelFor(core, entry);
@@ -501,7 +517,9 @@ export class LaunchStore {
           emulator: {
             system: request.system,
             kind: 'retroarch',
-            ...(retroarchDir === undefined || retroarchDir.trim() === '' ? {} : { path: retroarchDir }),
+            ...(retroarchDir === undefined || retroarchDir.trim() === ''
+              ? {}
+              : { path: retroarchDir }),
           },
         };
       }
@@ -559,6 +577,15 @@ export class LaunchStore {
         this.#ensureSaveDirectory(dirs.stateDir),
       ]);
     }
+    // §23.3: pinned, never inherited — the join depends on it. It was a literal
+    // `true`, which was right while `dirs` was always a folder this app had just
+    // created and filled; task 27.12's adopt path made it the user's own folder,
+    // full of saves their RetroArch laid out, and pinning sorting *on* for an
+    // install that had it off leaves every one of them invisible.
+    const sortByCore =
+      dirs === undefined
+        ? true
+        : saveSortingFor(sync, await this.#deps.installer.sortsSavesByCore());
     const configPath = path.join(this.#deps.userDataPath, OVERRIDE_CONFIG_NAME);
     await writeFileAtomic(
       configPath,
@@ -566,15 +593,7 @@ export class LaunchStore {
         systemDir: biosDir,
         ...(dirs === undefined
           ? {}
-          : {
-              saveDir: dirs.saveDir,
-              stateDir: dirs.stateDir,
-              // §23.3: pinned, never inherited — the join depends on them. Only
-              // ever alongside the directories, because turning sorting on for
-              // an install that had it off would make every existing flat save
-              // invisible: RetroArch would then look one directory deeper.
-              sortByCore: true,
-            }),
+          : { saveDir: dirs.saveDir, stateDir: dirs.stateDir, sortByCore }),
       }),
     );
     return configPath;
@@ -616,7 +635,12 @@ export class LaunchStore {
       startedAt: new Date().toISOString(),
     };
 
-    this.#deps.logger.info('Launching game', { executablePath, system: request.system, basename, kind });
+    this.#deps.logger.info('Launching game', {
+      executablePath,
+      system: request.system,
+      basename,
+      kind,
+    });
     const child = spawn(executablePath, [...args], {
       cwd: path.dirname(executablePath),
       stdio: 'ignore',

@@ -9,9 +9,12 @@ import {
   defaultSettings,
   forgetRoot,
   normaliseSettings,
+  recoverSettings,
   rememberRoot,
   setGamelistLocation,
+  settingsRecoveryMessage,
 } from './settings';
+import type { SettingsSource } from './settings';
 
 describe('normaliseSettings', () => {
   it('turns anything unusable into defaults', () => {
@@ -310,5 +313,85 @@ describe('forgetRoot', () => {
 
     expect(settings.libraryRoot).toBeUndefined();
     expect(settings.recentRoots).toEqual(['D:\\B']);
+  });
+});
+
+describe('recoverSettings', () => {
+  const GOOD = JSON.stringify({ libraryRoot: 'D:\\Roms', recentRoots: ['D:\\Roms'] });
+  const OLDER = JSON.stringify({ libraryRoot: 'D:\\Older', recentRoots: ['D:\\Older'] });
+  const text = (value: string): SettingsSource => ({ kind: 'text', text: value });
+  const absent: SettingsSource = { kind: 'absent' };
+  const unreadable: SettingsSource = {
+    kind: 'error',
+    detail: "EBUSY: locked, open 'settings.json'",
+  };
+
+  it('uses the file when it parses, and says nothing', () => {
+    const recovery = recoverSettings(text(GOOD), text(OLDER));
+
+    expect(recovery.source).toBe('file');
+    expect(recovery.settings.libraryRoot).toBe('D:\\Roms');
+    expect(settingsRecoveryMessage(recovery)).toBeUndefined();
+  });
+
+  it('treats nothing-at-all as a first run, quietly', () => {
+    const recovery = recoverSettings(absent, absent);
+
+    expect(recovery).toMatchObject({ source: 'first-run', settings: defaultSettings() });
+    expect(recovery.failure).toBeUndefined();
+    expect(settingsRecoveryMessage(recovery)).toBeUndefined();
+  });
+
+  it('falls back to the backup when the file is not valid JSON', () => {
+    const recovery = recoverSettings(text('{"libraryRoot": "D:\\\\Roms"'), text(OLDER));
+
+    expect(recovery.source).toBe('backup');
+    expect(recovery.failure).toBe('invalid');
+    expect(recovery.settings.libraryRoot).toBe('D:\\Older');
+    expect(settingsRecoveryMessage(recovery)).toMatch(/restored the last good copy/i);
+  });
+
+  it('falls back to the backup when the file exists but will not read', () => {
+    const recovery = recoverSettings(unreadable, text(OLDER));
+
+    expect(recovery).toMatchObject({ source: 'backup', failure: 'unreadable' });
+    expect(recovery.settings.libraryRoot).toBe('D:\\Older');
+    // The syscall detail survives for the log, but is not the user's message.
+    expect(recovery.detail).toContain('EBUSY');
+  });
+
+  it('reaches defaults only when the backup is no good either — and says so', () => {
+    const recovery = recoverSettings(text('not json at all'), text('nor is this'));
+
+    expect(recovery).toMatchObject({ source: 'defaults', failure: 'invalid' });
+    expect(recovery.settings).toEqual(defaultSettings());
+    expect(settingsRecoveryMessage(recovery)).toMatch(/no usable backup/i);
+  });
+
+  it('does not mistake a vanished settings file for a first run when a backup exists', () => {
+    // Deleted, or on a drive that was not mounted yet. Defaults here would show
+    // the onboarding screen to someone with a configured library.
+    const recovery = recoverSettings(absent, text(OLDER));
+
+    expect(recovery).toMatchObject({ source: 'backup', failure: 'missing' });
+    expect(recovery.settings.libraryRoot).toBe('D:\\Older');
+    expect(settingsRecoveryMessage(recovery)).toMatch(/gone missing/i);
+  });
+
+  it('rejects JSON that is valid but is not an object', () => {
+    // `normaliseSettings` would coerce each of these into defaults, making a
+    // mangled file indistinguishable from an empty one.
+    for (const junk of ['null', '42', '"nope"', '[]']) {
+      expect(recoverSettings(text(junk), text(OLDER)).source).toBe('backup');
+    }
+  });
+
+  it('keeps what it can of a file that is valid JSON but partly nonsense', () => {
+    // Not a failure: `normaliseSettings` exists precisely to salvage this.
+    const recovery = recoverSettings(text('{"libraryRoot": 7, "watchLibrary": false}'), absent);
+
+    expect(recovery.source).toBe('file');
+    expect(recovery.settings.watchLibrary).toBe(false);
+    expect(recovery.settings.libraryRoot).toBeUndefined();
   });
 });

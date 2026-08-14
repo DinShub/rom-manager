@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { LibraryIndex } from '../../src/shared/library/library-index';
@@ -63,7 +63,11 @@ import {
   reduceEvents,
   summariseTransfer,
 } from '../../src/shared/sync/sync-status';
-import type { EventCursor, PreLaunchSaveCheck, SyncthingPresence } from '../../src/shared/sync/sync-status';
+import type {
+  EventCursor,
+  PreLaunchSaveCheck,
+  SyncthingPresence,
+} from '../../src/shared/sync/sync-status';
 import type {
   ConfigureFolderResult,
   MigrateSavesResult,
@@ -73,7 +77,7 @@ import type {
   SyncPeer,
   SyncStatus,
 } from '../../src/shared/sync/sync-ipc';
-import { writeFileAtomic } from '../fs-atomic';
+import { moveFileAcrossVolumes, writeFileAtomic } from '../fs-atomic';
 import type { IndexStore } from '../library/index-store';
 import { listLegacySaves, scanSaves } from '../library/save-scanner';
 import type { Logger } from '../logger';
@@ -114,10 +118,6 @@ export interface SyncStoreDeps {
   /** For the core display names §23.2's second join needs (§22.2). */
   readonly installer?: RetroArchInstaller;
 }
-
-
-
-
 
 /** How long each `/rest/events` wait blocks for. */
 const EVENT_POLL_SECONDS = 55;
@@ -270,7 +270,14 @@ export class SyncStore {
               deviceName: first.name,
               ...(first.remoteState === undefined
                 ? {}
-                : { completion: { completion: 0, needBytes: 0, needItems: 0, remoteState: first.remoteState } }),
+                : {
+                    completion: {
+                      completion: 0,
+                      needBytes: 0,
+                      needItems: 0,
+                      remoteState: first.remoteState,
+                    },
+                  }),
             }),
       }),
       peers,
@@ -345,7 +352,10 @@ export class SyncStore {
       };
     }
     await this.#rememberFolder(wantedId, sharedSavesPath);
-    this.#deps.logger.info('Created the Syncthing saves folder', { folderId: wantedId, sharedSavesPath });
+    this.#deps.logger.info('Created the Syncthing saves folder', {
+      folderId: wantedId,
+      sharedSavesPath,
+    });
     return {
       ok: true,
       action: 'created',
@@ -380,7 +390,7 @@ export class SyncStore {
     if (existing.length === 0) {
       // Either Syncthing is not reachable or it has no folder yet; the file on
       // disk is still the truth, and merging into it preserves user lines.
-      existing = ignoreLinesOf(await readTextFile(path.join(sharedSavesPath, '.stignore')) ?? '');
+      existing = ignoreLinesOf((await readTextFile(path.join(sharedSavesPath, '.stignore'))) ?? '');
     }
 
     const merged = mergeIgnoreFile(existing, options);
@@ -431,7 +441,10 @@ export class SyncStore {
     }
 
     const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
-    const name = request.name?.trim() === '' || request.name === undefined ? 'muOS handheld' : request.name.trim();
+    const name =
+      request.name?.trim() === '' || request.name === undefined
+        ? 'muOS handheld'
+        : request.name.trim();
     const config = await this.#config(presence.baseUrl);
     if (!config.devices.some((device) => device.id === learned.deviceId)) {
       const added = await client.send(addDeviceRequest(learned.deviceId, name));
@@ -511,17 +524,32 @@ export class SyncStore {
       const own = card.config.devices[0]?.id;
       return own === undefined
         ? { ok: false, message: "The card's Syncthing configuration has no device id to read." }
-        : { ok: true, deviceId: formatDeviceId(own), source: 'card', check: 'unconfirmed', message: '' };
+        : {
+            ok: true,
+            deviceId: formatDeviceId(own),
+            source: 'card',
+            check: 'unconfirmed',
+            message: '',
+          };
     }
     const derived = deviceIdFromHash(new Uint8Array(createHash('sha256').update(der).digest()));
     if (derived === undefined) {
       return { ok: false, message: "Could not derive a device id from the card's certificate." };
     }
-    const check = checkDerivedId(derived, card.config.devices.map((device) => device.id));
+    const check = checkDerivedId(
+      derived,
+      card.config.devices.map((device) => device.id),
+    );
     if (check.status === 'mismatch') {
       // Trust the config over the derivation: the file is what the daemon reads.
       this.#deps.logger.warn('Derived device id did not match the card config', {});
-      return { ok: true, deviceId: check.configured, source: 'card', check: 'mismatch', message: '' };
+      return {
+        ok: true,
+        deviceId: check.configured,
+        source: 'card',
+        check: 'mismatch',
+        message: '',
+      };
     }
     return { ok: true, deviceId: check.id, source: 'card', check: check.status, message: '' };
   }
@@ -604,8 +632,7 @@ export class SyncStore {
     // Not configured? Read where RetroArch itself writes, so the details pane
     // and the maintenance views still show the user's real saves rather than an
     // empty folder the app has not started using.
-    const dirs =
-      resolveSaveDirs(settings.sync, rootPath) ?? (await this.#retroarchSaveDirs());
+    const dirs = resolveSaveDirs(settings.sync, rootPath) ?? (await this.#retroarchSaveDirs());
     if (dirs === undefined) {
       return { matched: [], orphans: [], coreMismatches: [], conflicts: [] };
     }
@@ -620,8 +647,11 @@ export class SyncStore {
 
   /**
    * Q31's migration, performed only when asked. Each move is `rename` first —
-   * the same disk is the common case and it is atomic — falling back to a copy
-   * for a cross-volume move. A destination that exists is never overwritten.
+   * the same disk is the common case and it is atomic — falling back to
+   * copy-verify-remove for a cross-volume move, which is what a library on `D:`
+   * syncing into a folder on `C:` needs and what this used not to do: `rename`
+   * threw `EXDEV`, every file was logged as "could not move", and the summary
+   * still read like a migration. A destination that exists is never overwritten.
    */
   async migrateSaves(rootPath: string): Promise<MigrateSavesResult> {
     const settings = await this.#deps.settings.read();
@@ -634,21 +664,32 @@ export class SyncStore {
       return { moved: 0, skipped: 0, message: 'There was nothing to move.' };
     }
     let moved = 0;
+    let failed = 0;
     for (const move of plan.moves) {
       try {
-        await mkdir(path.dirname(move.to), { recursive: true });
-        await rename(move.from, move.to);
+        await moveFileAcrossVolumes(move.from, move.to);
         moved += 1;
       } catch (cause) {
+        failed += 1;
         this.#deps.logger.warn('Could not move a save', { from: move.from, cause: String(cause) });
       }
     }
-    this.#deps.logger.info('Migrated saves into the shared folder', { moved, skipped: plan.skipped.length });
+    this.#deps.logger.info('Migrated saves into the shared folder', {
+      moved,
+      failed,
+      skipped: plan.skipped.length,
+    });
     return {
       moved,
       skipped: plan.skipped.length,
       message: `Moved ${moved} file${moved === 1 ? '' : 's'} into ${dirs.saveDir}.${
-        plan.skipped.length === 0 ? '' : ` ${plan.skipped.length} were already there and were left alone.`
+        plan.skipped.length === 0
+          ? ''
+          : ` ${plan.skipped.length} were already there and were left alone.`
+      }${
+        // Said out loud rather than left in the log: a file that would not move
+        // is still in its old folder, so it is not being synced.
+        failed === 0 ? '' : ` ${failed} could not be moved and are still where they were.`
       }`,
     };
   }
@@ -677,8 +718,9 @@ export class SyncStore {
         ...saves.map((file) => ({ kind: 'save' as const, ...file })),
         ...states.map((file) => ({ kind: 'state' as const, ...file })),
       ],
-      existing: existing.entries.map((entry) =>
-        `${entry.kind === 'save' ? dirs.saveDir : dirs.stateDir}/${entry.coreFolder === '' ? '' : `${entry.coreFolder}/`}${entry.fileName}`,
+      existing: existing.entries.map(
+        (entry) =>
+          `${entry.kind === 'save' ? dirs.saveDir : dirs.stateDir}/${entry.coreFolder === '' ? '' : `${entry.coreFolder}/`}${entry.fileName}`,
       ),
     });
   }
@@ -718,7 +760,9 @@ export class SyncStore {
       folders: config.folders,
       retroarchSaveDir: dirs.saveDir,
       retroarchStateDir: dirs.stateDir,
-      ...(presence.status === 'ready' && presence.myId !== undefined ? { myId: presence.myId } : {}),
+      ...(presence.status === 'ready' && presence.myId !== undefined
+        ? { myId: presence.myId }
+        : {}),
       problemsFor: describeFolderProblems,
     });
   }
@@ -754,12 +798,18 @@ export class SyncStore {
       };
     }
 
+    // How *their* RetroArch lays out that folder, recorded now rather than
+    // assumed later (§23.3). The saves already in there were sorted — or not —
+    // by this setting, and a managed launch has to look where they actually are.
+    const sortSavesByCore = (await this.#deps.installer?.sortsSavesByCore()) ?? true;
+
     await this.#deps.settings.update((current) => ({
       ...current,
       sync: {
         ...current.sync,
         saveDir: proposal.saves.directory,
         stateDir: proposal.states.directory,
+        sortSavesByCore,
         // The save folder's id is the one every §23.5/§23.6 call uses; a
         // two-folder setup's state folder rides along with the same peers.
         folderId: proposal.saves.folderId,
@@ -772,6 +822,7 @@ export class SyncStore {
       stateDir: proposal.states.directory,
       folderId: proposal.saves.folderId,
       peers: proposal.pairedDeviceIds.length,
+      sortSavesByCore,
     });
 
     const problems = [...new Set([...proposal.saves.problems, ...proposal.states.problems])];
@@ -854,7 +905,11 @@ export class SyncStore {
       }
       const reduction = reduceEvents(cursor, parseEvents(outcome.value));
       cursor = reduction.cursor;
-      if (reduction.folders.length === 0 && reduction.devices.length === 0 && !reduction.needsFullRead) {
+      if (
+        reduction.folders.length === 0 &&
+        reduction.devices.length === 0 &&
+        !reduction.needsFullRead
+      ) {
         continue; // the poll simply timed out with nothing to say
       }
       try {

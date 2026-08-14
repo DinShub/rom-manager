@@ -1,8 +1,4 @@
-import {
-  applyUpdatePatch,
-  defaultUpdateSettings,
-  normaliseUpdateSettings,
-} from '../app/update';
+import { applyUpdatePatch, defaultUpdateSettings, normaliseUpdateSettings } from '../app/update';
 import type { UpdateSettings, UpdateSettingsPatch } from '../app/update';
 import {
   applyLaunchPatch,
@@ -14,11 +10,7 @@ import { DEFAULT_GAMELIST_LOCATION, normaliseGamelistLocation } from '../library
 import type { GamelistLocation } from '../library/layout';
 import { isAbsolutePath, pathKey, samePath } from '../library/paths';
 import { normaliseRegionChain } from '../scrape/region';
-import {
-  applySyncPatch,
-  defaultSyncSettings,
-  normaliseSyncSettings,
-} from '../sync/sync-settings';
+import { applySyncPatch, defaultSyncSettings, normaliseSyncSettings } from '../sync/sync-settings';
 import type { SyncSettings, SyncSettingsPatch } from '../sync/sync-settings';
 
 /**
@@ -33,6 +25,14 @@ import type { SyncSettings, SyncSettingsPatch } from '../sync/sync-settings';
 export const SETTINGS_SCHEMA_VERSION = 1;
 export const MAX_RECENT_ROOTS = 8;
 export const SETTINGS_FILE_NAME = 'settings.json';
+/**
+ * The last copy of `settings.json` that parsed, refreshed on every clean load.
+ *
+ * The index has a rescan to fall back on; settings have nothing behind them but
+ * this file, and `writeJsonAtomic`'s rename window is a real, if small, place
+ * for a crash to land.
+ */
+export const SETTINGS_BACKUP_FILE_NAME = `${SETTINGS_FILE_NAME}.bak`;
 
 export interface AppSettings {
   readonly schemaVersion: number;
@@ -143,6 +143,112 @@ export function normaliseSettings(value: unknown): AppSettings {
     updates: normaliseUpdateSettings(raw['updates']),
     sync: normaliseSyncSettings(raw['sync']),
   };
+}
+
+/**
+ * One candidate settings file, as the caller found it.
+ *
+ * `absent` and `error` are kept apart deliberately: a file that is not there is
+ * a first run, and a file that would not *read* is a file that exists and is
+ * holding the user's library roots hostage. Folding the two together is how a
+ * locked or half-written settings.json came to look exactly like a fresh
+ * install.
+ */
+export type SettingsSource =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'error'; readonly detail: string };
+
+/** Why the settings on disk could not be used. */
+export type SettingsLoadFailure =
+  /** It exists but could not be read — a lock, a permissions change, bad media. */
+  | 'unreadable'
+  /** It read, but is not JSON the app can make settings out of. */
+  | 'invalid'
+  /** It is gone, though the app had settings before — a delete, an unmounted drive. */
+  | 'missing';
+
+export interface SettingsRecovery {
+  readonly settings: AppSettings;
+  /** Where the settings in hand actually came from. */
+  readonly source: 'file' | 'backup' | 'defaults' | 'first-run';
+  /** Absent on a clean load and on a genuine first run. */
+  readonly failure?: SettingsLoadFailure;
+  /** Developer-facing, for the log and the notice's `details`. */
+  readonly detail?: string;
+}
+
+/**
+ * Decides what to start from, given the settings file and its backup.
+ *
+ * Settings, unlike the library index, cannot be rebuilt by rescanning: the
+ * library roots, the sync configuration and the pane widths exist nowhere else.
+ * Falling back to defaults therefore is not a recovery, it is a loss that
+ * happens to look like a first run — the app would show the onboarding screen
+ * and the only trace would be one warn line in a log that rotates at 2 MB. So
+ * the backup is tried first, and any fallback that is not a real first run is
+ * something the user is told about.
+ */
+export function recoverSettings(file: SettingsSource, backup: SettingsSource): SettingsRecovery {
+  if (file.kind === 'text') {
+    const parsed = parseSettingsText(file.text);
+    if (parsed !== undefined) {
+      return { settings: parsed, source: 'file' };
+    }
+  }
+  if (file.kind === 'absent' && backup.kind !== 'text') {
+    // Nothing here and nothing behind it: a genuine first run, quietly.
+    return { settings: defaultSettings(), source: 'first-run' };
+  }
+
+  const failure: SettingsLoadFailure =
+    file.kind === 'error' ? 'unreadable' : file.kind === 'absent' ? 'missing' : 'invalid';
+  const detail =
+    file.kind === 'error'
+      ? file.detail
+      : file.kind === 'absent'
+        ? 'settings.json is missing, but a backup is present.'
+        : `settings.json is not valid JSON (${file.text.length} bytes).`;
+
+  if (backup.kind === 'text') {
+    const restored = parseSettingsText(backup.text);
+    if (restored !== undefined) {
+      return { settings: restored, source: 'backup', failure, detail };
+    }
+  }
+  return { settings: defaultSettings(), source: 'defaults', failure, detail };
+}
+
+/** Settings from JSON text, or `undefined` when the text is not usable. */
+export function parseSettingsText(text: string): AppSettings | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  // `normaliseSettings` coerces anything, including a JSON `null` or a bare
+  // number, into defaults — which would make a mangled file indistinguishable
+  // from an empty one. Only an object was ever really settings.
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? normaliseSettings(value)
+    : undefined;
+}
+
+/** What to tell the user about a recovery. `undefined` when there is nothing to say. */
+export function settingsRecoveryMessage(recovery: SettingsRecovery): string | undefined {
+  if (recovery.source === 'file' || recovery.source === 'first-run') {
+    return undefined;
+  }
+  const cause =
+    recovery.failure === 'unreadable'
+      ? 'Your settings file could not be read'
+      : recovery.failure === 'missing'
+        ? 'Your settings file had gone missing'
+        : 'Your settings file was damaged';
+  return recovery.source === 'backup'
+    ? `${cause}, so ROM Manager restored the last good copy. Check that your library and sync settings are as you left them.`
+    : `${cause} and there was no usable backup, so ROM Manager has started from defaults. Your library folders and sync settings will need setting up again.`;
 }
 
 /** Points the app at a different gamelist folder (task 4.5). */

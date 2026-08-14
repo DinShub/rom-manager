@@ -116,7 +116,9 @@ export class ImportStore {
       index,
       sources,
       ...(request.overrides === undefined ? {} : { overrides: request.overrides }),
-      ...(request.defaultCollision === undefined ? {} : { defaultCollision: request.defaultCollision }),
+      ...(request.defaultCollision === undefined
+        ? {}
+        : { defaultCollision: request.defaultCollision }),
     });
   }
 
@@ -143,7 +145,9 @@ export class ImportStore {
       index,
       sources,
       ...(request.overrides === undefined ? {} : { overrides: request.overrides }),
-      ...(request.defaultCollision === undefined ? {} : { defaultCollision: request.defaultCollision }),
+      ...(request.defaultCollision === undefined
+        ? {}
+        : { defaultCollision: request.defaultCollision }),
     });
     const ready = plan.items.filter((item) => item.status === 'ready');
 
@@ -153,7 +157,11 @@ export class ImportStore {
     const systemsTouched = new Set<string>();
     const upsertedSystems = new Set<string>();
     const extractedDirs = new Map<string, string>();
-    const tempRoot = this.#fs.join(rootPath, IMPORT_TEMP_DIR, `${process.pid}-${this.#tempCounter++}`);
+    const tempRoot = this.#fs.join(
+      rootPath,
+      IMPORT_TEMP_DIR,
+      `${process.pid}-${this.#tempCounter++}`,
+    );
 
     const total = ready.length;
     let completed = 0;
@@ -246,8 +254,24 @@ export class ImportStore {
     const primary = item.files.find((file) => file.role === 'rom') ?? item.files[0]!;
     const primaryDest = this.#fs.join(systemRomDir, primary.destFileName);
 
-    const existing = await this.#fs.stat(primaryDest).catch(() => undefined);
-    if (existing !== undefined && item.collision !== 'overwrite') {
+    // Every file this item would write, not just the primary. A `.cue`/`.bin`
+    // set whose `.cue` is absent used to pass this check and then overwrite the
+    // `.bin` that was already there — for a disc rip, the whole game. A stat
+    // that *throws* is not an absence either: the placement fails and is
+    // reported rather than writing over something we could not look at.
+    const occupied: string[] = [];
+    for (const file of item.files) {
+      const dest = this.#fs.join(systemRomDir, file.destFileName);
+      if ((await this.#fs.stat(dest)) !== undefined) {
+        occupied.push(file.destFileName);
+      }
+    }
+    if (occupied.length > 0 && item.collision !== 'overwrite') {
+      this.#logger.info('Skipped an import that would have replaced existing files', {
+        item: item.id,
+        system,
+        occupied,
+      });
       return 'skipped';
     }
     await this.#fs.ensureDirectory(systemRomDir);
@@ -357,10 +381,7 @@ export class ImportStore {
    * Turns the chosen paths into peeked sources: a folder is recursed, an archive
    * is listed (or reported as split/unreadable), a bare file carries its size.
    */
-  async #resolveSources(
-    paths: readonly string[],
-    signal?: AbortSignal,
-  ): Promise<ImportSource[]> {
+  async #resolveSources(paths: readonly string[], signal?: AbortSignal): Promise<ImportSource[]> {
     const sources: ImportSource[] = [];
     const seen = new Set<string>();
 

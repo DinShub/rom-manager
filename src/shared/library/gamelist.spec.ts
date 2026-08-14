@@ -428,6 +428,58 @@ describe('what a real ES-DE gamelist looks like', () => {
     expect(parsed.entries[0]?.metadata).toEqual({ name: 'Cue', rating: 0.5 });
     expect(parsed.entries[1]?.metadata).toEqual({ name: 'Bin' });
   });
+
+  describe('when two entries share a basename', () => {
+    // `Zelda.gb` and `Zelda.gbc` are one library's Game Boy and Game Boy Color
+    // releases of the same title. The basename fallback used to hand the first
+    // one reached in document order a write meant for the second.
+    const TWO_ZELDAS =
+      `<gameList>\n\t<game>\n\t\t<path>./Zelda.gb</path>\n\t\t<name>Link's Awakening</name>\n\t\t<rating>0.7</rating>\n\t</game>\n` +
+      `\t<game>\n\t\t<path>./Zelda.gbc</path>\n\t\t<name>Oracle of Ages</name>\n\t</game>\n</gameList>\n`;
+
+    it('writes to the one the path names, and leaves the other untouched', () => {
+      const text = rewrite(TWO_ZELDAS, [
+        write('Zelda.gbc', { name: 'Oracle of Ages', rating: 0.9 }),
+      ]);
+      const parsed = parseGamelist(text);
+
+      // Both entries survive, each still claiming its own file.
+      expect(parsed.entries.map((entry) => entry.path)).toEqual(['./Zelda.gb', './Zelda.gbc']);
+      expect(parsed.entries[0]?.metadata).toEqual({ name: "Link's Awakening", rating: 0.7 });
+      expect(parsed.entries[1]?.metadata).toEqual({ name: 'Oracle of Ages', rating: 0.9 });
+    });
+
+    it('adds a new entry rather than guess which one a re-encode replaced', () => {
+      // No exact match, and the basename cannot choose between the two. A
+      // visible duplicate is recoverable; overwriting the wrong game is not.
+      const text = rewrite(TWO_ZELDAS, [write('Zelda.zip', { name: "Link's Awakening" })]);
+      const parsed = parseGamelist(text);
+
+      expect(parsed.entries.map((entry) => entry.path)).toEqual([
+        './Zelda.gb',
+        './Zelda.gbc',
+        './Zelda.zip',
+      ]);
+      expect(parsed.entries[0]?.metadata).toEqual({ name: "Link's Awakening", rating: 0.7 });
+    });
+
+    it('removes the entry the path names, not the first one reached', () => {
+      const text = applyChanges(TWO_ZELDAS, { removals: [{ fileName: 'Zelda.gbc' }] });
+      const parsed = parseGamelist(text);
+
+      expect(parsed.entries.map((entry) => entry.path)).toEqual(['./Zelda.gb']);
+      expect(parsed.entries[0]?.metadata).toEqual({ name: "Link's Awakening", rating: 0.7 });
+    });
+
+    it('removes neither when the removal matches only by an ambiguous basename', () => {
+      const text = applyChanges(TWO_ZELDAS, { removals: [{ fileName: 'Zelda.zip' }] });
+
+      expect(parseGamelist(text).entries.map((entry) => entry.path)).toEqual([
+        './Zelda.gb',
+        './Zelda.gbc',
+      ]);
+    });
+  });
 });
 
 describe('detectGamelistStyle', () => {

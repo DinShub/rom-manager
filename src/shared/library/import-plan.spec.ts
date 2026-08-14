@@ -72,7 +72,13 @@ function bareFile(name: string, size = 2048): ImportSource {
 }
 
 function entry(name: string, size: number, crc32?: string): ArchiveEntry {
-  return { name, size, isDirectory: false, encrypted: false, ...(crc32 === undefined ? {} : { crc32 }) };
+  return {
+    name,
+    size,
+    isDirectory: false,
+    encrypted: false,
+    ...(crc32 === undefined ? {} : { crc32 }),
+  };
 }
 
 function archive(name: string, entries: ArchiveEntry[], encrypted = false): ImportSource {
@@ -83,7 +89,10 @@ function archive(name: string, entries: ArchiveEntry[], encrypted = false): Impo
 
 describe('planImport — system resolution (task 14.3)', () => {
   it('auto-resolves an unambiguous bare ROM against the table', () => {
-    const plan = planImport({ index: makeIndex([]), sources: [bareFile('Advance Wars (USA).gba')] });
+    const plan = planImport({
+      index: makeIndex([]),
+      sources: [bareFile('Advance Wars (USA).gba')],
+    });
     expect(plan.items).toHaveLength(1);
     expect(plan.items[0]).toMatchObject({ status: 'ready', system: 'gba', isNewSystem: true });
     expect(plan.items[0]?.destFileName).toBe('Advance Wars (USA).gba');
@@ -94,7 +103,11 @@ describe('planImport — system resolution (task 14.3)', () => {
     // gamegear resolves it there without asking.
     const index = makeIndex([{ key: 'gamegear', extensions: ['.gg', '.bin', '.sms'] }]);
     const plan = planImport({ index, sources: [bareFile('Sonic (World).gg')] });
-    expect(plan.items[0]).toMatchObject({ status: 'ready', system: 'gamegear', isNewSystem: false });
+    expect(plan.items[0]).toMatchObject({
+      status: 'ready',
+      system: 'gamegear',
+      isNewSystem: false,
+    });
   });
 
   it('asks when an extension maps to several systems and none is in the library', () => {
@@ -128,7 +141,10 @@ describe('planImport — system resolution (task 14.3)', () => {
 describe('planImport — archives (tasks 14.3–14.4)', () => {
   it('extracts a single inner ROM, keyed by the inner name', () => {
     const src = archive('pack.zip', [entry('Super Mario World (USA).sfc', 524288, 'aabbccdd')]);
-    const plan = planImport({ index: makeIndex([{ key: 'snes', extensions: ['.sfc', '.smc'] }]), sources: [src] });
+    const plan = planImport({
+      index: makeIndex([{ key: 'snes', extensions: ['.sfc', '.smc'] }]),
+      sources: [src],
+    });
     expect(plan.items).toHaveLength(1);
     expect(plan.items[0]).toMatchObject({
       status: 'ready',
@@ -138,7 +154,10 @@ describe('planImport — archives (tasks 14.3–14.4)', () => {
       destFileName: 'Super Mario World (USA).sfc',
       crc32: 'aabbccdd',
     });
-    expect(plan.items[0]?.files[0]).toMatchObject({ entryName: 'Super Mario World (USA).sfc', role: 'rom' });
+    expect(plan.items[0]?.files[0]).toMatchObject({
+      entryName: 'Super Mario World (USA).sfc',
+      role: 'rom',
+    });
   });
 
   it('keeps a cue+bin disc set together as one game', () => {
@@ -146,7 +165,10 @@ describe('planImport — archives (tasks 14.3–14.4)', () => {
       entry('Final Fantasy VII (Disc 1).cue', 200),
       entry('Final Fantasy VII (Disc 1).bin', 700_000_000, 'deadbeef'),
     ]);
-    const plan = planImport({ index: makeIndex([{ key: 'psx', extensions: ['.cue', '.bin'] }]), sources: [src] });
+    const plan = planImport({
+      index: makeIndex([{ key: 'psx', extensions: ['.cue', '.bin'] }]),
+      sources: [src],
+    });
     expect(plan.items).toHaveLength(1);
     const item = plan.items[0]!;
     expect(item.basename).toBe('Final Fantasy VII (Disc 1)');
@@ -212,7 +234,10 @@ describe('planImport — archives (tasks 14.3–14.4)', () => {
 
   it('offers archive-native systems when an archive holds no recognisable ROM', () => {
     const src = archive('unknown.zip', [entry('a.001', 100), entry('b.002', 100)]);
-    const plan = planImport({ index: makeIndex([{ key: 'neogeo', extensions: ['.zip'] }]), sources: [src] });
+    const plan = planImport({
+      index: makeIndex([{ key: 'neogeo', extensions: ['.zip'] }]),
+      sources: [src],
+    });
     // No ROM entries → verbatim path; with no override it needs a system, and
     // neogeo (archive-native) is a candidate.
     expect(plan.items[0]?.kind).toBe('verbatim');
@@ -243,7 +268,11 @@ describe('planImport — archives (tasks 14.3–14.4)', () => {
 
 describe('planImport — collisions and duplicates (task 14.3, §8.5.4)', () => {
   const index = makeIndex([
-    { key: 'gba', extensions: ['.gba'], games: [{ name: 'Advance Wars (USA).gba', crc32: 'cafebabe' }] },
+    {
+      key: 'gba',
+      extensions: ['.gba'],
+      games: [{ name: 'Advance Wars (USA).gba', crc32: 'cafebabe' }],
+    },
   ]);
 
   it('skips a name collision by default', () => {
@@ -257,7 +286,10 @@ describe('planImport — collisions and duplicates (task 14.3, §8.5.4)', () => 
       sources: [bareFile('Advance Wars (USA).gba')],
       defaultCollision: 'rename',
     });
-    expect(plan.items[0]).toMatchObject({ status: 'ready', destFileName: 'Advance Wars (USA) (2).gba' });
+    expect(plan.items[0]).toMatchObject({
+      status: 'ready',
+      destFileName: 'Advance Wars (USA) (2).gba',
+    });
   });
 
   it('overwrites a collision when asked', () => {
@@ -284,6 +316,55 @@ describe('planImport — collisions and duplicates (task 14.3, §8.5.4)', () => 
     expect(plan.items[0]?.status).toBe('ready');
     expect(plan.items[1]?.status).toBe('skip-collision');
   });
+
+  describe('a disc set colliding on a file that is not the primary', () => {
+    // The library holds the `.bin` but not the `.cue` — a half-finished copy,
+    // or a set whose sheet was replaced. Judging the collision by the primary
+    // alone called this "ready" and then overwrote the `.bin`, which for a PS1
+    // rip is the entire game.
+    const index = makeIndex([
+      { key: 'psx', extensions: ['.cue', '.bin'], games: [{ name: 'Game (v1.1).bin' }] },
+    ]);
+    const discSet = [bareFile('Game (v1.1).cue', 300), bareFile('Game (v1.1).bin', 700_000)];
+    // A `.cue` is ambiguous enough that the planner asks which system, so the
+    // answer is given here — the collision, not the routing, is under test.
+    const toPsx = [
+      { path: 'C:/dl/Game (v1.1).cue', system: 'psx' },
+      { path: 'C:/dl/Game (v1.1).bin', system: 'psx' },
+    ];
+
+    it('is a collision, and is skipped by default', () => {
+      const plan = planImport({ index, sources: discSet, overrides: toPsx });
+
+      expect(plan.items[0]?.status).toBe('skip-collision');
+      // …and says which file is actually at risk, not which one is primary.
+      expect(plan.items[0]?.detail).toContain('Game (v1.1).bin');
+    });
+
+    it('will not auto-rename its way out of it', () => {
+      const plan = planImport({
+        index,
+        sources: discSet,
+        overrides: toPsx,
+        defaultCollision: 'rename',
+      });
+
+      expect(plan.items[0]?.status).toBe('skip-collision');
+      expect(plan.items[0]?.detail).toMatch(/disc set cannot be auto-renamed/i);
+    });
+
+    it('proceeds only when overwriting was asked for, naming what it replaces', () => {
+      const plan = planImport({
+        index,
+        sources: discSet,
+        overrides: toPsx,
+        defaultCollision: 'overwrite',
+      });
+
+      expect(plan.items[0]?.status).toBe('ready');
+      expect(plan.items[0]?.detail).toContain('Game (v1.1).bin');
+    });
+  });
 });
 
 describe('planImport — summary and systems', () => {
@@ -291,11 +372,7 @@ describe('planImport — summary and systems', () => {
     const index = makeIndex([{ key: 'nes', extensions: ['.nes'] }]);
     const plan = planImport({
       index,
-      sources: [
-        bareFile('A (USA).nes', 100),
-        bareFile('B (USA).nes', 200),
-        bareFile('weird.qqq'),
-      ],
+      sources: [bareFile('A (USA).nes', 100), bareFile('B (USA).nes', 200), bareFile('weird.qqq')],
     });
     expect(plan.summary.ready).toBe(2);
     expect(plan.summary.unsupported).toBe(1);
@@ -312,7 +389,9 @@ describe('helpers', () => {
   });
 
   it('lists library and table systems as import options', () => {
-    const options = importSystemOptions(makeIndex([{ key: 'gba', displayName: 'My GBA', extensions: ['.gba'] }]));
+    const options = importSystemOptions(
+      makeIndex([{ key: 'gba', displayName: 'My GBA', extensions: ['.gba'] }]),
+    );
     const gba = options.find((option) => option.key === 'gba');
     expect(gba).toMatchObject({ inLibrary: true, displayName: 'My GBA' });
     expect(options.some((option) => option.key === 'snes' && !option.inLibrary)).toBe(true);

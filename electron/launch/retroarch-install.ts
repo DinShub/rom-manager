@@ -1,5 +1,13 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { coreFromInfoFileName, parseCoreInfo } from '../../src/shared/launch/core-info';
@@ -12,6 +20,7 @@ import {
   coresDirFor,
   parseRetroArchConfig,
   saveDirFor,
+  sortsSavesByCore as configSortsSavesByCore,
   stateDirFor,
   systemDirFor,
 } from '../../src/shared/launch/retroarch-config';
@@ -250,6 +259,20 @@ export class RetroArchInstaller {
   }
 
   /**
+   * Whether this install sorts saves into per-core subfolders (§23.3) —
+   * `undefined` when there is no install to ask.
+   *
+   * Reported separately from {@link configuredSaveDirs} because it is needed in
+   * a case that one cannot answer: a config with no `savefile_directory` still
+   * has a sorting setting, and the saves in the folder the app adopted were
+   * laid out according to it.
+   */
+  async sortsSavesByCore(): Promise<boolean | undefined> {
+    const root = await this.installRoot();
+    return root === undefined ? undefined : configSortsSavesByCore(this.#config(root));
+  }
+
+  /**
    * The `info/*.info` labels for the cores this install has (§22.2, task 23.3) —
    * best-effort and **labels only**. A missing `info/`, an unreadable file or a
    * malformed line each degrade to today's behaviour: the picker shows the dll
@@ -320,7 +343,9 @@ export class RetroArchInstaller {
   }
 
   /** Ensures RetroArch is installed, downloading and extracting it if absent (§11.2). */
-  async ensureRetroArch(options: EnsureOptions = {}): Promise<{ root: string; installed: boolean }> {
+  async ensureRetroArch(
+    options: EnsureOptions = {},
+  ): Promise<{ root: string; installed: boolean }> {
     const existing = await this.installRoot();
     if (existing !== undefined) {
       return { root: existing, installed: false };
@@ -346,7 +371,11 @@ export class RetroArchInstaller {
       fetch: this.#fetch,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       onProgress: (received, total) =>
-        options.onProgress?.({ message: 'Downloading RetroArch…', received, ...(total === undefined ? {} : { total }) }),
+        options.onProgress?.({
+          message: 'Downloading RetroArch…',
+          received,
+          ...(total === undefined ? {} : { total }),
+        }),
       logger: this.#logger,
     });
 
@@ -395,7 +424,11 @@ export class RetroArchInstaller {
       fetch: this.#fetch,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       onProgress: (received, total) =>
-        options.onProgress?.({ message: `Downloading ${core}…`, received, ...(total === undefined ? {} : { total }) }),
+        options.onProgress?.({
+          message: `Downloading ${core}…`,
+          received,
+          ...(total === undefined ? {} : { total }),
+        }),
       logger: this.#logger,
     });
 
@@ -426,7 +459,11 @@ export class RetroArchInstaller {
         fetch: this.#fetch,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         onProgress: (received, total) =>
-          options.onProgress?.({ message: `Downloading ${core}…`, received, ...(total === undefined ? {} : { total }) }),
+          options.onProgress?.({
+            message: `Downloading ${core}…`,
+            received,
+            ...(total === undefined ? {} : { total }),
+          }),
         logger: this.#logger,
       });
       await extractZip(archivePath, stagingDir);

@@ -5,6 +5,7 @@ import {
   parseRetroArchConfig,
   resolveConfigPath,
   sameSystemDir,
+  sortsSavesByCore,
   systemDirFor,
 } from './retroarch-config';
 
@@ -22,7 +23,13 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
 
     it('reads bare values, comments and blank lines', () => {
       const config = parseRetroArchConfig(
-        ['# a comment', '', '  video_fullscreen = true', '   # indented comment', 'menu_driver = ozone'].join('\n'),
+        [
+          '# a comment',
+          '',
+          '  video_fullscreen = true',
+          '   # indented comment',
+          'menu_driver = ozone',
+        ].join('\n'),
       );
       expect(config.values['video_fullscreen']).toBe('true');
       expect(config.values['menu_driver']).toBe('ozone');
@@ -35,7 +42,9 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
     });
 
     it('lets a later line win, as RetroArch does', () => {
-      const config = parseRetroArchConfig('libretro_directory = "E:\\a"\nlibretro_directory = "E:\\b"');
+      const config = parseRetroArchConfig(
+        'libretro_directory = "E:\\a"\nlibretro_directory = "E:\\b"',
+      );
       expect(config.values['libretro_directory']).toBe('E:\\b');
     });
 
@@ -91,9 +100,9 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
       expect(coresDirFor(root, parseRetroArchConfig('libretro_directory = "mycores"'))).toBe(
         'C:\\RetroArch-Win64\\mycores',
       );
-      expect(coresDirFor(root, parseRetroArchConfig('libretro_directory = "..\\shared\\cores"'))).toBe(
-        'C:\\RetroArch-Win64\\..\\shared\\cores',
-      );
+      expect(
+        coresDirFor(root, parseRetroArchConfig('libretro_directory = "..\\shared\\cores"')),
+      ).toBe('C:\\RetroArch-Win64\\..\\shared\\cores');
     });
 
     it('treats "default" and an empty value as unset', () => {
@@ -134,7 +143,9 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
 
     it('is undefined when it names none — nothing to offer', () => {
       expect(systemDirFor(root)).toBeUndefined();
-      expect(systemDirFor(root, parseRetroArchConfig('system_directory = "default"'))).toBeUndefined();
+      expect(
+        systemDirFor(root, parseRetroArchConfig('system_directory = "default"')),
+      ).toBeUndefined();
       expect(systemDirFor(root, parseRetroArchConfig(''))).toBeUndefined();
     });
 
@@ -163,6 +174,23 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
       expect(sameSystemDir('D:\\BIOS', 'D:\\BIOS2')).toBe(false);
       expect(sameSystemDir(undefined, 'D:\\BIOS')).toBe(false);
       expect(sameSystemDir('D:\\BIOS', undefined)).toBe(false);
+    });
+  });
+
+  describe('sortsSavesByCore', () => {
+    // Getting this backwards does not lose a save, it hides every one of them:
+    // RetroArch looks in `<saveDir>/<core>/` instead of `<saveDir>/`.
+    it("reads RetroArch's own default — on — when the key is absent", () => {
+      expect(sortsSavesByCore()).toBe(true);
+      expect(sortsSavesByCore(parseRetroArchConfig('menu_driver = ozone'))).toBe(true);
+    });
+
+    it('is off only for an explicit "false"', () => {
+      expect(sortsSavesByCore(parseRetroArchConfig('sort_savefiles_enable = "false"'))).toBe(false);
+      expect(sortsSavesByCore(parseRetroArchConfig('sort_savefiles_enable = false'))).toBe(false);
+      expect(sortsSavesByCore(parseRetroArchConfig('sort_savefiles_enable = "true"'))).toBe(true);
+      // Anything the app cannot read as "off" stays on, matching the default.
+      expect(sortsSavesByCore(parseRetroArchConfig('sort_savefiles_enable = ""'))).toBe(true);
     });
   });
 });

@@ -354,16 +354,24 @@ export function applyGamelistChanges(document: XmlDocument, changes: GamelistCha
   // fresh, and the `.bak` keeps the original.
   const base = gamelistRootOf(document) === undefined ? emptyGamelistDocument() : document;
   const root = gamelistRootOf(base) ?? xmlElement(GAMELIST_ROOT_ELEMENT);
-  const match = new WriteMatcher(writes);
-  const remove = new RemovalMatcher(removals);
+
+  // Identify every `<game>` before matching any of them: whether the basename
+  // fallback is safe for one entry depends on the *other* entries in the file,
+  // which a single pass in document order cannot know when it needs to.
+  const entries = root.children.map((child) =>
+    child.kind === 'element' && child.name === GAMELIST_GAME_ELEMENT ? identify(child) : undefined,
+  );
+  const ambiguous = repeatedBasenames(entries);
+  const match = new WriteMatcher(writes, ambiguous);
+  const remove = new RemovalMatcher(removals, ambiguous);
 
   const updated: XmlNode[] = [];
-  for (const child of root.children) {
+  for (const [position, child] of root.children.entries()) {
     if (child.kind !== 'element' || child.name !== GAMELIST_GAME_ELEMENT) {
       updated.push(child);
       continue;
     }
-    const entry = identify(child);
+    const entry = entries[position];
     const write = entry === undefined ? undefined : match.take(entry);
     if (write !== undefined) {
       updated.push(writeGameElement(child, write));
@@ -436,9 +444,44 @@ export function markManualFields(previous: GameMetadata, next: GameMetadata): st
 }
 
 /**
+ * The basenames more than one `<game>` in the file answers to.
+ *
+ * The basename fallback below is only sound while a basename names one thing.
+ * Ambiguity among the *writes* was always guarded; ambiguity among the
+ * *entries* was not, and one write matching two entries is how `Zelda.gb`'s
+ * metadata came to be overwritten with `Zelda.gbc`'s — the first entry reached
+ * in document order claimed a write that was never meant for it, and had its
+ * `<path>` rewritten to boot.
+ */
+function repeatedBasenames(
+  entries: readonly (Pick<GamelistEntry, 'path' | 'basename'> | undefined)[],
+): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const entry of entries) {
+    if (entry === undefined) {
+      continue;
+    }
+    const basename = entry.basename.toLowerCase();
+    if (seen.has(basename)) {
+      repeated.add(basename);
+    }
+    seen.add(basename);
+  }
+  return repeated;
+}
+
+/**
  * Pairs writes with the `<game>` elements already in the file, exact path
  * first, then basename — and only once each, so two entries sharing a basename
  * cannot both consume the same write.
+ *
+ * The fallback is deliberate: a ROM re-encoded from `.zip` to `.gba` is the
+ * same game and must keep its metadata rather than gain a second entry. It is
+ * withheld only where it would have to guess — a basename claimed by two
+ * writes, or answered by two entries. A write that can be placed nowhere
+ * becomes a new `<game>`, which is a duplicate the user can see and merge;
+ * placing it on the wrong one destroys metadata silently.
  */
 class WriteMatcher {
   /** Emptied as writes are claimed; what is left needs a new `<game>`. */
@@ -446,9 +489,12 @@ class WriteMatcher {
   readonly #byPath = new Map<string, number>();
   /** `undefined` marks a basename more than one write claims — too ambiguous. */
   readonly #byBasename = new Map<string, number | undefined>();
+  /** Basenames shared by two `<game>` elements: the fallback cannot pick one. */
+  readonly #ambiguousEntries: ReadonlySet<string>;
 
-  constructor(writes: readonly GamelistWrite[]) {
+  constructor(writes: readonly GamelistWrite[], ambiguousEntries: ReadonlySet<string> = new Set()) {
     this.#open = [...writes];
+    this.#ambiguousEntries = ambiguousEntries;
     writes.forEach((write, index) => {
       // A rename matches the *old* entry (`matchName`) but writes the new
       // `<path>`; an ordinary edit has the two the same.
@@ -464,7 +510,7 @@ class WriteMatcher {
     const index =
       exact !== undefined && this.#open[exact] !== undefined
         ? exact
-        : this.#byBasename.get(entry.basename.toLowerCase());
+        : fallbackIndex(this.#byBasename, this.#ambiguousEntries, entry);
     if (index === undefined) {
       return undefined;
     }
@@ -482,15 +528,21 @@ class WriteMatcher {
 /**
  * Pairs removals with `<game>` elements, exact path first then basename, each
  * consumed once — the same rule as {@link WriteMatcher}, so a `.cue`/`.bin`
- * pair sharing a basename does not have both entries removed by one target.
+ * pair sharing a basename does not have both entries removed by one target,
+ * and an ambiguous basename removes neither rather than the wrong one.
  */
 class RemovalMatcher {
   readonly #claimed: boolean[];
   readonly #byPath = new Map<string, number>();
   readonly #byBasename = new Map<string, number | undefined>();
+  readonly #ambiguousEntries: ReadonlySet<string>;
 
-  constructor(removals: readonly GamelistRemoval[]) {
+  constructor(
+    removals: readonly GamelistRemoval[],
+    ambiguousEntries: ReadonlySet<string> = new Set(),
+  ) {
     this.#claimed = removals.map(() => false);
+    this.#ambiguousEntries = ambiguousEntries;
     removals.forEach((removal, index) => {
       this.#byPath.set(comparablePath(gamelistPathValue(removal.fileName)), index);
       const basename = stemOf(removal.fileName).toLowerCase();
@@ -504,13 +556,27 @@ class RemovalMatcher {
     const index =
       exact !== undefined && !this.#claimed[exact]
         ? exact
-        : this.#byBasename.get(entry.basename.toLowerCase());
+        : fallbackIndex(this.#byBasename, this.#ambiguousEntries, entry);
     if (index === undefined || this.#claimed[index]) {
       return false;
     }
     this.#claimed[index] = true;
     return true;
   }
+}
+
+/**
+ * The basename match for `entry`, or `undefined` when either side is ambiguous.
+ * Shared so the write and removal paths cannot drift apart again — they were
+ * already the same shape, and the same hole.
+ */
+function fallbackIndex(
+  byBasename: ReadonlyMap<string, number | undefined>,
+  ambiguousEntries: ReadonlySet<string>,
+  entry: Pick<GamelistEntry, 'path' | 'basename'>,
+): number | undefined {
+  const basename = entry.basename.toLowerCase();
+  return ambiguousEntries.has(basename) ? undefined : byBasename.get(basename);
 }
 
 /** `<path>` values compared the way Windows compares file names. */

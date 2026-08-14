@@ -82,6 +82,75 @@ describe('runFileTransaction (§8.4, task 8.1)', () => {
     expect(report.deleted).toBe(0);
   });
 
+  it('fails the transaction when a file to delete cannot be stat-ed', async () => {
+    const fs = library();
+    // A Windows lock: the file is there, we simply cannot look at it. Read as
+    // absence, this reported a successful delete having done nothing at all.
+    fs.failOn(`${ROOT}/Roms/gba/Golden Sun.gba`, 'EBUSY', { onStat: true });
+
+    await expect(
+      runFileTransaction(fs, async (tx) => {
+        await tx.stageDelete(`${ROOT}/Roms/gba/Golden Sun.gba`);
+      }),
+    ).rejects.toThrow(/EBUSY/);
+
+    expect(fs.contentOf(`${ROOT}/Roms/gba/Golden Sun.gba`)).toBe('ROM');
+  });
+
+  describe('a move that replaces an existing file', () => {
+    it('restores the file it replaced when a later step fails', async () => {
+      const fs = library().addFile(`${ROOT}/Roms/gba/Golden Sun 2.gba`, { content: 'SEQUEL' });
+
+      await expect(
+        runFileTransaction(fs, async (tx) => {
+          await tx.move(`${ROOT}/Roms/gba/Golden Sun.gba`, `${ROOT}/Roms/gba/Golden Sun 2.gba`);
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+
+      // Both files are back, with their own bytes — the replaced one was
+      // staged aside, not overwritten.
+      expect(fs.contentOf(`${ROOT}/Roms/gba/Golden Sun.gba`)).toBe('ROM');
+      expect(fs.contentOf(`${ROOT}/Roms/gba/Golden Sun 2.gba`)).toBe('SEQUEL');
+    });
+
+    it('drops the replaced file only once the transaction commits', async () => {
+      const fs = library().addFile(`${ROOT}/Roms/gba/Golden Sun 2.gba`, { content: 'SEQUEL' });
+
+      const report = await runFileTransaction(fs, async (tx) => {
+        await tx.move(`${ROOT}/Roms/gba/Golden Sun.gba`, `${ROOT}/Roms/gba/Golden Sun 2.gba`);
+      });
+
+      expect(report.moved).toBe(1);
+      expect(fs.contentOf(`${ROOT}/Roms/gba/Golden Sun 2.gba`)).toBe('ROM');
+      // No staging debris survives a commit.
+      expect(fs.paths().filter((path) => path.includes('romop'))).toEqual([]);
+    });
+
+    it('leaves the staged copy on disk rather than overwrite an undo that failed', async () => {
+      const fs = library().addFile(`${ROOT}/Roms/gba/Golden Sun 2.gba`, { content: 'SEQUEL' });
+      // The move goes through, then cannot be undone: nothing can be written
+      // back to the ROM's old name, so `Golden Sun 2.gba → Golden Sun.gba`
+      // fails while the file it displaced is still staged aside.
+      fs.failOn(`${ROOT}/Roms/gba/Golden Sun.gba`, 'EBUSY', { onMove: 'to' });
+
+      await expect(
+        runFileTransaction(fs, async (tx) => {
+          await tx.move(`${ROOT}/Roms/gba/Golden Sun.gba`, `${ROOT}/Roms/gba/Golden Sun 2.gba`);
+          throw new Error('boom');
+        }),
+      ).rejects.toThrow('boom');
+
+      // Rollback could not put the ROM back, so restoring the sequel over it
+      // would have destroyed the ROM as well. Both sets of bytes still exist:
+      // the ROM at the new name, the sequel under its staging name.
+      expect(fs.contentOf(`${ROOT}/Roms/gba/Golden Sun 2.gba`)).toBe('ROM');
+      const staged = fs.paths().filter((path) => path.includes('romop'));
+      expect(staged).toHaveLength(1);
+      expect(fs.contentOf(staged[0]!)).toBe('SEQUEL');
+    });
+  });
+
   it('rewrites a text file, keeping a .bak, and restores it on rollback', async () => {
     const fs = library();
     await expect(

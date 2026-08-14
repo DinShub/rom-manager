@@ -24,7 +24,8 @@ import { describeSystem, FALLBACK_SYSTEMS } from './system-table';
 export type CollisionMode = 'skip' | 'rename' | 'overwrite';
 
 /** Why an archive could not be turned into games — reported, never half-imported (§8.5.2). */
-export type ImportSourceError = 'encrypted' | 'unreadable' | 'nested' | 'split' | 'empty' | 'unsafe';
+export type ImportSourceError =
+  'encrypted' | 'unreadable' | 'nested' | 'split' | 'empty' | 'unsafe';
 
 /**
  * One thing the user pointed at, normalised by the main process: a bare ROM
@@ -60,12 +61,7 @@ export interface PlanImportInput {
 }
 
 export type ImportStatus =
-  | 'ready'
-  | 'skip-duplicate'
-  | 'skip-collision'
-  | 'needs-system'
-  | 'unsupported'
-  | 'failed';
+  'ready' | 'skip-duplicate' | 'skip-collision' | 'needs-system' | 'unsupported' | 'failed';
 
 /** How a resulting game's bytes are produced. */
 export type ImportKind = 'file' | 'extract' | 'verbatim';
@@ -157,13 +153,39 @@ const SHEET_EXTENSIONS: ReadonlySet<string> = new Set(['.cue', '.gdi', '.ccd', '
  * still narrows them (one matching system auto-resolves); only a genuine tie asks.
  */
 const MULTI_SYSTEM_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.bin', '.iso', '.img', '.chd', '.cue', '.gdi', '.ccd', '.mdf', '.mds', '.m3u',
-  '.cso', '.pbp', '.ecm', '.rom', '.cdi', '.sub', '.raw',
+  '.bin',
+  '.iso',
+  '.img',
+  '.chd',
+  '.cue',
+  '.gdi',
+  '.ccd',
+  '.mdf',
+  '.mds',
+  '.m3u',
+  '.cso',
+  '.pbp',
+  '.ecm',
+  '.rom',
+  '.cdi',
+  '.sub',
+  '.raw',
 ]);
 
 /** Files that ride inside a ROM archive but are never games (§8.5.2). */
 const JUNK_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.nfo', '.txt', '.sfv', '.diz', '.md5', '.sha1', '.sha256', '.dat', '.xml', '.url', '.ini', '.log',
+  '.nfo',
+  '.txt',
+  '.sfv',
+  '.diz',
+  '.md5',
+  '.sha1',
+  '.sha256',
+  '.dat',
+  '.xml',
+  '.url',
+  '.ini',
+  '.log',
 ]);
 
 /** Every extension the system table treats as a ROM, minus the archive wrappers. */
@@ -171,7 +193,9 @@ const KNOWN_ROM_EXTENSIONS: ReadonlySet<string> = buildKnownRomExtensions();
 
 /** The archive-native system keys from the table — where the `.zip` is the ROM. */
 const ARCHIVE_NATIVE_KEYS: ReadonlySet<string> = new Set(
-  Object.keys(FALLBACK_SYSTEMS).filter((key) => isArchiveNativeExtensions(FALLBACK_SYSTEMS[key]!.extensions)),
+  Object.keys(FALLBACK_SYSTEMS).filter((key) =>
+    isArchiveNativeExtensions(FALLBACK_SYSTEMS[key]!.extensions),
+  ),
 );
 
 /** True for a system whose only "ROM" extensions are archives (§8.5.2). */
@@ -255,7 +279,9 @@ export function planImport(input: PlanImportInput): ImportPlan {
     const collision = override?.collision ?? defaultCollision;
     const sourceIndex = bareCounter.get(pathLower(source.path)) ?? 0;
     bareCounter.set(pathLower(source.path), sourceIndex + 1);
-    items.push(finaliseItem(source, group, sourceIndex, index, override, collision, taken, indexedCrcs));
+    items.push(
+      finaliseItem(source, group, sourceIndex, index, override, collision, taken, indexedCrcs),
+    );
   }
 
   return { items, systems: systemsOf(items, index), summary: summarise(items) };
@@ -267,7 +293,9 @@ export function planImport(input: PlanImportInput): ImportPlan {
  * Each resulting game is paired with the source that owns its primary file, so
  * the item still carries an override and a stable id.
  */
-function groupBareSources(sources: readonly ImportSource[]): { source: ImportSource; group: GameGroup }[] {
+function groupBareSources(
+  sources: readonly ImportSource[],
+): { source: ImportSource; group: GameGroup }[] {
   if (sources.length === 0) {
     return [];
   }
@@ -326,7 +354,8 @@ function gamesForSource(source: ImportSource, override: ImportOverride | undefin
   // Verbatim when the target is archive-native, or when the archive holds no
   // recognisable ROM to extract (an arcade set of oddly-named members): the
   // `.zip` *is* the ROM (§8.5.2).
-  const overrideNative = override?.system !== undefined && ARCHIVE_NATIVE_KEYS.has(override.system.toLowerCase());
+  const overrideNative =
+    override?.system !== undefined && ARCHIVE_NATIVE_KEYS.has(override.system.toLowerCase());
   const members = classifyMembers(source.archive);
   if (overrideNative || members.roms.length === 0) {
     if (members.nestedArchive && !overrideNative) {
@@ -388,7 +417,11 @@ function classifyMembers(archive: ArchiveListing): {
   const roms: Member[] = [];
   let nestedArchive = false;
   for (const entry of archive.entries) {
-    if (entry.isDirectory || entry.name.startsWith('__MACOSX/') || fileNameOf(entry.name).startsWith('.')) {
+    if (
+      entry.isDirectory ||
+      entry.name.startsWith('__MACOSX/') ||
+      fileNameOf(entry.name).startsWith('.')
+    ) {
       continue;
     }
     const ext = extensionOf(entry.name);
@@ -587,7 +620,14 @@ function finaliseItem(
     };
   }
 
-  const collided = claimed.has(primaryName(group).toLowerCase());
+  // Every file the group would write, not just the primary. A `.cue`/`.bin`
+  // disc set whose `.cue` is new but whose `.bin` is already there is still a
+  // collision — and for a PS1 rip the `.bin` is the entire game, so reading
+  // "the primary is free" as "nothing is in the way" overwrote it silently.
+  const colliding = group.files
+    .map((file) => file.destFileName)
+    .filter((name) => claimed.has(name.toLowerCase()));
+  const collided = colliding.length > 0;
   if (collided && collision === 'skip') {
     return {
       ...base,
@@ -597,7 +637,7 @@ function finaliseItem(
       isNewSystem: isNew,
       destFileName: primaryName(group),
       candidates: [],
-      detail: `${displayName} already has a file named “${primaryName(group)}”.`,
+      detail: `${displayName} already has ${namesSentence(colliding)}.`,
     };
   }
 
@@ -623,7 +663,7 @@ function finaliseItem(
     files = [{ ...group.files[0]!, destFileName }];
     detail = `Renamed to “${destFileName}” to avoid a name collision.`;
   } else if (collided && collision === 'overwrite') {
-    detail = `Overwrites the existing “${destFileName}”.`;
+    detail = `Overwrites the existing ${namesSentence(colliding)}.`;
   }
 
   for (const file of files) {
@@ -649,9 +689,22 @@ function finaliseItem(
 }
 
 type SystemResolution =
-  | { readonly status: 'resolved'; readonly system: string; readonly displayName: string; readonly isNew: boolean }
-  | { readonly status: 'needs-system'; readonly candidates: readonly string[]; readonly detail?: string }
-  | { readonly status: 'unsupported'; readonly candidates: readonly string[]; readonly detail: string };
+  | {
+      readonly status: 'resolved';
+      readonly system: string;
+      readonly displayName: string;
+      readonly isNew: boolean;
+    }
+  | {
+      readonly status: 'needs-system';
+      readonly candidates: readonly string[];
+      readonly detail?: string;
+    }
+  | {
+      readonly status: 'unsupported';
+      readonly candidates: readonly string[];
+      readonly detail: string;
+    };
 
 /**
  * Decides which system a game imports into (§8.5.1).
@@ -738,6 +791,19 @@ function primaryName(group: GameGroup): string {
   return rom?.destFileName ?? `${group.basename}${group.romExtension}`;
 }
 
+/**
+ * The colliding file names, read out. A disc set can collide on more than one
+ * file and the user's decision turns on *which* — “already has a file named
+ * Game.cue” when the file actually at risk is Game.bin is worse than no detail.
+ */
+function namesSentence(names: readonly string[]): string {
+  const quoted = names.map((name) => `“${name}”`);
+  if (quoted.length <= 1) {
+    return `a file named ${quoted[0] ?? ''}`.trimEnd();
+  }
+  return `files named ${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}`;
+}
+
 /** `Game (2).ext`, `Game (3).ext`, … — the first name not already claimed (§8.5.4). */
 function freeName(basename: string, extension: string, claimed: ReadonlySet<string>): string {
   for (let n = 2; ; n++) {
@@ -771,7 +837,13 @@ function systemsOf(items: readonly ImportItem[], index: LibraryIndex): ImportPla
 }
 
 function summarise(items: readonly ImportItem[]): ImportPlanSummary {
-  let ready = 0, duplicates = 0, collisions = 0, needSystem = 0, unsupported = 0, failed = 0, bytes = 0;
+  let ready = 0,
+    duplicates = 0,
+    collisions = 0,
+    needSystem = 0,
+    unsupported = 0,
+    failed = 0,
+    bytes = 0;
   for (const item of items) {
     switch (item.status) {
       case 'ready':

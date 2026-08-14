@@ -121,34 +121,31 @@ async function exportToFolder(
     // itself; leave it be rather than churn it through a temp-and-rename.
     if (samePath(file.from, destination)) {
       filesSkipped++;
+    } else if (!options.overwrite && (await targetOccupied(destination))) {
+      filesSkipped++;
     } else {
-      const existing = await stat(destination).catch(() => undefined);
-      if (existing !== undefined && !options.overwrite) {
+      const source = await stat(file.from).catch(() => undefined);
+      if (source === undefined) {
+        // The ROM or media vanished between the scan and now; report, don't fail.
         filesSkipped++;
       } else {
-        const source = await stat(file.from).catch(() => undefined);
-        if (source === undefined) {
-          // The ROM or media vanished between the scan and now; report, don't fail.
-          filesSkipped++;
+        // §22.9 (task 26.1): artwork the plan marked with a ceiling is
+        // re-encoded smaller — and *only* when that genuinely helps. Anything
+        // at all going wrong falls through to the byte-for-byte copy below,
+        // so a resize can change pixels but never whether a file arrives.
+        const resized =
+          file.maxEdge === undefined
+            ? undefined
+            : await resizeImage(file.from, destination, file.maxEdge, source.size, logger);
+        if (resized !== undefined) {
+          filesWritten++;
+          bytesWritten += resized.bytes;
+          imagesResized++;
+          bytesSavedByResize += resized.sourceBytes - resized.bytes;
         } else {
-          // §22.9 (task 26.1): artwork the plan marked with a ceiling is
-          // re-encoded smaller — and *only* when that genuinely helps. Anything
-          // at all going wrong falls through to the byte-for-byte copy below,
-          // so a resize can change pixels but never whether a file arrives.
-          const resized =
-            file.maxEdge === undefined
-              ? undefined
-              : await resizeImage(file.from, destination, file.maxEdge, source.size, logger);
-          if (resized !== undefined) {
-            filesWritten++;
-            bytesWritten += resized.bytes;
-            imagesResized++;
-            bytesSavedByResize += resized.sourceBytes - resized.bytes;
-          } else {
-            await copyFileAtomic(file.from, destination);
-            filesWritten++;
-            bytesWritten += source.size;
-          }
+          await copyFileAtomic(file.from, destination);
+          filesWritten++;
+          bytesWritten += source.size;
         }
       }
     }
@@ -163,7 +160,7 @@ async function exportToFolder(
     // A JSON-merge document is always written: it folds the export's keys into
     // whatever names the card already holds, so nothing is clobbered (§18.4).
     if (document.kind === 'json-merge') {
-      const existingText = await readFile(destination, 'utf8').catch(() => undefined);
+      const existingText = await readTargetToMerge(destination);
       const text = mergeNameJson(existingText, document.entries, options.overwrite);
       await writeFileAtomic(destination, text);
       documentsWritten++;
@@ -171,20 +168,17 @@ async function exportToFolder(
     } else if (document.kind === 'gamelist' && document.mergeTarget === true) {
       // Sync: union this run's entries into the card's own gamelist rather than
       // replacing it, so games already on the card survive (§19.4).
-      const cardText = await readFile(destination, 'utf8').catch(() => undefined);
+      const cardText = await readTargetToMerge(destination);
       const runText = await filteredGamelistText(fs, options, document);
       const text = mergeGamelists(cardText, runText, options.overwrite);
       await writeFileAtomic(destination, text);
       documentsWritten++;
       bytesWritten += Buffer.byteLength(text);
-    } else {
-      const existing = await stat(destination).catch(() => undefined);
-      if (existing === undefined || options.overwrite) {
-        const text = await documentText(fs, options, document);
-        await writeFileAtomic(destination, text);
-        documentsWritten++;
-        bytesWritten += Buffer.byteLength(text);
-      }
+    } else if (options.overwrite || !(await targetOccupied(destination))) {
+      const text = await documentText(fs, options, document);
+      await writeFileAtomic(destination, text);
+      documentsWritten++;
+      bytesWritten += Buffer.byteLength(text);
     }
     completed++;
     report(`Wrote ${documentsWritten} file${documentsWritten === 1 ? '' : 's'}`);
@@ -200,13 +194,61 @@ async function exportToFolder(
   };
 }
 
+/** Node's "there is nothing at that path", as distinct from "I could not look". */
+function isNotFound(cause: unknown): boolean {
+  return (cause as { code?: string } | null)?.code === 'ENOENT';
+}
+
+/**
+ * Whether something is at `target` — **and `true` when that cannot be told.**
+ *
+ * Every caller uses this to decide whether writing would destroy something, and
+ * on the destination of an export the answer is very often an SD card: locked
+ * by the device's own indexer, briefly unreadable, mounted read-only. Folding
+ * those into "nothing there" is not a conservative default, it is the
+ * permissive one — it turns skip-existing into overwrite at exactly the moment
+ * the card is least healthy.
+ */
+async function targetOccupied(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch (cause) {
+    return !isNotFound(cause);
+  }
+}
+
+/**
+ * The text already at `target`, for a document that merges into it.
+ *
+ * `undefined` means the file is genuinely absent, and the merge starts from
+ * nothing. Any other failure throws: a merge given `undefined` writes only this
+ * run's entries, so an unreadable card gamelist would be *replaced* by a subset
+ * of itself — the games already on the device silently dropped, which is the
+ * one outcome §19.4's merge exists to prevent.
+ */
+async function readTargetToMerge(target: string): Promise<string | undefined> {
+  try {
+    return await readFile(target, 'utf8');
+  } catch (cause) {
+    if (isNotFound(cause)) {
+      return undefined;
+    }
+    throw fail(
+      'io',
+      `Could not read ${path.basename(target)} on the target to merge into it, so it was left alone. ` +
+        'Check the card is connected and writable, then export again.',
+      cause,
+    );
+  }
+}
+
 async function exportToArchive(
   fs: LibraryFs,
   options: ExportRunOptions,
   archivePath: string,
 ): Promise<ExportSummary> {
-  const existing = await stat(archivePath).catch(() => undefined);
-  if (existing !== undefined && !options.overwrite) {
+  if ((await targetOccupied(archivePath)) && !options.overwrite) {
     throw fail(
       'invalid-request',
       `${path.basename(archivePath)} already exists. Turn on “Overwrite” to replace it.`,
@@ -325,6 +367,6 @@ function joinSegments(root: string, relativePath: string): string {
  */
 const ZIP_EPOCH = Date.UTC(2020, 0, 1);
 
-function fail(code: IpcError['code'], message: string): IpcError {
-  return { code, message };
+function fail(code: IpcError['code'], message: string, cause?: unknown): IpcError {
+  return { code, message, ...(cause === undefined ? {} : { details: String(cause) }) };
 }

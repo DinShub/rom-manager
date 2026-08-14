@@ -44,6 +44,21 @@ export interface SyncSettings {
    */
   readonly saveDir?: string;
   readonly stateDir?: string;
+  /**
+   * Whether the adopted install sorts saves into per-core subfolders — its own
+   * `sort_savefiles_enable`, recorded when the folders were adopted (§23.3).
+   *
+   * Only meaningful alongside {@link saveDir}. A folder this app created is
+   * always sorted, because this app filled it; a folder taken over from the
+   * user is laid out however *their* RetroArch left it, and a managed launch
+   * has to agree. Turning sorting on for an install that had it off does not
+   * lose a save, it makes every existing one invisible — RetroArch looks one
+   * directory deeper — which the user reads as the app having eaten them.
+   *
+   * Absent on a setup adopted before this was recorded; see
+   * {@link saveSortingFor} for what happens then.
+   */
+  readonly sortSavesByCore?: boolean;
   /** The Syncthing folder id this app created or adopted. */
   readonly folderId?: string;
   /** Device ids the user has paired, newest last. Display only — Syncthing owns the truth. */
@@ -68,6 +83,7 @@ export interface SyncSettingsPatch {
   /** Set as a pair; an empty string on either clears both. */
   readonly saveDir?: string;
   readonly stateDir?: string;
+  readonly sortSavesByCore?: boolean;
   readonly folderId?: string;
   readonly deviceIds?: readonly string[];
   readonly syncSavestates?: boolean;
@@ -100,9 +116,15 @@ export function normaliseSyncSettings(value: unknown): SyncSettings {
   const saveDir = absoluteDirectory(raw['saveDir']);
   const stateDir = absoluteDirectory(raw['stateDir']);
   const adopted = saveDir !== undefined && stateDir !== undefined;
+  // Only meaningful for an adopted pair, and only when actually recorded — an
+  // absent flag is not `false`, it is "this predates the record" (see
+  // `saveSortingFor`), so it must survive normalisation as absent.
+  const sortSavesByCore =
+    typeof raw['sortSavesByCore'] === 'boolean' ? raw['sortSavesByCore'] : undefined;
   return {
     ...(sharedSavesPath === undefined ? {} : { sharedSavesPath }),
     ...(adopted ? { saveDir, stateDir } : {}),
+    ...(adopted && sortSavesByCore !== undefined ? { sortSavesByCore } : {}),
     ...(folderId === undefined ? {} : { folderId }),
     deviceIds: dedupeDeviceIds(raw['deviceIds']),
     // Default-on throughout: only an explicit `false` turns one off, so a
@@ -121,11 +143,14 @@ export function applySyncPatch(settings: SyncSettings, patch: SyncSettingsPatch)
     ...(patch.sharedSavesPath === undefined ? {} : { sharedSavesPath: patch.sharedSavesPath }),
     ...(patch.saveDir === undefined ? {} : { saveDir: patch.saveDir }),
     ...(patch.stateDir === undefined ? {} : { stateDir: patch.stateDir }),
+    ...(patch.sortSavesByCore === undefined ? {} : { sortSavesByCore: patch.sortSavesByCore }),
     ...(patch.folderId === undefined ? {} : { folderId: patch.folderId }),
     ...(patch.deviceIds === undefined ? {} : { deviceIds: patch.deviceIds }),
     ...(patch.syncSavestates === undefined ? {} : { syncSavestates: patch.syncSavestates }),
     ...(patch.scanAfterPlay === undefined ? {} : { scanAfterPlay: patch.scanAfterPlay }),
-    ...(patch.warnOnOutstanding === undefined ? {} : { warnOnOutstanding: patch.warnOnOutstanding }),
+    ...(patch.warnOnOutstanding === undefined
+      ? {}
+      : { warnOnOutstanding: patch.warnOnOutstanding }),
     ...(patch.manualEndpoint === undefined ? {} : { manualEndpoint: patch.manualEndpoint }),
   });
 }
@@ -165,6 +190,36 @@ export function resolveSaveDirs(
 /** True once save syncing is configured, in either shape. */
 export function isSyncConfigured(settings: SyncSettings): boolean {
   return resolveSaveDirs(settings) !== undefined;
+}
+
+/**
+ * Whether a managed launch should pin `sort_savefiles_enable` **on** (§23.3).
+ *
+ * The override writes the save directories and this flag together, because the
+ * two make one join: a save lives at `<saveDir>/<core>/<rom>.srm` when sorting
+ * is on and `<saveDir>/<rom>.srm` when it is off, and getting it wrong points
+ * RetroArch at a directory that does not hold the user's saves. Nothing is
+ * deleted; the saves simply stop appearing, which is worse than an error
+ * because it looks like the app lost them.
+ *
+ * Three answers, in order:
+ *
+ * - A folder **this app created** is sorted. It only ever contained saves this
+ *   app's launches wrote, and they were written sorted.
+ * - An **adopted** folder follows the record taken when it was adopted: those
+ *   saves were laid out by the user's own RetroArch, and that layout does not
+ *   change because a config key later does.
+ * - An adopted folder with **no record** — configured before this was tracked —
+ *   falls back to what the install says today, which is the same question asked
+ *   a little later. RetroArch defaults sorting on, so an install that says
+ *   nothing still answers `true`, and the behaviour is unchanged for everyone
+ *   except the users this is for: the ones who turned it off.
+ */
+export function saveSortingFor(settings: SyncSettings, installSortsByCore?: boolean): boolean {
+  if (!usesAdoptedFolders(settings)) {
+    return true;
+  }
+  return settings.sortSavesByCore ?? installSortsByCore ?? true;
 }
 
 /**

@@ -8,7 +8,7 @@ import { toIpcError } from '../src/shared/ipc/errors';
 import type { LibraryDiff } from '../src/shared/library/diff';
 import { biosDirectoryFor } from '../src/shared/library/layout';
 import { samePath } from '../src/shared/library/paths';
-import { broadcast, notifyError, registerIpcHandlers } from './ipc';
+import { broadcast, flushPendingErrors, notifyError, registerIpcHandlers } from './ipc';
 import { BiosStore } from './bios/bios-store';
 import { LaunchStore } from './launch/launch-store';
 import { PlayHistoryStore } from './launch/play-history-store';
@@ -78,6 +78,10 @@ function createWindow(): BrowserWindow {
   });
 
   window.once('ready-to-show', () => window.show());
+
+  // Anything that went wrong before this point — a settings file that would not
+  // load, an exception during bootstrap — has been waiting for someone to tell.
+  window.webContents.once('did-finish-load', () => flushPendingErrors());
 
   // External links open in the user's browser, never in an app window.
   window.webContents.setWindowOpenHandler(({ url }) => {
@@ -179,7 +183,13 @@ function bootstrap(): void {
   });
 
   const userDataPath = app.getPath('userData');
-  const settings = new SettingsStore(userDataPath, logger);
+  const settings = new SettingsStore(userDataPath, logger, (message, details) =>
+    notifyError({
+      error: { code: 'io', message, ...(details === undefined ? {} : { details }) },
+      source: 'settings:load',
+      fatal: false,
+    }),
+  );
   const indexes = new IndexStore(userDataPath, logger);
   const thumbnails = new ThumbnailCache(userDataPath, logger);
   serveMedia({ logger, thumbnails });
