@@ -96,9 +96,19 @@ describe('adopting the Syncthing setup a user already has (task 27.12)', () => {
     });
     expect(proposal?.combined).toBe(true);
     expect(proposal?.saves.folderId).toBe('rommanager-saves');
-    // The user's own spelling, kept verbatim — it becomes a stored path, and
-    // Q17's rule is that a path they chose is never rewritten.
-    expect(proposal?.saves.directory).toBe('D:\\Games\\Saves');
+    // One Syncthing *folder*, two **directories** — the same rule the
+    // two-folder case above states: "the directory the app writes to is still
+    // the save folder, not the share". This assertion used to read
+    // `D:\Games\Saves`, the share root, which is where RetroArch writes
+    // neither: it holds `file/` and `state/` and nothing else, so a launch
+    // pinned to it put saves one level above the folder being synced.
+    //
+    // The user's own spelling is kept verbatim either way — it becomes a stored
+    // path, and Q17's rule is that a path they chose is never rewritten.
+    expect(proposal?.saves.directory).toBe('D:/Games/Saves/file');
+    expect(proposal?.states.directory).toBe('D:/Games/Saves/state');
+    // Still one folder, and still nothing to move.
+    expect(proposal?.states.folderId).toBe('rommanager-saves');
     expect(proposal?.summary).toContain('moves nothing');
   });
 

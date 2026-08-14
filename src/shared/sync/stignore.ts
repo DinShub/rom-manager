@@ -42,10 +42,55 @@ export const MUOS_FOREIGN_SAVE_DIRECTORIES: readonly string[] = ['pico8', 'drast
 export interface IgnoreOptions {
   /** §23.7's opt-out, compiled to one line. Default true — states do sync. */
   readonly syncSavestates?: boolean;
+  /**
+   * The pattern that excludes savestates, when it is not the default `/state`.
+   *
+   * `.stignore` patterns are relative to the **Syncthing folder root**, so a
+   * literal `/state` only means anything for the layout this app creates. Under
+   * an adopted layout the states live wherever the user's own setup put them,
+   * and `/state` silently matched nothing — the opt-out was a switch that did
+   * not do anything. {@link savestateIgnorePattern} derives the right one.
+   */
+  readonly savestatePattern?: string;
   /** Leave the handheld's non-RetroArch saves alone. */
   readonly excludeForeignSaves?: boolean;
   /** Extra lines the user asked for, e.g. one system only. */
   readonly extra?: readonly string[];
+}
+
+/**
+ * The `.stignore` pattern that excludes `stateDir`, given the Syncthing folder
+ * it sits in — or `undefined` when the two are unrelated.
+ *
+ * `undefined` is a real answer and the caller must not paper over it: if the
+ * savestates are not inside the synced folder, no line in *this* folder's
+ * `.stignore` can exclude them, and writing one anyway is how the opt-out came
+ * to look like it worked.
+ */
+export function savestateIgnorePattern(
+  folderPath: string,
+  stateDir: string,
+): string | undefined {
+  const root = normalisePath(folderPath);
+  const state = normalisePath(stateDir);
+  if (root === '' || state === '') {
+    return undefined;
+  }
+  if (state.toLowerCase() === root.toLowerCase()) {
+    // The states *are* the folder: excluding them excludes everything, which is
+    // not an opt-out, it is switching the whole sync off.
+    return undefined;
+  }
+  if (!state.toLowerCase().startsWith(`${root.toLowerCase()}/`)) {
+    return undefined;
+  }
+  return `/${state.slice(root.length + 1)}`;
+}
+
+/** Trims, forward-slashes and drops a trailing separator — comparison shape only. */
+function normalisePath(value: string): string {
+  const path = value.trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
 }
 
 /** The generated block's lines, markers included. */
@@ -53,8 +98,9 @@ export function renderIgnoreBlock(options: IgnoreOptions = {}): string[] {
   const lines = [IGNORE_BLOCK_START, ...IGNORE_HYGIENE_LINES];
   if (options.syncSavestates === false) {
     // Rooted, so it is the top-level `state/` folder and not a game whose name
-    // happens to contain the word.
-    lines.push(`/${SAVE_STATE_DIRECTORY}`);
+    // happens to contain the word. `/state` is only the *default* — the app's
+    // own layout — and the caller supplies the real one for an adopted folder.
+    lines.push(options.savestatePattern ?? `/${SAVE_STATE_DIRECTORY}`);
   }
   if (options.excludeForeignSaves === true) {
     lines.push(...MUOS_FOREIGN_SAVE_DIRECTORIES.map((directory) => `/${directory}`));

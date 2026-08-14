@@ -94,8 +94,23 @@ export function proposeAdoption(input: AdoptionInput): AdoptionProposal | undefi
   // `<folder>/state`. That is the app's own arrangement, adopted back.
   const combined = matchCombined(usable, input);
   if (combined !== undefined) {
-    const match = describe(combined.folder, combined.directory, combined.reason, problemsFor);
-    return proposal(match, match, true, true, input.myId);
+    // Two matches, not one. They share a Syncthing *folder* — that is what
+    // `combined` means — but they are two different **directories** inside it,
+    // and `AdoptionMatch.directory` is what `adopt()` writes into
+    // `sync.saveDir` / `sync.stateDir` and what a managed launch then pins.
+    //
+    // Both sides used to carry `folder.path`, the shared root, so RetroArch was
+    // pointed one level above where its saves actually live — despite this
+    // branch having matched precisely *because* they live in `<folder>/file`
+    // and `<folder>/state`. The evidence for the match was thrown away in
+    // making the proposal out of it.
+    return proposal(
+      describe(combined.folder, combined.saveDirectory, combined.reason, problemsFor),
+      describe(combined.folder, combined.stateDirectory, combined.reason, problemsFor),
+      true,
+      true,
+      input.myId,
+    );
   }
 
   const saves = matchDirectory(usable, input.retroarchSaveDir);
@@ -112,11 +127,24 @@ export function proposeAdoption(input: AdoptionInput): AdoptionProposal | undefi
   );
 }
 
-/** A folder that is the muOS-shaped parent of both directories. */
+/**
+ * A folder that is the muOS-shaped parent of both directories.
+ *
+ * Returns the two **subdirectories** as well as the folder, because they are
+ * what RetroArch has to be pointed at — the folder root holds neither saves nor
+ * states, only the two folders that do.
+ */
 function matchCombined(
   folders: readonly SyncthingFolderConfig[],
   input: AdoptionInput,
-): { folder: SyncthingFolderConfig; directory: string; reason: string } | undefined {
+):
+  | {
+      folder: SyncthingFolderConfig;
+      saveDirectory: string;
+      stateDirectory: string;
+      reason: string;
+    }
+  | undefined {
   const saveDir = input.retroarchSaveDir;
   const stateDir = input.retroarchStateDir;
   if (saveDir === undefined || stateDir === undefined) {
@@ -128,7 +156,11 @@ function matchCombined(
     if (samePath(expectedSave, saveDir) && samePath(expectedState, stateDir)) {
       return {
         folder,
-        directory: folder.path,
+        // The user's own spelling, not the one reconstructed here: this is the
+        // path that ends up in settings and in `--appendconfig`, and Q17 says a
+        // path the user chose is used exactly as they wrote it.
+        saveDirectory: saveDir,
+        stateDirectory: stateDir,
         reason: 'Syncthing already syncs this folder, and your saves are inside it',
       };
     }

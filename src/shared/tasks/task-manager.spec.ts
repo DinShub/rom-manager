@@ -70,15 +70,56 @@ describe('TaskManager', () => {
     expect(manager.list()).toEqual([handle]);
     expect(manager.cancel(handle.taskId)).toBe(true);
 
+    // Asked, not done. `cancel()` used to settle the task and drop it here,
+    // while the runner carried on — so an in-flight write finished *after* the
+    // app had reported the task over. The gap is now a state, not a lie.
     expect(observed?.signal.aborted).toBe(true);
-    expect(events.map((event) => event.type)).toEqual(['started', 'cancelled']);
+    expect(events.map((event) => event.type)).toEqual(['started', 'cancelling']);
+    expect(manager.activeCount).toBe(1);
 
     await flush();
     await new Promise((resolve) => setTimeout(resolve, 30));
 
-    // Late progress and the runner's own outcome are dropped after cancellation.
-    expect(events.map((event) => event.type)).toEqual(['started', 'cancelled']);
+    // Only once the runner has actually stopped. Late progress is still
+    // dropped — a bar advancing after "stop" answers the wrong question.
+    expect(events.map((event) => event.type)).toEqual(['started', 'cancelling', 'cancelled']);
     expect(manager.activeCount).toBe(0);
+  });
+
+  it('reports cancelled, not completed, for a runner that finishes after the ask', async () => {
+    // A batch that got through its last item as the user hit Cancel returned a
+    // *partial* result. Reporting that as "completed" overstates what happened.
+    const { events, manager } = collect();
+    manager.register('diagnostics:selftest', async (context) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Deliberately ignores its signal and returns anyway.
+      return context.signal.aborted ? 'partial' : 'whole';
+    });
+
+    const handle = manager.start({ kind: 'diagnostics:selftest' });
+    manager.cancel(handle.taskId);
+    await flush();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(events.map((event) => event.type)).toEqual(['started', 'cancelling', 'cancelled']);
+    expect(manager.activeCount).toBe(0);
+  });
+
+  it('a second cancel while one is in flight is a no-op', async () => {
+    const { events, manager } = collect();
+    manager.register('diagnostics:selftest', async (context) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      context.throwIfCancelled();
+      return 'unreachable';
+    });
+
+    const handle = manager.start({ kind: 'diagnostics:selftest' });
+    expect(manager.cancel(handle.taskId)).toBe(true);
+    expect(manager.cancel(handle.taskId)).toBe(false);
+    expect(events.filter((event) => event.type === 'cancelling')).toHaveLength(1);
+
+    await flush();
+    await new Promise((resolve) => setTimeout(resolve, 30));
   });
 
   it('cancelling an unknown or finished task is a no-op', async () => {
@@ -101,7 +142,10 @@ describe('TaskManager', () => {
     expect(thrown).toEqual(expect.objectContaining({ code: 'unsupported' }));
   });
 
-  it('cancelAll clears everything in flight', async () => {
+  it('cancelAll clears everything in flight, without waiting for the runners', async () => {
+    // The shutdown path, and the one place settling immediately is right: this
+    // runner never resolves, and on quit there is no later for it to do so in.
+    // A single `cancel()` would — correctly — leave it in the list for ever.
     const { manager } = collect();
     manager.register('diagnostics:selftest', async () => new Promise(() => undefined));
     manager.start({ kind: 'diagnostics:selftest' });

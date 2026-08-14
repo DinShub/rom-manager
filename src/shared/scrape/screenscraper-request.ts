@@ -122,6 +122,21 @@ export function gameInfoRequest(
  * downloader must add them. Only URLs on ScreenScraper's own host are touched; a
  * URL pointing at an external mirror is left exactly as given.
  */
+/**
+ * ScreenScraper's own host, or a subdomain of it.
+ *
+ * This decides whether the app's **developer credentials and the user's account
+ * password** are appended to a URL, so a bare `endsWith('screenscraper.fr')`
+ * was the wrong test: `evil-screenscraper.fr` ends with it and is somebody
+ * else's domain, registrable by anyone. A subdomain match needs the dot.
+ */
+export function isScreenScraperHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === SCREENSCRAPER_HOST || host.endsWith(`.${SCREENSCRAPER_HOST}`);
+}
+
+const SCREENSCRAPER_HOST = 'screenscraper.fr';
+
 export function mediaDownloadUrl(rawUrl: string, credentials: ScraperCredentials): string {
   let url: URL;
   try {
@@ -129,7 +144,7 @@ export function mediaDownloadUrl(rawUrl: string, credentials: ScraperCredentials
   } catch {
     return rawUrl;
   }
-  if (!url.hostname.toLowerCase().endsWith('screenscraper.fr')) {
+  if (!isScreenScraperHost(url.hostname)) {
     return rawUrl;
   }
   url.searchParams.set('devid', credentials.devid);

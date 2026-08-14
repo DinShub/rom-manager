@@ -44,6 +44,8 @@ interface ActiveTask {
   readonly controller: AbortController;
   sequence: number;
   settled: boolean;
+  /** Cancellation has been asked for; the runner has not stopped yet. */
+  cancelling: boolean;
 }
 
 export class TaskManager {
@@ -88,6 +90,7 @@ export class TaskManager {
       controller: new AbortController(),
       sequence: 0,
       settled: false,
+      cancelling: false,
     };
     this.#active.set(taskId, task);
     this.#emit(task, { type: 'started' });
@@ -96,21 +99,49 @@ export class TaskManager {
     return task.handle;
   }
 
-  /** Requests cancellation. Returns false when the task is unknown or already finished. */
+  /**
+   * Requests cancellation. Returns false when the task is unknown or already
+   * finished.
+   *
+   * **Requests.** It does not end the task — `#run` does, when the runner
+   * actually stops. This used to settle the task and drop it from the active
+   * map on the spot, while the runner kept going: an in-flight copy, download
+   * or index write ran to completion and landed *after* the app had reported
+   * the task over, with nothing listening for its result and no way to tell the
+   * user that files were still being written.
+   *
+   * The gap is visible rather than hidden: the task moves to `cancelling` and
+   * stays in the list until it has genuinely stopped. Every runner here checks
+   * its signal, so the gap is short — but it is honest about being a gap.
+   */
   cancel(taskId: string): boolean {
     const task = this.#active.get(taskId);
-    if (task === undefined || task.settled) {
+    if (task === undefined || task.settled || task.cancelling) {
       return false;
     }
+    task.cancelling = true;
     task.controller.abort();
-    this.#settle(task, { type: 'cancelled' });
+    this.#emit(task, { type: 'cancelling' });
     return true;
   }
 
-  /** Cancels everything — used on window close and app shutdown. */
+  /**
+   * Cancels everything — used on window close and app shutdown.
+   *
+   * Unlike {@link cancel}, this settles immediately rather than waiting for the
+   * runners. That is not the same compromise: `cancel` waits because somebody
+   * is still watching and would otherwise be told the work had stopped when it
+   * had not. Here the process is going away, there is no later for a runner to
+   * settle in, and a task left in the map would simply never leave it.
+   */
   cancelAll(): void {
-    for (const taskId of [...this.#active.keys()]) {
-      this.cancel(taskId);
+    for (const task of [...this.#active.values()]) {
+      if (task.settled) {
+        continue;
+      }
+      task.cancelling = true;
+      task.controller.abort();
+      this.#settle(task, { type: 'cancelled' });
     }
   }
 
@@ -121,7 +152,9 @@ export class TaskManager {
       payload,
       signal: task.controller.signal,
       report: (progress) => {
-        if (!task.settled) {
+        // Silent once stopping: the user has asked it to stop, and a progress
+        // bar still advancing is the opposite of an answer.
+        if (!task.settled && !task.cancelling) {
           this.#emit(task, { type: 'progress', progress });
         }
       },
@@ -134,7 +167,13 @@ export class TaskManager {
 
     try {
       const result = await runner(context);
-      this.#settle(task, { type: 'completed', result });
+      // A runner that returns *after* cancellation was asked for reports
+      // cancelled, not completed — the user asked it to stop, and whatever it
+      // returned is by definition partial.
+      this.#settle(
+        task,
+        task.controller.signal.aborted ? { type: 'cancelled' } : { type: 'completed', result },
+      );
     } catch (cause) {
       if (task.controller.signal.aborted) {
         this.#settle(task, { type: 'cancelled' });

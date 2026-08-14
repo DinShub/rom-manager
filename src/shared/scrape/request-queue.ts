@@ -145,21 +145,31 @@ export class ScrapeQueue {
   }
 }
 
-/** A real timer that also settles (rejects) the moment `signal` aborts. */
+/**
+ * A real timer that also settles (rejects) the moment `signal` aborts.
+ *
+ * The listener is removed on **every** path, not only when it fires. `{ once:
+ * true }` cleans up an abort that happens; it does nothing for the ordinary
+ * case where the timer wins, and a batch scrape backs off once per throttled
+ * request against one long-lived task signal. Those accumulated for the life of
+ * the run and eventually tripped Node's max-listeners warning — the warning
+ * being the visible part of a leak that was real either way.
+ */
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted === true) {
       reject(signal.reason ?? new Error('aborted'));
       return;
     }
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason ?? new Error('aborted'));
-      },
-      { once: true },
-    );
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(signal?.reason ?? new Error('aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }

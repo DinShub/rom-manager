@@ -18,7 +18,12 @@ import type { AdoptionProposal } from '../../src/shared/sync/sync-adopt';
 import type { SaveDirPair, SaveJoinGame } from '../../src/shared/sync/save-layout';
 import { describeSaveMigration, planSaveMigration } from '../../src/shared/sync/save-migration';
 import type { SaveMigrationPlan } from '../../src/shared/sync/save-migration';
-import { ignoreLinesOf, ignoreTextOf, mergeIgnoreFile } from '../../src/shared/sync/stignore';
+import {
+  ignoreLinesOf,
+  ignoreTextOf,
+  mergeIgnoreFile,
+  savestateIgnorePattern,
+} from '../../src/shared/sync/stignore';
 import {
   addDeviceRequest,
   configRequest,
@@ -29,6 +34,7 @@ import {
   dbNeedRequest,
   dbStatusRequest,
   healthRequest,
+  isSyncthingHealth,
   ignoresRequest,
   parseConnections,
   parseEvents,
@@ -162,6 +168,16 @@ export class SyncStore {
       return health.error.kind === 'unreachable'
         ? { status: 'not-running', baseUrl }
         : { status: 'unreachable', baseUrl, reason: health.error.message };
+    }
+    // A 200 on that port is not proof of Syncthing, and the *next* call sends
+    // the API key. Whatever else has bound 8384 — another app's admin page, a
+    // dev server — would have received it.
+    if (!isSyncthingHealth(health.value)) {
+      return {
+        status: 'unreachable',
+        baseUrl,
+        reason: 'Something is listening on that port, but it is not Syncthing.',
+      };
     }
 
     const status = await client.send(statusRequest());
@@ -373,24 +389,49 @@ export class SyncStore {
   async writeIgnores(rootPath: string): Promise<{ ok: boolean; message: string }> {
     const settings = await this.#deps.settings.read();
     const dirs = resolveSaveDirs(settings.sync, rootPath);
-    const sharedSavesPath = dirs?.saveDir ?? proposedSavesPath(settings.sync, rootPath);
     const folderId = savesFolderId(settings.sync);
-    const options = { syncSavestates: settings.sync.syncSavestates };
     const presence = await this.probe();
 
     let existing: string[] = [];
     let client: SyncthingClient | undefined;
+    let folderPath: string | undefined;
     if (presence.status === 'ready') {
       client = this.#clientFor(presence.baseUrl, await this.#apiKey());
       const current = await client.send(ignoresRequest(folderId));
       if (current.ok) {
         existing = parseIgnores(current.value);
       }
+      // Syncthing is the authority on where its own folder is, and `.stignore`
+      // lives at *that* root — not at `<shared>/file`, which is where this used
+      // to write it, and where Syncthing never looks.
+      const config = await this.#config(presence.baseUrl);
+      folderPath = config === undefined ? undefined : findFolderById(config, folderId)?.path;
     }
+    // Without a reachable daemon, the app's own layout is the only shape it can
+    // assume — and for that one the folder root is the shared path itself.
+    const stignoreRoot =
+      folderPath ?? settings.sync.sharedSavesPath ?? proposedSavesPath(settings.sync, rootPath);
+
+    // The opt-out has to be expressed relative to the folder root, which for an
+    // adopted layout is not `/state`.
+    const savestatePattern =
+      dirs === undefined ? undefined : savestateIgnorePattern(stignoreRoot, dirs.stateDir);
+    if (settings.sync.syncSavestates === false && savestatePattern === undefined) {
+      return {
+        ok: false,
+        message:
+          'Your savestates are not inside the folder Syncthing shares, so they cannot be ' +
+          'excluded from it. They are not being synced by this folder either way.',
+      };
+    }
+    const options = {
+      syncSavestates: settings.sync.syncSavestates,
+      ...(savestatePattern === undefined ? {} : { savestatePattern }),
+    };
     if (existing.length === 0) {
       // Either Syncthing is not reachable or it has no folder yet; the file on
       // disk is still the truth, and merging into it preserves user lines.
-      existing = ignoreLinesOf((await readTextFile(path.join(sharedSavesPath, '.stignore'))) ?? '');
+      existing = ignoreLinesOf((await readTextFile(path.join(stignoreRoot, '.stignore'))) ?? '');
     }
 
     const merged = mergeIgnoreFile(existing, options);
@@ -404,7 +445,7 @@ export class SyncStore {
       }
     }
     try {
-      await writeFileAtomic(path.join(sharedSavesPath, '.stignore'), ignoreTextOf(merged.lines));
+      await writeFileAtomic(path.join(stignoreRoot, '.stignore'), ignoreTextOf(merged.lines));
       return { ok: true, message: 'Ignore patterns written to .stignore.' };
     } catch (cause) {
       return { ok: false, message: `Could not write .stignore: ${String(cause)}` };
@@ -642,7 +683,17 @@ export class SyncStore {
       this.#coreInfo(),
     ]);
     const join = joinSavesToLibrary(gamesOf(index, settings.sync), listing.entries, { info });
-    return { ...join, conflicts: findSaveConflicts(listing.conflicts) };
+    // Both halves of the listing, not just the conflict copies. `findSaveConflicts`
+    // pairs a `.sync-conflict-…` file with the file it is a copy of by looking
+    // the original up *in the list it is given* — so handing it only the
+    // conflicts meant the original was never there to find, and every conflict
+    // fell through to the "its original is gone" branch and paired with itself.
+    // The resolution dialog then showed the same file, the same size and the
+    // same timestamp on both sides, which is unanswerable.
+    return {
+      ...join,
+      conflicts: findSaveConflicts([...listing.entries, ...listing.conflicts]),
+    };
   }
 
   /**

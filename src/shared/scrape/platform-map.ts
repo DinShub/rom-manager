@@ -35,7 +35,14 @@ const PLATFORM_IDS: Readonly<Record<string, number>> = normaliseKeys({
   sufami: 108,
   n64: 14,
   nintendo64: 14,
-  n64dd: 18,
+  // `n64dd` was also 18, which is Wii U below — two different systems cannot
+  // share an id, so one of them was scraping against the wrong catalogue. It is
+  // deliberately **absent** rather than guessed at: an unmapped system makes
+  // `isScrapablePlatform` false, so the scrape action is disabled with a reason,
+  // which is a visible degradation. A wrong id is a silent one — 64DD ROMs
+  // matched against Wii U titles and written into the user's gamelist.
+  // `registerPlatformOverrides` is the seam that restores it from the live
+  // `systemesListe` once the real id is confirmed.
   gc: 13,
   gamecube: 13,
   wii: 16,

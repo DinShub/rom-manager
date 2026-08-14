@@ -74,6 +74,25 @@ export function healthRequest(): SyncthingRequest {
   return { method: 'GET', path: '/rest/noauth/health', needsKey: false };
 }
 
+/**
+ * Whether a `/rest/noauth/health` body actually came from Syncthing.
+ *
+ * The probe used to treat **any HTTP 200 on that port** as "Syncthing is here",
+ * and the very next call sends the API key. Ports are not reserved: a dev
+ * server, another app's admin interface, or anything else that happened to bind
+ * 8384 would answer 200 and be handed the user's Syncthing credentials.
+ *
+ * Syncthing answers `{"status":"OK"}`. Requiring that is cheap, and a service
+ * that is not Syncthing has no reason to produce it.
+ */
+export function isSyncthingHealth(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null) {
+    return false;
+  }
+  const status = (body as { status?: unknown }).status;
+  return typeof status === 'string' && status.toUpperCase() === 'OK';
+}
+
 export function versionRequest(): SyncthingRequest {
   return { method: 'GET', path: '/rest/system/version', needsKey: true };
 }

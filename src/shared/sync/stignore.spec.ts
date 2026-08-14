@@ -4,6 +4,7 @@ import {
   describeIgnoreImpact,
   ignoreLinesOf,
   ignoreTextOf,
+  savestateIgnorePattern,
   mergeIgnoreFile,
   renderIgnoreBlock,
 } from './stignore';
@@ -95,5 +96,41 @@ describe('.stignore (§23.8, task 27.5)', () => {
     expect(impact.savestatesExcluded).toBe(true);
     expect(impact.foreignSavesExcluded).toBe(true);
     expect(impact.summary).toContain('savestates will not sync');
+  });
+});
+
+describe('savestateIgnorePattern', () => {
+  it('gives `/state` for the layout this app creates', () => {
+    expect(savestateIgnorePattern('D:/Games/Saves', 'D:/Games/Saves/state')).toBe('/state');
+    // The two sides reach this function from different places and do not agree
+    // on separators or case — Syncthing's config and RetroArch's config.
+    expect(savestateIgnorePattern('D:\\Games\\Saves', 'd:/games/saves/state')).toBe('/state');
+  });
+
+  it("gives the user's own subfolder for an adopted layout", () => {
+    // The whole point: `/state` is a fact about *our* layout, and under theirs
+    // it matched nothing, so turning savestate sync off did nothing at all.
+    expect(savestateIgnorePattern('E:/Sync/RetroArch', 'E:/Sync/RetroArch/states')).toBe('/states');
+    expect(savestateIgnorePattern('E:/Sync', 'E:/Sync/retroarch/savestates')).toBe(
+      '/retroarch/savestates',
+    );
+  });
+
+  it('answers undefined when the states are not inside the synced folder', () => {
+    // No line in *this* folder's .stignore can exclude them. Saying so is the
+    // point; writing a pattern anyway is what made the switch look functional.
+    expect(savestateIgnorePattern('E:/Sync/saves', 'E:/Sync/states')).toBeUndefined();
+    expect(savestateIgnorePattern('E:/Sync', 'F:/Elsewhere/states')).toBeUndefined();
+  });
+
+  it('answers undefined when the states *are* the whole folder', () => {
+    // Excluding everything is not an opt-out, it is switching the sync off.
+    expect(savestateIgnorePattern('E:/Sync/states', 'E:/Sync/states/')).toBeUndefined();
+  });
+
+  it('renders the supplied pattern instead of the default', () => {
+    const lines = renderIgnoreBlock({ syncSavestates: false, savestatePattern: '/states' });
+    expect(lines).toContain('/states');
+    expect(lines).not.toContain('/state');
   });
 });

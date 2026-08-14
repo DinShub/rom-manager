@@ -4,6 +4,7 @@ import path from 'node:path';
 import { acceptsMediaExtension } from '../../src/shared/library/media';
 import type { MediaType } from '../../src/shared/library/media';
 import { extensionOf, pathKey, stemOf } from '../../src/shared/library/paths';
+import { checkMediaBytes } from '../../src/shared/scrape/media-bytes';
 import { classifyHttpStatus } from '../../src/shared/scrape/screenscraper-parse';
 import type { ScraperError } from '../../src/shared/scrape/screenscraper';
 import { writeFileAtomic } from '../fs-atomic';
@@ -25,7 +26,12 @@ import { noteSelfWrite } from '../library/self-writes';
 export type BinaryFetch = (
   url: string,
   init?: { signal?: AbortSignal },
-) => Promise<{ status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+) => Promise<{
+  status: number;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  /** Corroborates the sniffed bytes; optional so a stub need not provide it. */
+  headers?: { get(name: string): string | null };
+}>;
 
 /** Fetches a media file's bytes, or the typed error the queue reasons about. */
 export async function fetchMediaBytes(
@@ -33,7 +39,7 @@ export async function fetchMediaBytes(
   fetch: BinaryFetch,
   signal?: AbortSignal,
 ): Promise<{ bytes?: Uint8Array; error?: ScraperError }> {
-  let response: { status: number; arrayBuffer(): Promise<ArrayBuffer> };
+  let response: Awaited<ReturnType<BinaryFetch>>;
   try {
     response = await fetch(url, signal === undefined ? {} : { signal });
   } catch (cause) {
@@ -49,11 +55,19 @@ export async function fetchMediaBytes(
     return { error: httpError };
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length === 0) {
+  // A 200 is not a promise that the body is a file. ScreenScraper answers with
+  // HTML for a quota notice, an outage or an account problem, and those bytes
+  // were being written into the library as `<basename>.png` — which *occupies*
+  // the media slot, so the fill-gaps policy then considered that artwork done
+  // and never fetched the real cover again.
+  const verdict = checkMediaBytes(bytes, response.headers?.get('content-type') ?? undefined);
+  if (!verdict.ok) {
     return {
       error: {
         kind: 'bad-response',
-        message: 'ScreenScraper returned an empty media file.',
+        message: verdict.reason ?? 'ScreenScraper returned something that is not a media file.',
+        // Retryable: a quota notice and an outage both clear on their own, and
+        // the queue's backoff is the right place to wait them out.
         retryable: true,
       },
     };

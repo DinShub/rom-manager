@@ -101,7 +101,9 @@ export class ScrapeBatch {
   readonly status = computed(() => this.run()?.status());
   readonly running = computed(() => {
     const status = this.status();
-    return status === 'starting' || status === 'running';
+    // `cancelling` counts as running: the work has not stopped, so the
+    // progress UI stays up rather than jumping to a terminal state early.
+    return status === 'starting' || status === 'running' || status === 'cancelling';
   });
   readonly percent = computed(() => this.run()?.percent());
   readonly progressMessage = computed(() => this.run()?.progress()?.message);

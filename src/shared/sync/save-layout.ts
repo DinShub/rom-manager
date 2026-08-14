@@ -215,6 +215,15 @@ export interface SaveListingEntry {
   readonly fileName: string;
   readonly sizeBytes: number;
   readonly mtimeMs: number;
+  /**
+   * Absolute path on disk.
+   *
+   * The join has never needed it; `findSaveConflicts` does. Pairing a
+   * `.sync-conflict-…` copy with the file it is a copy of means having the
+   * *original* in the same list, and the resolution dialog then offers to keep
+   * one side and delete the other — which it cannot do to a file it cannot name.
+   */
+  readonly path: string;
 }
 
 /** A library game, as much of it as the join needs. */

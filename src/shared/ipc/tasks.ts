@@ -251,7 +251,14 @@ export type ElevatedInstallOutcome =
 
 export type TaskKind = (typeof TASK_KINDS)[number];
 
-export type TaskStatus = 'running' | 'completed' | 'cancelled' | 'failed';
+/**
+ * `cancelling` is the state between asking a task to stop and it having
+ * stopped. It exists because the two are not the same moment: `cancel()` used
+ * to mark a task terminal and drop it immediately, while the runner carried on
+ * — an in-flight copy or index write finishing *after* the app considered the
+ * task over, with nothing left listening to say so.
+ */
+export type TaskStatus = 'running' | 'cancelling' | 'completed' | 'cancelled' | 'failed';
 
 export interface TaskProgress {
   /** Units of work finished so far. */
@@ -296,12 +303,22 @@ export interface TaskFailedEvent extends TaskEventBase {
   readonly error: IpcError;
 }
 
+/** Asked to stop, not yet stopped. Not terminal — the runner still holds it. */
+export interface TaskCancellingEvent extends TaskEventBase {
+  readonly type: 'cancelling';
+}
+
 export interface TaskCancelledEvent extends TaskEventBase {
   readonly type: 'cancelled';
 }
 
 export type TaskEvent =
-  TaskStartedEvent | TaskProgressEvent | TaskCompletedEvent | TaskFailedEvent | TaskCancelledEvent;
+  | TaskStartedEvent
+  | TaskProgressEvent
+  | TaskCancellingEvent
+  | TaskCompletedEvent
+  | TaskFailedEvent
+  | TaskCancelledEvent;
 
 export type TerminalTaskEvent = TaskCompletedEvent | TaskFailedEvent | TaskCancelledEvent;
 

@@ -35,7 +35,19 @@ class TaskRunController implements TaskRun {
   readonly progress = signal<TaskProgress | undefined>(undefined);
   readonly error = signal<IpcError | undefined>(undefined);
   readonly result = signal<unknown>(undefined);
-  readonly finished = computed(() => this.status() !== 'starting' && this.status() !== 'running');
+  /**
+   * True only once the task has actually ended.
+   *
+   * `cancelling` is not finished — it is the window between asking a task to
+   * stop and it having stopped, and treating it as terminal would put back
+   * exactly the lie that state was added to remove.
+   */
+  readonly finished = computed(
+    () =>
+      this.status() !== 'starting' &&
+      this.status() !== 'running' &&
+      this.status() !== 'cancelling',
+  );
   readonly percent = computed(() => {
     const progress = this.progress();
     if (progress?.total === undefined || progress.total <= 0) {
@@ -84,6 +96,12 @@ class TaskRunController implements TaskRun {
         this.status.set('failed');
         this.error.set(event.error);
         this.#reject(new IpcCallError(`task:${event.kind}`, event.error));
+        break;
+      case 'cancelling':
+        // Asked to stop, still stopping. Not terminal: the promise stays
+        // pending, because the work is still happening and saying otherwise is
+        // exactly what this state was added to stop the app doing.
+        this.status.set('cancelling');
         break;
       case 'cancelled':
         this.status.set('cancelled');

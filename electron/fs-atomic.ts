@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { noteSelfWrite } from './library/self-writes';
@@ -29,14 +29,44 @@ export async function writeFileAtomic(
   );
 
   try {
-    await writeFile(temporaryPath, contents, 'utf8');
+    // Written through an explicit handle so the bytes can be `fsync`ed before
+    // the rename publishes them. Without that, the rename can be durable while
+    // the contents are not: the filesystem is free to record "this name now
+    // points at that file" before it has recorded what is *in* the file, and a
+    // power loss in that window leaves settings.json existing and truncated —
+    // the exact state S2's backup card had to add a recovery path for.
+    const handle = await open(temporaryPath, 'w');
+    try {
+      await handle.writeFile(contents, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     // Noted *before* the rename that publishes it: the watcher's event can
     // arrive while the `await` below is still settling.
     noteSelfWrite(filePath);
     await rename(temporaryPath, filePath);
+    // And the directory entry itself, so the rename survives too. Best-effort:
+    // Windows does not allow opening a directory this way, and there the rename
+    // is already ordered — a failure here must not fail the write.
+    await syncDirectory(directory);
   } catch (cause) {
     await rm(temporaryPath, { force: true }).catch(() => undefined);
     throw cause;
+  }
+}
+
+/** `fsync` on a directory, where the platform allows it. */
+async function syncDirectory(directory: string): Promise<void> {
+  try {
+    const handle = await open(directory, 'r');
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // Windows refuses to open a directory for reading; nothing to do there.
   }
 }
 

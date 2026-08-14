@@ -39,21 +39,39 @@ export type HttpFetch = (
   init?: { signal?: AbortSignal },
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
+/**
+ * How long one ScreenScraper call may take before it is abandoned.
+ *
+ * There was no timeout anywhere in this path, so a connection that opened and
+ * then stopped answering — the ordinary shape of an overloaded server, and
+ * ScreenScraper is regularly overloaded — held its slot in the request queue
+ * indefinitely. With a queue of four, four such calls stall a whole batch
+ * scrape with no progress and nothing to cancel but the task itself.
+ *
+ * Generous, because their responses genuinely are slow under load: this is a
+ * bound on *hung*, not on *slow*.
+ */
+export const SCRAPER_REQUEST_TIMEOUT_MS = 45_000;
+
 export interface ScreenScraperClientOptions {
   readonly fetch: HttpFetch;
   readonly baseUrl?: string;
   readonly logger?: Logger;
+  /** Overridable so a smoke can prove the timeout without waiting 45 seconds. */
+  readonly timeoutMs?: number;
 }
 
 export class ScreenScraperClient {
   readonly #fetch: HttpFetch;
   readonly #baseUrl: string | undefined;
   readonly #logger: Logger | undefined;
+  readonly #timeoutMs: number;
 
   constructor(options: ScreenScraperClientOptions) {
     this.#fetch = options.fetch;
     this.#baseUrl = options.baseUrl;
     this.#logger = options.logger?.child('ss-client');
+    this.#timeoutMs = options.timeoutMs ?? SCRAPER_REQUEST_TIMEOUT_MS;
   }
 
   /** `ssuserInfos` — the account's quota and thread allowance (task 7.1). */
@@ -130,13 +148,35 @@ export class ScreenScraperClient {
     signal?: AbortSignal,
   ): Promise<{ json?: unknown; error?: ScraperError }> {
     let response: { status: number; text(): Promise<string> };
+    // The caller's signal *and* a timeout, composed: cancelling the task still
+    // cancels, and a server that accepts the connection then goes quiet no
+    // longer holds its slot in the request queue for ever.
+    const timeout = AbortSignal.timeout(this.#timeoutMs);
+    const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
     try {
-      response = await this.#fetch(scraperRequestUrl(request, this.#baseUrl), { signal });
+      response = await this.#fetch(scraperRequestUrl(request, this.#baseUrl), {
+        signal: combined,
+      });
     } catch (cause) {
       // A genuine cancellation must propagate as such — not be retried as a
       // network blip — so it is rethrown rather than turned into an error result.
+      // A *timeout* is the opposite: it is exactly the retryable network case,
+      // so it falls through to the error result below.
       if (signal?.aborted === true) {
         throw cause;
+      }
+      if (timeout.aborted) {
+        this.#logger?.debug('ScreenScraper request timed out', {
+          request: describeScraperRequest(request, this.#baseUrl),
+          timeoutMs: this.#timeoutMs,
+        });
+        return {
+          error: {
+            kind: 'network',
+            message: 'ScreenScraper took too long to answer.',
+            retryable: true,
+          },
+        };
       }
       this.#logger?.debug('ScreenScraper request failed', {
         request: describeScraperRequest(request, this.#baseUrl),

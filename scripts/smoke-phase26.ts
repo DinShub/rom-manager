@@ -126,6 +126,43 @@ async function main(): Promise<void> {
     plan.files.filter((file) => file.role === 'media').map((file) => path.basename(file.path)).join(', '),
   );
 
+  // A collection entry has to follow the same rule as the artwork above: the
+  // thing the device shows is the `.m3u`, and disc 1 lives in the folder muOS
+  // does not browse. Pointing a `.cfg` at `ROMS/psx/<disc 1>.cue` named a path
+  // that exists nowhere on the card, so the game was in the collection and
+  // could not be launched from it.
+  const favourited = {
+    ...index,
+    games: {
+      ...index.games,
+      psx: (index.games['psx'] ?? []).map((game) => ({
+        ...game,
+        metadata: { ...game.metadata, favorite: true },
+      })),
+    },
+  };
+  const withFavourites = planMuosExport(
+    favourited,
+    { kind: 'library' },
+    { multiDiscPlaylists: true, artwork: ['box'], favourites: true },
+  );
+  const entries = withFavourites.documents.filter((document) =>
+    document.path.includes('MUOS/info/collection/'),
+  );
+  const discEntry = entries.find(
+    (entry) => entry.kind === 'static' && entry.content.includes('Final Fantasy VII'),
+  );
+  check(
+    'the collection entry points at the playlist, not at a disc',
+    discEntry?.kind === 'static' && discEntry.content.split('\n')[0]?.endsWith('/Final Fantasy VII.m3u') === true,
+    discEntry?.kind === 'static' ? (discEntry.content.split('\n')[0] ?? '') : '(no entry)',
+  );
+  check(
+    'and two discs make one entry, not two',
+    entries.filter((entry) => entry.path.includes('Final Fantasy VII')).length === 1,
+    `${entries.length} collection entries in total`,
+  );
+
   // ── 26.2 — the tree on disk ───────────────────────────────────────────────
   const target = path.join(work, 'card');
   await runExport(nodeLibraryFs, noopLogger, {

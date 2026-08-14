@@ -4,7 +4,7 @@
 // file's — so a statement at the top of this file is not actually first. The
 // banner is the only place in the output that is. See the comment there for why
 // the default of 4 was the wrong number for a scanner.
-import { app, BrowserWindow, Menu, net, shell } from 'electron';
+import { app, BrowserWindow, Menu, net, session, shell } from 'electron';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -29,6 +29,7 @@ import { watchLibrary } from './library/watcher';
 import type { LibraryWatcher } from './library/watcher';
 import { createLogger, flushLogs } from './logger';
 import type { Logger } from './logger';
+import { MEDIA_SCHEME } from '../src/shared/media/media-url';
 import { registerMediaScheme, serveMedia, setMediaRoot } from './media/protocol';
 import { ThumbnailCache } from './media/thumbnails';
 import { CredentialsStore } from './scrape/credentials-store';
@@ -42,6 +43,35 @@ import type { Updater } from './update/updater';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 
 const DEV_SERVER_URL = 'http://localhost:4200';
+
+/** Schemes a link may be handed to the OS with. */
+function isWebUrl(url: string): boolean {
+  try {
+    const protocol = new URL(url).protocol;
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a URL is the app itself: the packaged bundle, or the dev server.
+ *
+ * `file:` covers the packaged build, where the renderer is loaded from disk;
+ * the dev-server origin is only accepted in development, so a packaged app can
+ * never be navigated to `localhost` by anything.
+ */
+function isAppUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'file:') {
+      return true;
+    }
+    return isDevelopment && parsed.origin === new URL(DEV_SERVER_URL).origin;
+  } catch {
+    return false;
+  }
+}
 
 /** Renderer output, relative to the compiled `dist/electron/main.js`. */
 const RENDERER_INDEX = path.join(__dirname, '..', 'rom-manager', 'browser', 'index.html');
@@ -91,10 +121,34 @@ function createWindow(): BrowserWindow {
   // load, an exception during bootstrap — has been waiting for someone to tell.
   window.webContents.once('did-finish-load', () => flushPendingErrors());
 
-  // External links open in the user's browser, never in an app window.
+  // External links open in the user's browser, never in an app window — and
+  // only if they are actually web links. The popup was already denied; the URL
+  // was then handed to the OS regardless of scheme, which makes `file:`,
+  // `\\server\share` and every registered protocol handler on the machine
+  // reachable from one `window.open`. The app's posture everywhere else is the
+  // opposite: `media:open-external` and `shell:reveal` both refuse a path
+  // outside the library, on the grounds that handing an arbitrary path to the
+  // shell is how a manual-open action becomes an execute-anything action.
+  //
+  // The only caller is the About dialog's release-notes link, which is always
+  // an https GitHub URL, so an allow-list costs nothing.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    if (isWebUrl(url)) {
+      void shell.openExternal(url);
+    } else {
+      logger.warn('Refused to open a non-web URL', { url });
+    }
     return { action: 'deny' };
+  });
+
+  // Nothing in this app navigates: it is one Angular route tree inside one
+  // window. A navigation away from the bundle would carry the preload bridge to
+  // whatever it landed on, so anything that is not the app itself is cancelled.
+  window.webContents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) {
+      event.preventDefault();
+      logger.warn('Blocked a navigation away from the app', { url });
+    }
   });
 
   window.webContents.on('render-process-gone', (_event, details) => {
@@ -177,9 +231,50 @@ function installErrorBoundary(): void {
   process.on('unhandledRejection', (cause) => report('unhandledRejection', cause, false));
 }
 
+/**
+ * A Content-Security-Policy on every document the app serves itself.
+ *
+ * Belt and braces rather than a fix for a known hole: `contextIsolation` and
+ * `sandbox` are both on, the renderer only ever loads the bundled local build,
+ * and the 2026-08 review found no injection sink — no `innerHTML`, no
+ * `bypassSecurityTrust`. What it also found was no CSP anywhere, so a sink
+ * introduced later would have nothing standing behind it.
+ *
+ * The directives follow what the app actually does: scripts and styles from the
+ * bundle (`'unsafe-inline'` for styles, because Angular writes component styles
+ * inline), images from the bundle and the `rom-media://` scheme, connections to
+ * ScreenScraper and the local Syncthing daemon, and `object-src 'none'`.
+ * Development adds the dev server and its websocket, and nothing else.
+ */
+function installContentSecurityPolicy(): void {
+  const directives = [
+    `default-src 'self'`,
+    `script-src 'self'${isDevelopment ? " 'unsafe-eval'" : ''}`,
+    `style-src 'self' 'unsafe-inline'`,
+    `img-src 'self' data: blob: ${MEDIA_SCHEME}:`,
+    `media-src 'self' ${MEDIA_SCHEME}:`,
+    `font-src 'self' data:`,
+    `connect-src 'self' https: ${MEDIA_SCHEME}:${isDevelopment ? ' ws: http://localhost:4200' : ''}`,
+    `object-src 'none'`,
+    `frame-src 'none'`,
+    `base-uri 'self'`,
+    `form-action 'none'`,
+  ].join('; ');
+
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [directives],
+      },
+    });
+  });
+}
+
 function bootstrap(): void {
   logger = createLogger(app.getPath('userData'), isDevelopment);
   installErrorBoundary();
+  installContentSecurityPolicy();
   logger.info('Starting ROM Manager', {
     version: app.getVersion(),
     packaged: app.isPackaged,

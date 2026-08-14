@@ -459,9 +459,18 @@ export function planMuosExport(
         options.customCollections === true ? normaliseCollections(game.metadata.collections) : [];
       const isFavourite = withFavourites && game.metadata.favorite === true;
       if (isFavourite || custom.length > 0) {
-        const onDevicePath = `${mount}/${MUOS_ROMS_DIRECTORY}/${resolved.folder}/${romFileName}`;
+        // §22.10, the same rule the artwork above follows: the entry the device
+        // shows for a multi-disc game is the `.m3u`, not disc 1 — which lives in
+        // the folder muOS deliberately does not browse. Pointing a collection at
+        // `<folder>/<disc 1>.cue` named a path that exists nowhere on the card,
+        // so a multi-disc game added to a collection could not be launched from
+        // it at all. The entry, its hash and its name all follow the playlist.
+        const entryFileName = discGroup?.playlistFileName ?? romFileName;
+        const entryBasename = discGroup?.basename ?? game.basename;
+        const onDevicePath = `${mount}/${MUOS_ROMS_DIRECTORY}/${resolved.folder}/${entryFileName}`;
         const hash = fnv1a32Hex(onDevicePath);
-        const displayName = game.metadata.name?.trim() || game.basename;
+        const displayName =
+          discGroup === undefined ? game.metadata.name?.trim() || game.basename : entryBasename;
         const content = `${onDevicePath}\n${resolved.folder}\n${displayName}`;
         // A collection name becomes a folder on the card, so it is sanitised the
         // way §18.7 sanitises every muOS path.
@@ -470,10 +479,17 @@ export function planMuosExport(
           ...custom.map((name) => sanitiseMuosName(name)).filter((name) => name !== ''),
         ];
         for (const collection of names) {
-          collectionEntries.push({
-            path: posix(MUOS_COLLECTION_DIRECTORY, collection, `${game.basename}-${hash}.cfg`),
-            content,
-          });
+          const entryPath = posix(
+            MUOS_COLLECTION_DIRECTORY,
+            collection,
+            `${entryBasename}-${hash}.cfg`,
+          );
+          // Three discs of one game are one entry, not three: they now resolve
+          // to the same playlist, so they would otherwise write the same file
+          // three times over.
+          if (!collectionEntries.some((entry) => entry.path === entryPath)) {
+            collectionEntries.push({ path: entryPath, content });
+          }
         }
         if (isFavourite) {
           favouriteCount++;

@@ -1,5 +1,28 @@
 {
   "componentsPath": "src/app/ui",
   "importAlias": "@spartan-ng/helm",
-  "style": "lyra"
+  "style": "lyra",
+  "_comment": [
+    "The files under `componentsPath` are VENDORED: generated once by the Spartan",
+    "CLI and then edited in place, so they are this project's source, not a",
+    "dependency. `_generatedWith` is the CLI version they came from, and it is the",
+    "only record of which helm generation they match — without it, upgrading",
+    "@spartan-ng/brain means reconciling 112 locally-modified files against an",
+    "upstream you can no longer identify.",
+    "",
+    "Re-run the CLI for a component and you overwrite the local edits listed in",
+    "`_locallyModified`. Diff before accepting.",
+    "",
+    "Update `_generatedWith` in the same commit as any regeneration."
+  ],
+  "_generatedWith": "@spartan-ng/cli@1.1.2",
+  "_generatedAt": "2026-07-27",
+  "_brainVersion": "1.1.2",
+  "_locallyModified": {
+    "ui/button/src/lib/hlm-button.ts": [
+      "success / warn / info variants and the arcade-glow accent classes (§4.3)",
+      "focus ring raised to `ring-ring` at 2px — upstream ships `ring-ring/50` at 1px, which measured 1.00:1 against a primary button (S4)"
+    ]
+  },
+  "_upgradeNote": "brain 1.3.1 is available; do not take it without diffing the helm files above."
 }

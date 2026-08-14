@@ -119,6 +119,7 @@ describe('joining saves to the library (§23.9, task 27.3)', () => {
   const entry = (over: Partial<SaveListingEntry>): SaveListingEntry => ({
     kind: 'save',
     coreFolder: 'mGBA',
+    path: 'D:/Saves/file/mGBA/Advance Wars (USA).srm',
     fileName: 'Advance Wars (USA).srm',
     sizeBytes: 65_536,
     mtimeMs: 1_700_000_000_000,

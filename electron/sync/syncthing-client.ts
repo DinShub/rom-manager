@@ -108,6 +108,15 @@ export class SyncthingClient {
     if (first.ok || first.error.kind !== 'unreachable') {
       return first;
     }
+    // A cancellation arrives as `unreachable` — the fetch threw, and from here
+    // that is indistinguishable from the daemon being down. Retrying it meant
+    // "stop" started a second request instead of stopping the first, and that
+    // second one could not be cancelled at all: `addEventListener('abort')` on
+    // a signal that has *already* aborted never fires, so nothing but the
+    // timeout would have ended it.
+    if (options.signal?.aborted === true) {
+      return first;
+    }
     return this.#attempt<T>(request, options);
   }
 
@@ -119,6 +128,12 @@ export class SyncthingClient {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? this.#timeoutMs);
     const onAbort = (): void => controller.abort();
+    // Belt and braces for the same hazard as above: a signal already aborted
+    // when the attempt begins fires no `abort` event, so it has to be read
+    // rather than waited for.
+    if (options.signal?.aborted === true) {
+      controller.abort();
+    }
     options.signal?.addEventListener('abort', onAbort);
 
     try {

@@ -19,7 +19,7 @@ import { isTaskKind, taskKindLabel } from '../src/shared/ipc/tasks';
 import type { LibraryWriteFs } from '../src/shared/library/fs';
 import { importableExtensions } from '../src/shared/library/import-plan';
 import { findGame } from '../src/shared/library/library-index';
-import type { IndexPatch } from '../src/shared/library/library-index';
+import { samePath } from '../src/shared/library/paths';
 import { MEDIA_EXTENSIONS, isMediaType } from '../src/shared/library/media';
 import type { MediaType } from '../src/shared/library/media';
 import { checkGameFreshness } from '../src/shared/library/staleness';
@@ -75,6 +75,40 @@ function handle<C extends IpcChannel>(
       }
     },
   );
+}
+
+/**
+ * The library root this path refers to, if the app knows it — otherwise
+ * `undefined`.
+ *
+ * "Knows it" means the currently open root or one of `recentRoots`, which are
+ * the only paths the user has ever pointed the app at through a folder picker.
+ * Matching is `samePath`, so case and trailing separators do not matter, and
+ * the *stored* spelling is returned so everything downstream agrees on one form.
+ *
+ * A drive root is refused outright even if it somehow got into the list: making
+ * `C:\` the media root would put the whole disk inside `isInsideMediaRoot`.
+ */
+async function knownLibraryRoot(
+  settings: SettingsStore,
+  requested: string,
+): Promise<string | undefined> {
+  const trimmed = requested.trim();
+  if (trimmed === '' || isDriveRoot(trimmed)) {
+    return undefined;
+  }
+  const current = await settings.read();
+  const candidates = [
+    ...(current.libraryRoot === undefined ? [] : [current.libraryRoot]),
+    ...current.recentRoots,
+  ];
+  return candidates.find((candidate) => samePath(candidate, trimmed));
+}
+
+/** `C:\`, `D:/`, `/` — a root with nothing above it to bound anything. */
+function isDriveRoot(candidate: string): boolean {
+  const normalised = candidate.replace(/[\\/]+$/, '');
+  return normalised === '' || /^[A-Za-z]:$/.test(normalised);
 }
 
 function invalidRequest(message: string): IpcError {
@@ -158,23 +192,6 @@ export function flushPendingErrors(): void {
   renderersReady = true;
   for (const notice of pendingErrors.splice(0, pendingErrors.length)) {
     broadcast('app:error', notice);
-  }
-}
-
-/**
- * Patches the index after a write the app performed and tells the renderer
- * what changed (task 3.10). This is the seam every future file-touching
- * feature goes through — scraping (Phase 7), editing (6), renames (8) — so
- * that none of them has to trigger a rescan to make its own change visible.
- */
-export async function applyIndexPatch(
-  indexes: IndexStore,
-  rootPath: string,
-  patch: IndexPatch,
-): Promise<void> {
-  const diff = await indexes.patch(rootPath, patch);
-  if (diff !== undefined) {
-    broadcast('library:patched', { rootPath, diff });
   }
 }
 
@@ -376,8 +393,22 @@ export function registerIpcHandlers({
     if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
       throw invalidRequest('library:read-index requires a path.');
     }
-    const index = await indexes.load(request.path);
-    onRootOpened(request.path);
+    // `onRootOpened` arms media serving — its first act is `setMediaRoot` — and
+    // `isInsideMediaRoot` is the *only* gate on the `rom-media://` handler,
+    // `media:open-external` (which reaches `shell.openPath`) and `shell:reveal`.
+    // This handler used to take any string and set the media root to it, which
+    // is the whole gate handed to the caller. `library:open-root` validates via
+    // `openLibraryRoot`; this one validated nothing.
+    //
+    // It cannot simply be removed — `library.service.ts` calls it at startup
+    // without `open-root`, so it is how media serving is armed on launch. What
+    // was missing is the check that the path is a library this app knows about.
+    const known = await knownLibraryRoot(settings, request.path);
+    if (known === undefined) {
+      throw invalidRequest('That folder is not one of this app’s libraries.');
+    }
+    const index = await indexes.load(known);
+    onRootOpened(known);
     return index === undefined ? {} : { index };
   });
 

@@ -104,6 +104,7 @@ async function collect(
       entries.push({
         kind,
         coreFolder,
+        path: full,
         fileName: item.name,
         sizeBytes: info.size,
         mtimeMs: info.mtimeMs,

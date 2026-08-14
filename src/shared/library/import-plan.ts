@@ -912,11 +912,6 @@ function pathLower(path: string): string {
   return path.replace(/\\/g, '/').toLowerCase();
 }
 
-/** Every game an import will add, for the executor — the ready items only. */
-export function readyItems(plan: ImportPlan): ImportItem[] {
-  return plan.items.filter((item) => item.status === 'ready');
-}
-
 /** Detects a split-archive volume by name (`.7z.001`, `.z01`, `.part1.rar`, `.r00`) (§8.5.2). */
 export function splitArchivePart(fileName: string): boolean {
   const lower = fileName.toLowerCase();

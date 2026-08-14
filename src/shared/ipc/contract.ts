@@ -685,6 +685,3 @@ export type ChannelListsAreComplete = [MissingChannels, MissingEventChannels] ex
 
 export const CHANNEL_LISTS_ARE_COMPLETE: ChannelListsAreComplete = true;
 
-export function isIpcChannel(value: unknown): value is IpcChannel {
-  return typeof value === 'string' && (IPC_CHANNELS as readonly string[]).includes(value);
-}
