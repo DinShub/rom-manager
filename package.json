@@ -21,6 +21,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,html,scss}\" \"electron/**/*.ts\" \"scripts/**/*.{ts,mjs}\"",
     "smoke": "node scripts/run-smoke.mjs",
     "smoke:electron": "node scripts/run-smoke.mjs --electron",
+    "perf:s6-ipc": "node scripts/perf-s6-ipc.mjs",
     "fetch:7zip": "node scripts/fetch-7zip.mjs",
     "check:7zip": "node scripts/fetch-7zip.mjs --check",
     "package": "npm run fetch:7zip && npm run build && electron-builder --win",

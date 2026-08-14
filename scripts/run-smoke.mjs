@@ -19,12 +19,15 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 
-/** These three need an Electron runtime; everything else runs under node. */
+/** These need an Electron runtime; everything else runs under node. */
 const ELECTRON_ONLY = new Set([
   'smoke-phase20.mjs',
   'smoke-phase22.mjs',
   'smoke-phase26.mjs',
   'smoke-s3.mjs',
+  // Creates a real (offscreen) BrowserWindow and loads the built renderer
+  // through the real CSP — there is no way to ask that question without one.
+  'smoke-s6.mjs',
 ]);
 
 const wantElectron = process.argv.includes('--electron');

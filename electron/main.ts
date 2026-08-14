@@ -29,6 +29,7 @@ import { watchLibrary } from './library/watcher';
 import type { LibraryWatcher } from './library/watcher';
 import { createLogger, flushLogs } from './logger';
 import type { Logger } from './logger';
+import { contentSecurityPolicy } from '../src/shared/app/content-security-policy';
 import { MEDIA_SCHEME } from '../src/shared/media/media-url';
 import { registerMediaScheme, serveMedia, setMediaRoot } from './media/protocol';
 import { ThumbnailCache } from './media/thumbnails';
@@ -247,19 +248,10 @@ function installErrorBoundary(): void {
  * Development adds the dev server and its websocket, and nothing else.
  */
 function installContentSecurityPolicy(): void {
-  const directives = [
-    `default-src 'self'`,
-    `script-src 'self'${isDevelopment ? " 'unsafe-eval'" : ''}`,
-    `style-src 'self' 'unsafe-inline'`,
-    `img-src 'self' data: blob: ${MEDIA_SCHEME}:`,
-    `media-src 'self' ${MEDIA_SCHEME}:`,
-    `font-src 'self' data:`,
-    `connect-src 'self' https: ${MEDIA_SCHEME}:${isDevelopment ? ' ws: http://localhost:4200' : ''}`,
-    `object-src 'none'`,
-    `frame-src 'none'`,
-    `base-uri 'self'`,
-    `form-action 'none'`,
-  ].join('; ');
+  const directives = contentSecurityPolicy({
+    mediaScheme: MEDIA_SCHEME,
+    development: isDevelopment,
+  });
 
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
