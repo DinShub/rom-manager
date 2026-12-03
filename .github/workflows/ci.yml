@@ -1,0 +1,57 @@
+name: CI
+
+# Runs on every push and pull request. Before this existed the only automated gate
+# was the release job, so `format:check` and the smoke suites could fail for months
+# without anyone noticing (review 2026-12 found `format:check` failing on 272 files).
+#
+# Windows, because that is the only platform the app ships for, and several smoke
+# suites exercise Windows path semantics (case-insensitive joins, drive letters,
+# the bsdtar/7-Zip fallbacks). Every smoke suite self-skips what a runner cannot
+# reach — a real library, a RetroArch install, a Syncthing daemon.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Type-check (Electron main/preload)
+        run: npm run typecheck:electron
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Smoke tests (plain node)
+        run: npm run smoke
