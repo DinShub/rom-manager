@@ -29,6 +29,13 @@ describe('contentSecurityPolicy', () => {
     expect(production).not.toContain('ws:');
   });
 
+  it('lets a packaged renderer connect only to itself and the media scheme', () => {
+    // ScreenScraper, Syncthing and the update feed are all reached from main
+    // over IPC; `https:` here was a grant to every host on the internet.
+    expect(parseCsp(production).get('connect-src')).toEqual([`'self'`, 'rom-media:']);
+    expect(parseCsp(development).get('connect-src')).not.toContain('https:');
+  });
+
   it('lets Angular write component styles, which it does at runtime', () => {
     // Refusing this would refuse the framework, so it is a deliberate grant
     // rather than an oversight — pinned so it reads as one.

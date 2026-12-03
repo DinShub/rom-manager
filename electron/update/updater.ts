@@ -5,6 +5,7 @@ import type { PortableMode } from '../../src/shared/app/portable';
 import {
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_STARTUP_DELAY_MS,
+  canCheckForUpdates,
   initialUpdateState,
   releaseUrl,
   resolveAvailability,
@@ -231,7 +232,9 @@ class ElectronUpdater implements Updater {
   }
 
   async check(manual: boolean): Promise<UpdateState> {
-    if (this.#checking || this.#state.status === 'downloading') {
+    // `ready` refuses too (M31): a re-check wiped the downloaded state while
+    // `autoInstallOnAppQuit` still installed it. The pure guard says why.
+    if (this.#checking || !canCheckForUpdates(this.#state)) {
       return this.#state;
     }
     if (!manual) {

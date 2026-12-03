@@ -4,13 +4,28 @@
 // file's — so a statement at the top of this file is not actually first. The
 // banner is the only place in the output that is. See the comment there for why
 // the default of 4 was the wrong number for a scanner.
-import { app, BrowserWindow, Menu, net, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, net, session, shell } from 'electron';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
+import { isAppUrl as isAppUrlFor } from '../src/shared/app/app-url';
+import type { AppUrlOptions } from '../src/shared/app/app-url';
 import { PORTABLE_DATA_DIRNAME, resolveUserDataDir } from '../src/shared/app/portable';
 import type { ResolvedUserData } from '../src/shared/app/portable';
+import { RendererRecovery } from '../src/shared/app/renderer-recovery';
+import {
+  EMULATOR_CLOSE_TIMEOUT_MS,
+  INDEX_FLUSH_TIMEOUT_MS,
+  QuitGate,
+  TASK_DRAIN_TIMEOUT_MS,
+  quitConfirmation,
+  settleWithin,
+  waitUntil,
+} from '../src/shared/app/shutdown';
+import type { RunningWork } from '../src/shared/app/shutdown';
 import { toIpcError } from '../src/shared/ipc/errors';
+import { taskKindLabel } from '../src/shared/ipc/tasks';
 import type { LibraryDiff } from '../src/shared/library/diff';
 import { biosDirectoryFor } from '../src/shared/library/layout';
 import { samePath } from '../src/shared/library/paths';
@@ -55,27 +70,25 @@ function isWebUrl(url: string): boolean {
   }
 }
 
-/**
- * Whether a URL is the app itself: the packaged bundle, or the dev server.
- *
- * `file:` covers the packaged build, where the renderer is loaded from disk;
- * the dev-server origin is only accepted in development, so a packaged app can
- * never be navigated to `localhost` by anything.
- */
-function isAppUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === 'file:') {
-      return true;
-    }
-    return isDevelopment && parsed.origin === new URL(DEV_SERVER_URL).origin;
-  } catch {
-    return false;
-  }
-}
-
 /** Renderer output, relative to the compiled `dist/electron/main.js`. */
 const RENDERER_INDEX = path.join(__dirname, '..', 'rom-manager', 'browser', 'index.html');
+
+let appUrlOptions: AppUrlOptions | undefined;
+
+/**
+ * Whether a URL is the app itself: the renderer bundle's own files, or — in
+ * development only — the dev server, so a packaged app can never be navigated
+ * to `localhost` by anything. It used to accept *any* `file:` URL; the rule and
+ * its reasons are in `src/shared/app/app-url.ts`. `will-navigate` and every IPC
+ * handler's sender check both ask it.
+ */
+function isAppUrl(url: string): boolean {
+  appUrlOptions ??= {
+    rendererIndexUrl: pathToFileURL(RENDERER_INDEX).toString(),
+    ...(isDevelopment ? { devServerUrl: DEV_SERVER_URL } : {}),
+  };
+  return isAppUrlFor(url, appUrlOptions);
+}
 
 /**
  * The window icon (task 10.5). Only used in development: a packaged build takes
@@ -97,6 +110,18 @@ let watcher: LibraryWatcher | undefined;
 let indexStore: IndexStore | undefined;
 /** The library currently open, so watching can be re-evaluated on a settings change. */
 let openRoot: string | undefined;
+/** `before-quit`'s re-entrancy guard (H9): one shutdown, awaited, then the real quit. */
+const quitGate = new QuitGate();
+/** Reloads a crashed renderer, up to a limit (review 2026-12). */
+const rendererRecovery = new RendererRecovery();
+
+/** What is running right now — the close prompt names it (H9). */
+function runningWork(): RunningWork {
+  return {
+    tasks: tasks?.list().map((task) => taskKindLabel(task.kind)) ?? [],
+    games: launchStore?.listRunning().map((game) => game.basename) ?? [],
+  };
+}
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -152,30 +177,134 @@ function createWindow(): BrowserWindow {
     }
   });
 
+  // A dead renderer used to be logged and left as a blank window, with tasks and
+  // emulators still running behind it and no way to see them. It is reloaded —
+  // through `loadRenderer`, not `reload()`: the router has rewritten the address
+  // to `…/browser/library`, which is not a file — unless it is a clean exit (a
+  // window closing) or a crash loop, which stops and says so.
   window.webContents.on('render-process-gone', (_event, details) => {
-    logger.error('Renderer process gone', details);
+    const action = rendererRecovery.onGone(details.reason, Date.now());
+    if (action === 'ignore') {
+      logger.info('Renderer process exited', details);
+      return;
+    }
+    logger.error('Renderer process gone', { ...details, action });
+    if (window.isDestroyed()) {
+      return;
+    }
+    if (action === 'reload') {
+      window.webContents.once('did-finish-load', () =>
+        notifyError({
+          error: {
+            code: 'unknown',
+            message: 'The window stopped responding and was reloaded. Anything running carried on.',
+            details: `render-process-gone: ${details.reason} (exit code ${details.exitCode})`,
+          },
+          source: 'renderer:recovered',
+          fatal: false,
+        }),
+      );
+      loadRenderer(window);
+      return;
+    }
+    void window.loadURL(
+      messagePage(
+        'The window keeps crashing',
+        `<p>ROM Manager reloaded it several times in the last minute and has stopped trying.</p>
+         <p>Restart the app. If it happens again, the log is at <code>${escapeHtml(logger.filePath)}</code>.</p>`,
+      ),
+    );
+  });
+
+  // H9: closing while a game or a task is running asks first, and names what
+  // is running. It used to close at once — and quitting killed the emulator
+  // (unsaved SRAM gone) and cancelled the tasks without waiting for them.
+  let closeConfirmed = false;
+  let confirming = false;
+  window.on('close', (event) => {
+    // Once a quit is under way (`app.quit()`, an update install) the decision
+    // has been made; asking again would only stall it.
+    if (closeConfirmed || quitGate.quitting) {
+      return;
+    }
+    const prompt = quitConfirmation(runningWork());
+    if (prompt === undefined) {
+      return;
+    }
+    event.preventDefault();
+    if (confirming) {
+      return;
+    }
+    confirming = true;
+    void dialog
+      .showMessageBox(window, {
+        type: 'warning',
+        title: prompt.title,
+        message: prompt.message,
+        detail: prompt.detail,
+        buttons: [...prompt.buttons],
+        defaultId: prompt.defaultId,
+        cancelId: prompt.cancelId,
+        noLink: true,
+      })
+      .then(({ response }) => {
+        if (response === 0 && !window.isDestroyed()) {
+          logger.info('Closing with work still running', runningWork());
+          closeConfirmed = true;
+          window.close();
+        }
+      })
+      .catch((cause: unknown) => {
+        logger.warn('The close confirmation failed', { cause: String(cause) });
+      })
+      .finally(() => {
+        confirming = false;
+      });
   });
 
   if (isDevelopment) {
-    void window.loadURL(DEV_SERVER_URL);
     window.webContents.openDevTools({ mode: 'detach' });
+  }
+  loadRenderer(window);
+
+  return window;
+}
+
+/** Loads the app into a window — at startup, and again after a renderer crash. */
+function loadRenderer(window: BrowserWindow): void {
+  if (isDevelopment) {
+    void window.loadURL(DEV_SERVER_URL);
   } else if (existsSync(RENDERER_INDEX)) {
     void window.loadFile(RENDERER_INDEX);
   } else {
     // Blank-window failure mode from before: say so instead of showing nothing.
     logger.error('Renderer bundle missing', { expected: RENDERER_INDEX });
     void window.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(
-        `<body style="background:#09090b;color:#e4e4e7;font:14px system-ui;padding:2rem">
-           <h1>Renderer bundle not found</h1>
-           <p>Expected it at <code>${RENDERER_INDEX}</code>.</p>
-           <p>Run <code>npm run build</code> before packaging.</p>
-         </body>`,
-      )}`,
+      messagePage(
+        'Renderer bundle not found',
+        `<p>Expected it at <code>${escapeHtml(RENDERER_INDEX)}</code>.</p>
+         <p>Run <code>npm run build</code> before packaging.</p>`,
+      ),
     );
   }
+}
 
-  return window;
+/** A plain page for a failure the renderer cannot show itself. */
+function messagePage(title: string, body: string): string {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(
+    `<body style="background:#09090b;color:#e4e4e7;font:14px system-ui;padding:2rem">
+       <h1>${escapeHtml(title)}</h1>
+       ${body}
+     </body>`,
+  )}`;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 /**
@@ -244,7 +373,8 @@ function installErrorBoundary(): void {
  * The directives follow what the app actually does: scripts and styles from the
  * bundle (`'unsafe-inline'` for styles, because Angular writes component styles
  * inline), images from the bundle and the `rom-media://` scheme, connections to
- * ScreenScraper and the local Syncthing daemon, and `object-src 'none'`.
+ * the bundle and that scheme only — ScreenScraper, Syncthing and the update feed
+ * are reached from this process, never the renderer — and `object-src 'none'`.
  * Development adds the dev server and its websocket, and nothing else.
  */
 function installContentSecurityPolicy(): void {
@@ -278,10 +408,10 @@ function bootstrap(): void {
   });
 
   const userDataPath = app.getPath('userData');
-  const settings = new SettingsStore(userDataPath, logger, (message, details) =>
+  const settings = new SettingsStore(userDataPath, logger, (message, details, source) =>
     notifyError({
       error: { code: 'io', message, ...(details === undefined ? {} : { details }) },
-      source: 'settings:load',
+      source: source ?? 'settings:load',
       fatal: false,
     }),
   );
@@ -409,6 +539,7 @@ function bootstrap(): void {
     portable: portableLocation.mode,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
     onWatchSettingChanged: () => void reevaluateWatch(settings),
+    isAppUrl,
   });
 
   // No application menu (task: remove the File/Edit/View/Window bar). It adds
@@ -505,27 +636,91 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 app.on('window-all-closed', () => {
-  tasks?.cancelAll();
   if (process.platform !== 'darwin') {
+    // The tasks are not cancelled here any more: `before-quit` cancels them
+    // *and waits* for them, and cancelling first would settle them on the spot
+    // and leave nothing to wait for (H9).
     app.quit();
+    return;
   }
+  tasks?.cancelAll();
 });
 
-app.on('before-quit', () => {
-  tasks?.cancelAll();
-  // A running emulator is a detached child; closing it with the app is the safe
-  // default (§11.7 leaves making this a setting to Q12).
-  launchStore?.terminateAll();
+/**
+ * Quitting waits for the work it stops (H9).
+ *
+ * `before-quit` cannot be awaited, so the first one is held (`preventDefault`),
+ * the shutdown runs, and `app.quit()` is called again — which `QuitGate` lets
+ * through. It used to do all of this without waiting: tasks were settled on the
+ * spot while their runners (and `FileTransaction` rollbacks) were still going,
+ * emulators were killed, and the index flush was fired and forgotten.
+ */
+app.on('before-quit', (event) => {
+  const action = quitGate.beforeQuit();
+  if (action === 'proceed') {
+    return;
+  }
+  event.preventDefault();
+  if (action === 'wait') {
+    return;
+  }
+  void shutDown()
+    .catch((cause: unknown) => logger?.error('Shutdown failed', { cause: String(cause) }))
+    .finally(() => {
+      quitGate.drained();
+      app.quit();
+    });
+});
+
+async function shutDown(): Promise<void> {
+  logger?.info('Shutting down', runningWork());
   updater?.dispose();
+
+  // Cancelled the way the Cancel button does it — a request — so each runner
+  // unwinds, rollbacks included, and leaves the list when it has really
+  // stopped. Whatever has not stopped by the ceiling is settled regardless: a
+  // quit that never finishes is worse than one that stops waiting.
+  const taskManager = tasks as TaskManager | undefined;
+  if (taskManager !== undefined && taskManager.activeCount > 0) {
+    for (const task of taskManager.list()) {
+      taskManager.cancel(task.taskId);
+    }
+    const stopped = await waitUntil(() => taskManager.activeCount === 0, {
+      timeoutMs: TASK_DRAIN_TIMEOUT_MS,
+    });
+    if (!stopped) {
+      logger?.warn('Tasks did not stop in time; quitting anyway', {
+        still: taskManager.list().map((task) => task.kind),
+      });
+    }
+    taskManager.cancelAll();
+  }
+
+  // A running emulator is a detached child; closing it with the app is the safe
+  // default (§11.7 leaves making this a setting to Q12). `terminateAll` may be
+  // synchronous or return a promise — `settleWithin` waits for either, and a
+  // closing emulator that hangs costs the ceiling, not the quit.
+  const launch = launchStore;
+  if (launch !== undefined && launch.listRunning().length > 0) {
+    const closed = await settleWithin(() => launch.terminateAll(), EMULATOR_CLOSE_TIMEOUT_MS);
+    if (closed !== 'settled') {
+      logger?.warn('Emulators did not close cleanly', { outcome: closed });
+    }
+  }
   watcher?.close();
+
   // The index's write is debounced, so a quit within the window would drop the
-  // last patches. Best-effort: `before-quit` does not wait, but the write is
-  // one `writeJsonAtomic` and normally beats the process going away — and if it
-  // does not, the loss is a stale index that the next scan corrects.
-  void indexStore?.flush();
-  logger?.info('Shutting down');
+  // last patches — including the ones the tasks above wrote while stopping.
+  const indexes = indexStore;
+  if (indexes !== undefined) {
+    const flushed = await settleWithin(() => indexes.flush(), INDEX_FLUSH_TIMEOUT_MS);
+    if (flushed !== 'settled') {
+      logger?.warn('The library index did not flush before quitting', { outcome: flushed });
+    }
+  }
+  logger?.info('Shut down');
   // Last, and synchronous: log lines are batched now, so anything still in the
-  // buffer — including the shutdown line above — exists only in memory until
+  // buffer — including the shutdown lines above — exists only in memory until
   // this runs.
   flushLogs();
-});
+}

@@ -342,13 +342,32 @@ async function main(): Promise<void> {
   );
   autoUpdater.updateConfigPath = badFeed.configPath;
 
-  const badCheck = await updater.check(true);
+  // M31 (review 2026-12): a check from `ready` used to run, replacing the ready
+  // state with the feed's next answer while the download stayed armed to install
+  // on quit. It must be refused — so the corrupted-feed run below needs an
+  // updater that has nothing downloaded yet.
+  const recheck = await updater.check(true);
+  check(
+    'a check while an update is ready is refused, and the ready state kept (M31)',
+    recheck.status === 'ready' && recheck.version === '999.0.0',
+    recheck.status,
+  );
+  const badStates: UpdateState[] = [];
+  const badUpdater = createUpdater({
+    logger: noopLogger,
+    settings,
+    availability: resolveUpdateAvailability(true, 'installed'),
+    currentVersion: '0.0.0',
+    onChanged: (state) => badStates.push(state),
+  });
+
+  const badCheck = await badUpdater.check(true);
   check(
     'the corrupted release still announces itself as available',
     badCheck.status === 'available' && badCheck.version === '999.0.1',
     badCheck.status,
   );
-  const badDownload = await updater.download();
+  const badDownload = await badUpdater.download();
   check(
     'the download fails rather than completing',
     badDownload.status === 'failed',
@@ -362,10 +381,11 @@ async function main(): Promise<void> {
   );
   check(
     'nothing was ever marked ready from the bad feed',
-    !states.slice(states.indexOf(badCheck)).some((state) => state.status === 'ready'),
+    !badStates.some((state) => state.status === 'ready'),
   );
 
   updater.dispose();
+  badUpdater.dispose();
   inert.dispose();
   await feed.close();
   await badFeed.close();

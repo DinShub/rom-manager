@@ -1,6 +1,7 @@
 import {
   UPDATE_CHECK_INTERVAL_MS,
   applyUpdatePatch,
+  canCheckForUpdates,
   canInstallNow,
   compareVersions,
   describeUpdateState,
@@ -398,6 +399,30 @@ describe('auto-update policy (§20, task 20.1)', () => {
       expect(isUpdateBusy({ status: 'checking' })).toBe(true);
       expect(isUpdateBusy({ status: 'downloading', version: '1.4.0', received: 1 })).toBe(true);
       expect(isUpdateBusy({ status: 'ready', version: '1.4.0', url: '' })).toBe(false);
+    });
+
+    it('refuses a check while an update is downloaded and armed to install (M31)', () => {
+      // A re-check from `ready` replaced the state with the feed's next answer:
+      // "latest release" on screen while the download still installed on quit.
+      expect(canCheckForUpdates({ status: 'ready', version: '1.4.0', url: '' })).toBe(false);
+      expect(canCheckForUpdates({ status: 'checking' })).toBe(false);
+      expect(
+        canCheckForUpdates({ status: 'downloading', version: '1.4.0', received: 1 }),
+      ).toBe(false);
+      expect(canCheckForUpdates({ status: 'unavailable', availability: portable })).toBe(false);
+    });
+
+    it('allows a check from every resting state that holds no download', () => {
+      const resting: UpdateState[] = [
+        { status: 'idle' },
+        { status: 'idle', skipped: 'metered' },
+        { status: 'up-to-date', version: '1.3.0', lastCheckedAt: '2026-01-01T00:00:00Z' },
+        { status: 'available', version: '1.4.0', url: '' },
+        { status: 'failed', error: { code: 'io', message: 'offline' } },
+      ];
+      for (const state of resting) {
+        expect(canCheckForUpdates(state)).toBe(true);
+      }
     });
 
     it('builds a release-tag URL, falling back to the Releases page', () => {

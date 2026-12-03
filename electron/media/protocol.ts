@@ -1,8 +1,12 @@
 import { net, protocol } from 'electron';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
-import { pathKey } from '../../src/shared/library/paths';
+import { isInsideScope, mediaScopeFor } from '../../src/shared/app/library-root';
+import { contentRange, parseRangeHeader } from '../../src/shared/media/byte-range';
 import { MEDIA_SCHEME, parseMediaUrl } from '../../src/shared/media/media-url';
 import type { Logger } from '../logger';
 import type { ThumbnailCache } from './thumbnails';
@@ -38,27 +42,27 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
 /** Default tile size, used when a URL asks for a thumbnail without saying how big. */
 const DEFAULT_THUMBNAIL_SIZE = 320;
 
-let allowedRoot: string | undefined;
+/** The folders media may come from — empty until a library is opened. */
+let allowedScope: readonly string[] = [];
 
 /**
  * Limits the handler to one library at a time. Called whenever a root is
  * opened; until then nothing at all is served.
+ *
+ * The boundary is `mediaScopeFor`'s, not the root itself (M32): a drive-root
+ * library (`E:\` holding `E:\Roms`) is served from its own `Roms`, `Data` and
+ * `BIOS` folders rather than the whole disk; an ordinary library keeps the whole
+ * folder, as before.
  */
 export function setMediaRoot(rootPath: string | undefined): void {
-  allowedRoot = rootPath === undefined ? undefined : path.resolve(rootPath);
+  allowedScope = rootPath === undefined ? [] : mediaScopeFor(path.resolve(rootPath));
 }
 
 /** True when `filePath` is inside the open library — the whole access rule. */
 export function isInsideMediaRoot(filePath: string): boolean {
-  if (allowedRoot === undefined) {
-    return false;
-  }
-  const resolved = path.resolve(filePath);
-  const root = pathKey(allowedRoot);
-  const candidate = pathKey(resolved);
-  // The separator check is what stops `D:/Library Backup` passing as a child of
-  // `D:/Library`; `pathKey` has already folded case and separators.
-  return candidate === root || candidate.startsWith(`${root}/`);
+  // Resolved first, so `..` and relative segments are gone before the pure
+  // check folds case and separators (and it refuses any `..` that is left).
+  return isInsideScope(allowedScope, path.resolve(filePath));
 }
 
 /**
@@ -118,25 +122,66 @@ export function serveMedia({ logger, thumbnails }: MediaProtocolDependencies): v
     }
 
     try {
+      // A `<video>` seeks with `Range`, and it used to be ignored — every seek
+      // got the whole file from byte 0. Answered here rather than forwarded:
+      // `net.fetch` on a `file:` URL does honour the header, but replies `200`
+      // with no `Content-Range`, which a media element reads as the file
+      // starting at the requested byte (checked in the running app).
+      const rangeHeader = request.headers.get('range');
+      if (rangeHeader !== null) {
+        const ranged = await serveRange(media.path, rangeHeader, versioned);
+        if (ranged !== undefined) {
+          return ranged;
+        }
+      }
+
       // `net.fetch` streams, so a 40 MB video preview never lands in a Buffer.
       const response = await net.fetch(pathToFileURL(media.path).toString());
       if (!response.ok) {
         return plain('Not found', 404);
       }
       const headers = mediaHeaders(contentTypeOf(media.path), versioned);
-      // Preserve the byte-range and length headers a `<video>` needs to seek.
-      for (const header of ['content-length', 'content-range', 'accept-ranges']) {
-        const value = response.headers.get(header);
-        if (value !== null) {
-          headers.set(header, value);
-        }
+      // Preserve the length header, and say ranges are welcome so a `<video>`
+      // knows it may seek.
+      const length = response.headers.get('content-length');
+      if (length !== null) {
+        headers.set('content-length', length);
       }
+      headers.set('accept-ranges', 'bytes');
       return new Response(response.body, { status: response.status, headers });
     } catch (cause) {
       log.debug('Could not read a media file', { path: media.path, cause: String(cause) });
       return plain('Not found', 404);
     }
   });
+}
+
+/**
+ * A `206` for the one range `header` asks for, a `416` for one that misses the
+ * file, or `undefined` to serve the whole file — `parseRangeHeader` decides.
+ * Streamed from disk, so a seek into a large video reads only what it shows.
+ */
+async function serveRange(
+  filePath: string,
+  header: string,
+  versioned: boolean,
+): Promise<Response | undefined> {
+  const size = (await stat(filePath)).size;
+  const verdict = parseRangeHeader(header, size);
+  if (verdict.kind === 'none') {
+    return undefined;
+  }
+  const headers = mediaHeaders(contentTypeOf(filePath), versioned);
+  headers.set('accept-ranges', 'bytes');
+  if (verdict.kind === 'unsatisfiable') {
+    headers.set('content-range', `bytes */${size}`);
+    return new Response(null, { status: 416, headers });
+  }
+  const { start, end } = verdict;
+  headers.set('content-range', contentRange(start, end, size));
+  headers.set('content-length', String(end - start + 1));
+  const body = Readable.toWeb(createReadStream(filePath, { start, end }));
+  return new Response(body as unknown as ReadableStream<Uint8Array>, { status: 206, headers });
 }
 
 function contentTypeOf(filePath: string): string {

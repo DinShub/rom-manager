@@ -1,6 +1,7 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { retryTransient } from '../src/shared/app/fs-retry';
 import {
   SETTINGS_BACKUP_FILE_NAME,
   SETTINGS_FILE_NAME,
@@ -9,6 +10,7 @@ import {
   recoverSettings,
   rememberRoot,
   settingsRecoveryMessage,
+  unusablePrimaryName,
 } from '../src/shared/settings/settings';
 import type {
   AppSettings,
@@ -18,8 +20,15 @@ import type {
 import { writeJsonAtomic } from './fs-atomic';
 import type { Logger } from './logger';
 
-/** How a recovery reaches the user. Injected so the store stays testable. */
-export type SettingsNotifier = (message: string, detail: string | undefined) => void;
+/**
+ * How a recovery, or a save that failed, reaches the user. Injected so the store
+ * stays testable. `source` says which: `settings:load` or `settings:write`.
+ */
+export type SettingsNotifier = (
+  message: string,
+  detail: string | undefined,
+  source?: 'settings:load' | 'settings:write',
+) => void;
 
 /**
  * Owns `userData/settings.json` (task 2.2).
@@ -46,6 +55,14 @@ export class SettingsStore {
   #cached: AppSettings | undefined;
   #loading: Promise<AppSettings> | undefined;
   #queue: Promise<unknown> = Promise.resolve();
+  /**
+   * Where the unusable `settings.json` goes before the first save replaces it,
+   * when the load had to fall back — `undefined` once it is safely aside (or
+   * when there was nothing to keep).
+   */
+  #setAsideAs: string | undefined;
+  /** True after a failed save, so a run of failures is reported once. */
+  #writeFailing = false;
 
   constructor(userDataPath: string, logger: Logger, notify?: SettingsNotifier) {
     this.filePath = path.join(userDataPath, SETTINGS_FILE_NAME);
@@ -76,10 +93,25 @@ export class SettingsStore {
       const next = normaliseSettings(reduce(await this.read()));
       this.#cached = next;
       try {
+        // A file that would not load is moved aside before anything replaces
+        // it. If it will not move, nothing is written over it this time.
+        await this.#setAsideUnusablePrimary();
         await writeJsonAtomic(this.filePath, next);
+        this.#writeFailing = false;
       } catch (cause) {
-        // The in-memory settings still apply for this session; say so and move on.
+        // The in-memory settings still apply for this session. That used to be
+        // all — a log line — so a save that never landed looked exactly like
+        // one that had, until the next launch. Now the user is told, once per
+        // run of failures.
         this.#logger.error('Could not write settings.json', cause);
+        if (!this.#writeFailing) {
+          this.#writeFailing = true;
+          this.#notify?.(
+            'Your settings could not be saved. Changes apply until you quit, but will be lost then unless a later save succeeds.',
+            String(cause),
+            'settings:write',
+          );
+        }
       }
       return next;
     });
@@ -106,6 +138,7 @@ export class SettingsStore {
     const recovery = recoverSettings(file, backup);
 
     this.#report(recovery);
+    this.#setAsideAs = unusablePrimaryName(recovery, new Date());
     if (recovery.source === 'file' && file.kind === 'text') {
       // This file parsed, so it is worth keeping a copy of. Best-effort: a
       // backup that cannot be written is not a reason to fail the load.
@@ -114,6 +147,28 @@ export class SettingsStore {
       });
     }
     return recovery.settings;
+  }
+
+  /**
+   * Renames the `settings.json` that would not load to `#setAsideAs`, once.
+   * Throws when it is still there and will not move, so the caller does not
+   * write over it; a file that has since vanished has nothing left to keep.
+   */
+  async #setAsideUnusablePrimary(): Promise<void> {
+    const name = this.#setAsideAs;
+    if (name === undefined) {
+      return;
+    }
+    const aside = path.join(path.dirname(this.filePath), name);
+    try {
+      await retryTransient(() => rename(this.filePath, aside));
+      this.#logger.warn('Moved the settings file that would not load aside', { kept: aside });
+    } catch (cause) {
+      if ((cause as { code?: string } | null)?.code !== 'ENOENT') {
+        throw cause;
+      }
+    }
+    this.#setAsideAs = undefined;
   }
 
   /** Logs a recovery and, when there is something to say, tells the user. */
@@ -129,15 +184,20 @@ export class SettingsStore {
     }
     const message = settingsRecoveryMessage(recovery);
     if (message !== undefined) {
-      this.#notify?.(message, recovery.detail);
+      this.#notify?.(message, recovery.detail, 'settings:load');
     }
   }
 }
 
-/** Reads a candidate settings file, keeping "not there" apart from "would not read". */
+/**
+ * Reads a candidate settings file, keeping "not there" apart from "would not
+ * read". A file held open for a moment (`EBUSY`/`EPERM` from a scanner or a
+ * sync client) is retried briefly first: treated as final, that blip sent the
+ * app to the backup or to defaults.
+ */
 async function readSource(filePath: string): Promise<SettingsSource> {
   try {
-    return { kind: 'text', text: await readFile(filePath, 'utf8') };
+    return { kind: 'text', text: await retryTransient(() => readFile(filePath, 'utf8')) };
   } catch (cause) {
     const code = (cause as { code?: string } | null)?.code;
     return code === 'ENOENT'
