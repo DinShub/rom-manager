@@ -5,6 +5,7 @@ import {
   detectGamelistStyle,
   emptyGamelistDocument,
   gamelistPathValue,
+  joinGamelistEntries,
   markManualFields,
   parseGamelist,
   serializeGamelist,
@@ -638,5 +639,95 @@ describe('collections in the gamelist (§22.7, task 25.1)', () => {
     const written = serializeGamelist(document, detectGamelistStyle(source));
     expect(written).toContain('<rommanager-collections>Keep me</rommanager-collections>');
     expect(written).toContain('<rommanager-collections>Added</rommanager-collections>');
+  });
+});
+
+describe('joinGamelistEntries (review H5)', () => {
+  const entriesOf = (...games: [path: string, name: string][]) =>
+    parseGamelist(
+      `<gameList>${games.map(([path, name]) => `<game><path>${path}</path><name>${name}</name></game>`).join('')}</gameList>`,
+    ).entries;
+
+  it('pairs by exact path first, whatever order the file lists them in', () => {
+    const joined = joinGamelistEntries(
+      entriesOf(['./Game.bin', 'Track'], ['./Game.cue', 'Sheet']),
+      ['Game.cue', 'Game.bin'],
+    );
+
+    expect(joined.get('Game.cue')?.metadata.name).toBe('Sheet');
+    expect(joined.get('Game.bin')?.metadata.name).toBe('Track');
+  });
+
+  it('falls back to the basename only when one entry and one ROM share it', () => {
+    expect(
+      joinGamelistEntries(entriesOf(['./Game.zip', 'Zip']), ['Game.7z']).get('Game.7z')?.metadata
+        .name,
+    ).toBe('Zip');
+    // Two ROMs answer to `Game`: neither gets the other's entry by guesswork.
+    expect(
+      joinGamelistEntries(entriesOf(['./Game.bin', 'Track']), ['Game.cue', 'Game.bin']).get(
+        'Game.cue',
+      ),
+    ).toBeUndefined();
+    const neither = joinGamelistEntries(entriesOf(['./Game.zip', 'Zip']), ['Game.7z', 'Game.rar']);
+    expect([neither.get('Game.7z'), neither.get('Game.rar')]).toEqual([undefined, undefined]);
+    // Two entries answer to `Game`: the fallback cannot pick one.
+    expect(
+      joinGamelistEntries(entriesOf(['./Game.a', 'A'], ['./Game.b', 'B']), ['Game.c']).get(
+        'Game.c',
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('exact-only matching and carried elements (review M5, M6)', () => {
+  const source = [
+    '<?xml version="1.0"?>',
+    '<gameList>',
+    '\t<game>',
+    '\t\t<path>./Game.7z</path>',
+    '\t\t<name>Seven</name>',
+    '\t</game>',
+    '</gameList>',
+    '',
+  ].join('\n');
+
+  it('never lets an exact-only removal reach a sibling’s entry by basename', () => {
+    expect(applyChanges(source, { removals: [{ fileName: 'Game.zip' }] })).not.toContain('Seven');
+    expect(applyChanges(source, { removals: [{ fileName: 'Game.zip', exact: true }] })).toBe(
+      source,
+    );
+  });
+
+  it('never lets an exact-only write take over a sibling’s entry', () => {
+    const written = applyChanges(source, {
+      writes: [{ fileName: 'Game.zip', metadata: { name: 'Zip' }, exact: true }],
+    });
+
+    expect(written).toContain('<path>./Game.7z</path>');
+    expect(written).toContain('<name>Seven</name>');
+    expect(written).toContain('<path>./Game.zip</path>');
+  });
+
+  it('starts a fresh entry from the carried element’s unmanaged fields and attributes', () => {
+    const carried = parseGamelist(
+      '<gameList><game id="7"><path>./Moved.gba</path><name>Old</name><altemulator>mGBA</altemulator><!-- kept --></game></gameList>',
+    );
+    const element = carried.document.nodes.flatMap((node) =>
+      node.kind === 'element' ? node.children : [],
+    )[0];
+    if (element?.kind !== 'element') {
+      throw new Error('no game element');
+    }
+
+    const written = applyChanges(source, {
+      writes: [{ fileName: 'Moved.gba', metadata: { name: 'New' }, carry: element }],
+    });
+
+    expect(written).toContain('<game id="7">');
+    expect(written).toContain('<name>New</name>');
+    expect(written).not.toContain('<name>Old</name>');
+    expect(written).toContain('<altemulator>mGBA</altemulator>');
+    expect(written).toContain('<!-- kept -->');
   });
 });

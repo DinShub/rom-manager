@@ -134,6 +134,26 @@ export interface MergeScanOptions {
    * survive untouched rather than look like they were deleted.
    */
   readonly scope?: readonly string[];
+  /**
+   * Games the app itself patched after this scan began reading the disk, and
+   * the live index those patches are in (M4). For each of them the index wins
+   * outright — present with its patched metadata and media, or absent if a
+   * patch removed it — because the scan's view of that game may predate the
+   * write. Without this, a scrape or an edit made during the startup scan was
+   * reverted by the scan's commit, its `<game>` read before the write landed.
+   */
+  readonly patchedDuringScan?: {
+    readonly keys: ReadonlySet<string>;
+    readonly index: LibraryIndex | undefined;
+  };
+}
+
+/**
+ * The game keys a patch adds, replaces or removes — what a scan running at the
+ * same time must not overrule (M4, see {@link MergeScanOptions.patchedDuringScan}).
+ */
+export function patchedGameKeys(patch: IndexPatch): string[] {
+  return [...(patch.upsertGames ?? []), ...(patch.removeGames ?? [])].map(gameKey);
 }
 
 /**
@@ -187,6 +207,8 @@ export function mergeScan(
     const known = before.get(lower(key));
     games[key] = list.map((game) => carryOver(game, known?.get(gameKey(game))));
   }
+  keepPatchedGames(games, systems, inScope, options.patchedDuringScan);
+  const listed = new Set(systems.map((system) => lower(system.key)));
 
   return finalise({
     schemaVersion: INDEX_SCHEMA_VERSION,
@@ -199,7 +221,7 @@ export function mergeScan(
     emptySystems: [
       ...(carried ? previous.emptySystems.filter((key) => !inScope(key)) : []),
       ...scan.emptySystems,
-    ],
+    ].filter((key) => !listed.has(lower(key))),
     mediaOnlySystems: [
       ...(carried ? previous.mediaOnlySystems.filter((entry) => !inScope(entry.key)) : []),
       ...scan.mediaOnlySystems,
@@ -415,6 +437,22 @@ export function indexMeta(
   };
 }
 
+/**
+ * The other games in `game`'s system answering to its basename — `Game.bin`
+ * beside `Game.cue`, `Game.7z` beside `Game.zip`. A gamelist write or removal
+ * for a game that has any must match its own `<path>` exactly: the basename
+ * fallback would reach the sibling's `<game>` (review H5, M5).
+ */
+export function basenameSiblings(
+  index: LibraryIndex,
+  game: Pick<IndexedGame, 'system' | 'basename' | 'romPath'>,
+): IndexedGame[] {
+  const basename = game.basename.toLowerCase();
+  return (index.games[game.system] ?? []).filter(
+    (other) => other.basename.toLowerCase() === basename && gameKey(other) !== gameKey(game),
+  );
+}
+
 /** Every indexed game, in system-then-basename order. */
 export function allGames(index: LibraryIndex): IndexedGame[] {
   return index.systems.flatMap((system) => [...(index.games[system.key] ?? [])]);
@@ -452,6 +490,65 @@ function finalise(index: LibraryIndex): LibraryIndex {
     gameCount,
     emptySystems: [...index.emptySystems].sort(compareNames),
   };
+}
+
+/**
+ * Puts back what the app patched while a scan was reading (M4): each patched
+ * game in a scanned system takes the live index's version — or is dropped, if
+ * a patch removed it — and a patched game the scan never saw (imported after
+ * its folder was listed) is added, with its system if that is new too.
+ * Out-of-scope systems are the live index's own lists already.
+ */
+function keepPatchedGames(
+  games: Record<string, readonly IndexedGame[]>,
+  systems: SystemEntry[],
+  inScope: (key: string) => boolean,
+  patched: MergeScanOptions['patchedDuringScan'],
+): void {
+  if (patched === undefined || patched.keys.size === 0) {
+    return;
+  }
+  const live = new Map<string, IndexedGame>();
+  for (const list of Object.values(patched.index?.games ?? {})) {
+    for (const game of list) {
+      if (patched.keys.has(gameKey(game))) {
+        live.set(gameKey(game), game);
+      }
+    }
+  }
+
+  for (const [key, list] of Object.entries(games)) {
+    if (inScope(key)) {
+      games[key] = list.flatMap((game) => {
+        const id = gameKey(game);
+        if (!patched.keys.has(id)) {
+          return [game];
+        }
+        const winner = live.get(id);
+        return winner === undefined ? [] : [winner];
+      });
+    }
+  }
+
+  const present = new Set(Object.values(games).flatMap((list) => list.map(gameKey)));
+  const sameSystem =
+    (game: IndexedGame) =>
+    (system: SystemEntry): boolean =>
+      lower(system.key) === lower(game.system);
+  for (const [id, game] of live) {
+    if (present.has(id) || !inScope(game.system)) {
+      continue;
+    }
+    let system = systems.find(sameSystem(game));
+    if (system === undefined) {
+      system = patched.index?.systems.find(sameSystem(game));
+      if (system === undefined) {
+        continue; // nowhere to list it; the next scan will find it
+      }
+      systems.push(system);
+    }
+    games[system.key] = [...(games[system.key] ?? []), game];
+  }
 }
 
 function carryOver(scanned: ScannedGame, previous: IndexedGame | undefined): IndexedGame {

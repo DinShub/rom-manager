@@ -1,4 +1,4 @@
-import { runFileTransaction } from './file-transaction';
+import { placeStagedFiles, runFileTransaction } from './file-transaction';
 import { MemoryFs } from './testing/memory-fs';
 
 const ROOT = '/lib';
@@ -25,6 +25,39 @@ describe('runFileTransaction (§8.4, task 8.1)', () => {
     expect(await fs.readTextFile(`${ROOT}/Roms/gba/Golden Sun 2.gba`)).toBe('ROM');
     expect(await fs.readTextFile(`${ROOT}/Data/gba/covers/Golden Sun 2.png`)).toBe('COVER');
     expect(report).toEqual({ moved: 2, deleted: 0, written: 0 });
+  });
+
+  it('renames a file to a different case of its own name (review, Low)', async () => {
+    // MemoryFs folds case the way Windows does: `golden sun.gba` *is* the source.
+    const fs = library();
+
+    const report = await runFileTransaction(fs, async (tx) => {
+      await tx.move(`${ROOT}/Roms/gba/Golden Sun.gba`, `${ROOT}/Roms/gba/golden sun.gba`);
+    });
+
+    expect(report.moved).toBe(1);
+    expect(await fs.readTextFile(`${ROOT}/Roms/gba/golden sun.gba`)).toBe('ROM');
+    expect(fs.paths()).toContain(`${ROOT}/Roms/gba/golden sun.gba`);
+    expect(fs.paths()).not.toContain(`${ROOT}/Roms/gba/Golden Sun.gba`);
+    expect(fs.paths().filter((path) => path.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('rolls a case-only rename back to the original spelling', async () => {
+    const fs = library();
+    fs.addFile(`${ROOT}/Data/gba/covers/Golden Sun.png`, { content: 'COVER', unreadable: true });
+
+    await expect(
+      runFileTransaction(fs, async (tx) => {
+        await tx.move(`${ROOT}/Roms/gba/Golden Sun.gba`, `${ROOT}/Roms/gba/golden sun.gba`);
+        await tx.move(
+          `${ROOT}/Data/gba/covers/Golden Sun.png`,
+          `${ROOT}/Data/gba/covers/golden sun.png`,
+        );
+      }),
+    ).rejects.toThrow(/permission denied/);
+
+    expect(fs.paths()).toContain(`${ROOT}/Roms/gba/Golden Sun.gba`);
+    expect(await fs.readTextFile(`${ROOT}/Roms/gba/Golden Sun.gba`)).toBe('ROM');
   });
 
   it('rolls the earlier moves back when a later one fails', async () => {
@@ -181,5 +214,53 @@ describe('runFileTransaction (§8.4, task 8.1)', () => {
     expect(await fs.readTextFile(`${ROOT}/gamelists/gba/gamelist.xml`)).toBe(
       '<gameList><renamed/></gameList>',
     );
+  });
+});
+
+describe('placeStagedFiles — an Overwrite import of a multi-file game (review M9)', () => {
+  function discLibrary(): MemoryFs {
+    return new MemoryFs()
+      .addFile(`${ROOT}/Roms/psx/Game.cue`, { content: 'OLD CUE' })
+      .addFile(`${ROOT}/Roms/psx/Game (Track 1).bin`, { content: 'OLD TRACK 1' })
+      .addFile(`${ROOT}/Roms/psx/Game (Track 2).bin`, { content: 'OLD TRACK 2' });
+  }
+
+  function copyOf(fs: MemoryFs, content: string) {
+    return async (temporary: string): Promise<void> => fs.writeTextFile(temporary, content);
+  }
+
+  it('puts the new files in place over the old ones', async () => {
+    const fs = discLibrary();
+
+    await placeStagedFiles(fs, [
+      { to: `${ROOT}/Roms/psx/Game.cue`, stage: copyOf(fs, 'NEW CUE') },
+      { to: `${ROOT}/Roms/psx/Game (Track 1).bin`, stage: copyOf(fs, 'NEW TRACK 1') },
+    ]);
+
+    expect(fs.contentOf(`${ROOT}/Roms/psx/Game.cue`)).toBe('NEW CUE');
+    expect(fs.contentOf(`${ROOT}/Roms/psx/Game (Track 1).bin`)).toBe('NEW TRACK 1');
+    expect(fs.paths().filter((path) => path.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('gives back the originals when a later copy fails, instead of deleting them', async () => {
+    const fs = discLibrary();
+
+    await expect(
+      placeStagedFiles(fs, [
+        { to: `${ROOT}/Roms/psx/Game.cue`, stage: copyOf(fs, 'NEW CUE') },
+        { to: `${ROOT}/Roms/psx/Game (Track 1).bin`, stage: copyOf(fs, 'NEW TRACK 1') },
+        {
+          to: `${ROOT}/Roms/psx/Game (Track 2).bin`,
+          stage: () => Promise.reject(new Error('ENOSPC: no space left on device')),
+        },
+      ]),
+    ).rejects.toThrow('ENOSPC');
+
+    // The files the first two copies replaced are back, byte for byte — the
+    // old rollback deleted the copies, and with them the only originals.
+    expect(fs.contentOf(`${ROOT}/Roms/psx/Game.cue`)).toBe('OLD CUE');
+    expect(fs.contentOf(`${ROOT}/Roms/psx/Game (Track 1).bin`)).toBe('OLD TRACK 1');
+    expect(fs.contentOf(`${ROOT}/Roms/psx/Game (Track 2).bin`)).toBe('OLD TRACK 2');
+    expect(fs.paths().filter((path) => path.endsWith('.tmp'))).toEqual([]);
   });
 });

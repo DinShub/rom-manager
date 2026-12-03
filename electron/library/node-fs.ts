@@ -8,6 +8,7 @@ import type {
   FileStat,
   LibraryMutateFs,
 } from '../../src/shared/library/fs';
+import { decodeTextFile, encodeTextFile } from '../../src/shared/library/text-encoding';
 import { moveFileAcrossVolumes, writeFileAtomic } from '../fs-atomic';
 import { noteSelfWrite } from './self-writes';
 
@@ -49,9 +50,11 @@ export const nodeLibraryFs: LibraryMutateFs = {
     }
   },
 
+  // The byte-order mark decides the encoding: a UTF-16 gamelist read as UTF-8
+  // has no `<gameList>` in it, and used to be rewritten from scratch (M12).
   readTextFile: async (filePath) => {
     try {
-      return await readFile(filePath, 'utf8');
+      return decodeTextFile(await readFile(filePath));
     } catch (cause) {
       if (isMissing(cause)) {
         return undefined;
@@ -65,8 +68,9 @@ export const nodeLibraryFs: LibraryMutateFs = {
   },
 
   // Temp sibling plus rename: the gamelist a user has spent an evening editing
-  // must survive the app being killed halfway through saving it.
-  writeTextFile: (filePath, contents) => writeFileAtomic(filePath, contents),
+  // must survive the app being killed halfway through saving it. Encoded the
+  // way its declaration says, so a UTF-16 gamelist stays UTF-16.
+  writeTextFile: (filePath, contents) => writeFileAtomic(filePath, encodeTextFile(contents)),
 
   // A rename is atomic on one volume; a ROM folder junctioned onto another
   // drive is not, so `EXDEV` falls back to copy-verify-remove. Either way the

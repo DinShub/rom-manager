@@ -1,4 +1,10 @@
-import { filterGamelist, planBiosFiles, planExport, resolveExportGames } from './export-plan';
+import {
+  exportTargetConflict,
+  filterGamelist,
+  planBiosFiles,
+  planExport,
+  resolveExportGames,
+} from './export-plan';
 import { mergeScan } from './library-index';
 import type { IndexedGame, LibraryIndex } from './library-index';
 import { scanLibrary } from './scanner';
@@ -118,6 +124,48 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
     expect(gamelists[0]?.kind === 'gamelist' ? gamelists[0].basenames : []).toEqual([
       'Golden Sun (USA, Europe)',
     ]);
+  });
+});
+
+describe('exportTargetConflict (review M7)', () => {
+  const fs = createFixtureLibrary();
+  const gamelists = { mode: 'gamelists' } as const;
+
+  it('refuses the library’s own folder, its ROM folder, and anything holding them', () => {
+    for (const path of [
+      FIXTURE_ROOT,
+      `${FIXTURE_ROOT}/`,
+      `${FIXTURE_ROOT}/Roms`,
+      `${FIXTURE_ROOT}/roms/gba`,
+      `${FIXTURE_ROOT}/gamelists`,
+      'L:/',
+    ]) {
+      expect(exportTargetConflict(fs, FIXTURE_ROOT, gamelists, { kind: 'folder', path })).toMatch(
+        /overlaps this library/,
+      );
+    }
+    expect(
+      exportTargetConflict(fs, FIXTURE_ROOT, gamelists, {
+        kind: 'zip',
+        path: `${FIXTURE_ROOT}/Roms/gba/export.zip`,
+      }),
+    ).toBeDefined();
+  });
+
+  it('follows the gamelist folder wherever the setting puts it', () => {
+    const custom = { mode: 'custom', path: 'X:/shared-gamelists' } as const;
+
+    expect(
+      exportTargetConflict(fs, FIXTURE_ROOT, custom, { kind: 'sync', path: 'X:/shared-gamelists' }),
+    ).toBeDefined();
+  });
+
+  it('allows a card, or a folder beside the library', () => {
+    for (const path of ['E:/', 'L:/library-export', `${FIXTURE_ROOT}/Exports`]) {
+      expect(
+        exportTargetConflict(fs, FIXTURE_ROOT, gamelists, { kind: 'folder', path }),
+      ).toBeUndefined();
+    }
   });
 });
 

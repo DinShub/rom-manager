@@ -1,16 +1,20 @@
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryWriteFs } from '../../src/shared/library/fs';
 import { markManualFields } from '../../src/shared/library/gamelist';
-import { readSystemGamelist, writeSystemGamelist } from '../../src/shared/library/gamelist-io';
+import {
+  gameMetadataWrite,
+  readSystemGamelist,
+  writeSystemGamelist,
+} from '../../src/shared/library/gamelist-io';
 import { libraryLayout } from '../../src/shared/library/layout';
 import type { LibraryDiff } from '../../src/shared/library/diff';
 import { findGame } from '../../src/shared/library/library-index';
 import type { IndexedGame } from '../../src/shared/library/library-index';
 import type { GameMetadata, SystemEntry } from '../../src/shared/library/model';
-import { fileNameOf } from '../../src/shared/library/paths';
 import { deriveScrapeState } from '../../src/shared/library/scrape-state';
 import type { Logger } from '../logger';
 import type { SettingsStore } from '../settings-store';
+import { gamelistLock } from './gamelist-lock';
 import type { IndexStore } from './index-store';
 
 /**
@@ -24,7 +28,9 @@ import type { IndexStore } from './index-store';
  *
  * Writes are queued. Two edits landing together would otherwise both read the
  * same file, and the second would write back a document that never saw the
- * first — the classic lost update, on a file the user cares about.
+ * first — the classic lost update, on a file the user cares about. The queue is
+ * the shared {@link gamelistLock}, not one of this store's own: `RomFileStore`
+ * rewrites the same files, and a lock only one writer takes protects nothing.
  */
 export class GamelistStore {
   readonly #fs: LibraryWriteFs;
@@ -32,7 +38,6 @@ export class GamelistStore {
   readonly #settings: SettingsStore;
   readonly #logger: Logger;
   readonly #onPatched: (rootPath: string, diff: LibraryDiff) => void;
-  #queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     fs: LibraryWriteFs,
@@ -55,9 +60,7 @@ export class GamelistStore {
    * fields — a field it leaves out is a field the user cleared (§6).
    */
   async writeMetadata(request: WriteMetadataRequest): Promise<WriteMetadataOutcome> {
-    const run = this.#queue.then(() => this.#write(request));
-    this.#queue = run.catch(() => undefined);
-    return run;
+    return gamelistLock.run(request.rootPath, () => this.#write(request));
   }
 
   async #write(request: WriteMetadataRequest): Promise<WriteMetadataOutcome> {
@@ -83,7 +86,7 @@ export class GamelistStore {
       this.#fs,
       layout,
       system,
-      [{ fileName: fileNameOf(game.romPath), metadata }],
+      [gameMetadataWrite(index, game, metadata)],
       { location, existing },
     );
 
@@ -137,9 +140,7 @@ export class GamelistStore {
    * longer knows is skipped rather than failing the run. Queued like every write.
    */
   async writeMetadataBatch(request: WriteMetadataBatchRequest): Promise<WriteMetadataBatchOutcome> {
-    const run = this.#queue.then(() => this.#writeBatch(request));
-    this.#queue = run.catch(() => undefined);
-    return run;
+    return gamelistLock.run(request.rootPath, () => this.#writeBatch(request));
   }
 
   async #writeBatch(request: WriteMetadataBatchRequest): Promise<WriteMetadataBatchOutcome> {
@@ -179,7 +180,7 @@ export class GamelistStore {
         this.#fs,
         layout,
         system,
-        group.map(({ game, metadata }) => ({ fileName: fileNameOf(game.romPath), metadata })),
+        group.map(({ game, metadata }) => gameMetadataWrite(index, game, metadata)),
         { location, existing },
       );
       for (const { game, metadata } of group) {

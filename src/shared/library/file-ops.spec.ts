@@ -1,8 +1,18 @@
-import { cleanRomBaseName, planRomOperation } from './file-ops';
+import {
+  cleanRomBaseName,
+  isStillOrphaned,
+  planRomOperation,
+  renderGamelistPlans,
+} from './file-ops';
+import type { RomOperationPlan } from './file-ops';
+import { readSystemGamelist } from './gamelist-io';
+import type { SystemGamelist } from './gamelist-io';
+import { libraryLayout } from './layout';
 import { mergeScan } from './library-index';
 import type { IndexedGame, LibraryIndex } from './library-index';
 import { scanLibrary } from './scanner';
 import { FIXTURE_ROOT, createFixtureLibrary } from './testing/fixture-library';
+import type { MemoryFs } from './testing/memory-fs';
 
 const FIXED_CLOCK = (): Date => new Date('2026-07-23T12:00:00.000Z');
 
@@ -220,6 +230,137 @@ describe('planRomOperation — delete (task 8.4)', () => {
     expect(plan.deletes).toContain(game.media.covers);
     expect(plan.gamelists[0]?.removals).toEqual([{ fileName: 'Golden Sun (USA, Europe).gba' }]);
     expect(plan.changes.filter((change) => change.action === 'delete').length).toBeGreaterThan(1);
+  });
+});
+
+describe('ROM operations next to a same-named sibling (review M5)', () => {
+  const ZIP = 'Golden Sun (USA, Europe).zip';
+
+  /** gba with `Golden Sun.gba` *and* `Golden Sun.zip` — only the `.gba` has a `<game>`. */
+  async function withSibling(): Promise<{ fs: MemoryFs; index: LibraryIndex }> {
+    const fs = createFixtureLibrary();
+    fs.addFile(`${FIXTURE_ROOT}/Roms/gba/${ZIP}`, { size: 4096, mtimeMs: 1 });
+    const scan = await scanLibrary(fs, { rootPath: FIXTURE_ROOT, now: FIXED_CLOCK });
+    return { fs, index: mergeScan(undefined, scan, { revision: 'r1' }) };
+  }
+
+  function zipOf(index: LibraryIndex): IndexedGame {
+    const game = (index.games['gba'] ?? []).find((candidate) => candidate.extension === '.zip');
+    if (game === undefined) {
+      throw new Error('no zip');
+    }
+    return game;
+  }
+
+  async function render(fs: MemoryFs, plans: RomOperationPlan['gamelists']) {
+    const layout = libraryLayout(fs, FIXTURE_ROOT);
+    const read = new Map<string, SystemGamelist>();
+    for (const plan of plans) {
+      read.set(plan.system, await readSystemGamelist(fs, layout, plan.system));
+    }
+    return renderGamelistPlans(plans, (system) => read.get(system)!);
+  }
+
+  it('deleting one leaves the sibling’s `<game>` and shared art alone', async () => {
+    const { fs, index } = await withSibling();
+    const zip = zipOf(index);
+
+    const plan = planRomOperation(index, {
+      kind: 'delete',
+      system: 'gba',
+      romPath: zip.romPath,
+      deleteMedia: true,
+      deleteGamelistEntry: true,
+    });
+
+    // The cover the `.zip` "has" is the `.gba`'s cover — the very same file.
+    expect(zip.media.covers).toBeDefined();
+    expect(plan.deletes).toEqual([zip.romPath]);
+    expect(plan.gamelists[0]?.removals).toEqual([{ fileName: ZIP, exact: true }]);
+    expect(plan.warnings.join(' ')).toContain('Golden Sun (USA, Europe).gba');
+
+    const [rendered] = await render(fs, plan.gamelists);
+    expect(rendered?.text).toContain('<path>./Golden Sun (USA, Europe).gba</path>');
+  });
+
+  it('renaming one neither takes the sibling’s art nor rewrites its `<game>`', async () => {
+    const { fs, index } = await withSibling();
+
+    const plan = planRomOperation(index, {
+      kind: 'rename',
+      system: 'gba',
+      romPath: zipOf(index).romPath,
+      newName: 'Golden Sun Zipped',
+    });
+
+    expect(plan.moves.map((move) => move.role)).toEqual(['rom']);
+    expect(plan.newGame?.media).toEqual({});
+    expect(plan.gamelists[0]?.writes[0]).toMatchObject({ exact: true });
+
+    const [rendered] = await render(fs, plan.gamelists);
+    // The `.gba`'s entry still names the `.gba`; the renamed zip gets its own.
+    expect(rendered?.text).toContain('<path>./Golden Sun (USA, Europe).gba</path>');
+    expect(rendered?.text).toContain('<path>./Golden Sun Zipped.zip</path>');
+  });
+});
+
+describe('renderGamelistPlans', () => {
+  it('carries a moved game’s unmanaged fields into the target gamelist (review M6)', async () => {
+    const fs = createFixtureLibrary();
+    const index = await buildIndex();
+    const plan = planRomOperation(index, {
+      kind: 'move',
+      system: 'gba',
+      romPath: gameOf(index, 'gba', 'Golden Sun (USA, Europe)').romPath,
+      targetSystem: 'snes',
+    });
+    const layout = libraryLayout(fs, FIXTURE_ROOT);
+    const gba = await readSystemGamelist(fs, layout, 'gba');
+    const snes = await readSystemGamelist(fs, layout, 'snes');
+
+    const rendered = renderGamelistPlans(plan.gamelists, (system) =>
+      system === 'gba' ? gba : snes,
+    );
+
+    const target = rendered.find((entry) => entry.system === 'snes')?.text ?? '';
+    expect(target).toContain('<path>./Golden Sun (USA, Europe).gba</path>');
+    expect(target).toContain('<name>Golden Sun</name>');
+    // Not a field this app manages — it used to stay behind in gba and vanish.
+    expect(target).toContain('<scrap-source>skraper</scrap-source>');
+    const source = rendered.find((entry) => entry.system === 'gba')?.text ?? '';
+    expect(source).not.toContain('Golden Sun (USA, Europe).gba');
+  });
+
+  it('refuses, before anything moves, a gamelist with content but no <gameList> (M12)', async () => {
+    const fs = createFixtureLibrary();
+    fs.addFile(`${FIXTURE_ROOT}/gamelists/gba/gamelist.xml`, { content: '<games><g/></games>' });
+    const index = await buildIndex();
+    const plan = planRomOperation(index, {
+      kind: 'delete',
+      system: 'gba',
+      romPath: gameOf(index, 'gba', 'Advance Wars (USA)').romPath,
+      deleteMedia: false,
+      deleteGamelistEntry: true,
+    });
+    const gba = await readSystemGamelist(fs, libraryLayout(fs, FIXTURE_ROOT), 'gba');
+
+    expect(() => renderGamelistPlans(plan.gamelists, () => gba)).toThrow(
+      expect.objectContaining({ code: 'io' }),
+    );
+  });
+});
+
+describe('isStillOrphaned (review M8)', () => {
+  it('is false once a ROM with that basename is indexed or on disk again', async () => {
+    const index = await buildIndex();
+
+    expect(isStillOrphaned(index, 'gba', 'Deleted Game (USA)', [])).toBe(true);
+    // Imported since the scan: the index knows it, the orphan list does not.
+    expect(isStillOrphaned(index, 'gba', 'golden sun (usa, europe)', [])).toBe(false);
+    // Copied in by hand: only the folder knows.
+    expect(isStillOrphaned(index, 'gba', 'Deleted Game (USA)', ['Deleted Game (USA).7z'])).toBe(
+      false,
+    );
   });
 });
 

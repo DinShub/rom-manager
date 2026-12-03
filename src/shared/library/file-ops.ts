@@ -1,12 +1,24 @@
 import type { IpcError } from '../ipc/errors';
+import {
+  applyGamelistChanges,
+  detectGamelistStyle,
+  emptyGamelistDocument,
+  findGamelistGame,
+  gamelistGames,
+  gamelistPathValue,
+  serializeGamelist,
+} from './gamelist';
 import type { GamelistRemoval, GamelistWrite } from './gamelist';
-import { gameKey } from './library-index';
+import { assertGamelistWritable } from './gamelist-io';
+import type { SystemGamelist } from './gamelist-io';
+import { basenameSiblings, gameKey } from './library-index';
 import type { GameRef, IndexedGame, LibraryIndex } from './library-index';
 import { MEDIA_TYPES } from './media';
 import type { MediaType } from './media';
 import type { SystemEntry } from './model';
-import { directoryOf, extensionOf, fileNameOf, pathKey } from './paths';
+import { directoryOf, extensionOf, fileNameOf, pathKey, stemOf } from './paths';
 import { deriveScrapeState } from './scrape-state';
+import type { XmlElement } from './xml';
 
 /**
  * Planning ROM file operations (§8.4, tasks 8.2–8.5).
@@ -63,8 +75,24 @@ export interface FileMove {
 /** Writes and removals for one system's `gamelist.xml`. */
 export interface SystemGamelistPlan {
   readonly system: string;
-  readonly writes: readonly GamelistWrite[];
+  readonly writes: readonly PlannedGamelistWrite[];
   readonly removals: readonly GamelistRemoval[];
+}
+
+/**
+ * A gamelist write as planned. `carryFrom` names the `<game>` whose unmanaged
+ * fields the written entry should keep — a moved ROM's entry in the system it
+ * left (M6). The plan cannot hold the element itself: it is computed from the
+ * index alone, renderer and all, so the element is looked up when the plan is
+ * rendered against the files ({@link renderGamelistPlans}).
+ */
+export interface PlannedGamelistWrite extends GamelistWrite {
+  readonly carryFrom?: {
+    readonly system: string;
+    readonly fileName: string;
+    /** Exact `<path>` only — another ROM in that system shares the basename. */
+    readonly exact: boolean;
+  };
 }
 
 /**
@@ -152,17 +180,23 @@ function planRename(index: LibraryIndex, request: RenameRomRequest): RomOperatio
   const changes: PlannedChange[] = [
     { role: 'rom', action: 'rename', name: oldFileName, newName: newFileName },
   ];
-  const { media, mediaMtimeMs } = remapMedia(
-    game,
-    (oldPath) => {
-      const mediaFileName = `${newBasename}${extensionOf(oldPath)}`;
-      const to = join(separator, directoryOf(oldPath), mediaFileName);
-      return { to, fileName: mediaFileName };
-    },
-    moves,
-    changes,
-    'rename',
-  );
+  // M5: media is matched by basename, so a sibling with the same basename uses
+  // the very same files. Renaming them would take the sibling's art with it.
+  const siblings = basenameSiblings(index, game);
+  const shared = siblings.length > 0;
+  const { media, mediaMtimeMs } = shared
+    ? { media: {}, mediaMtimeMs: {} }
+    : remapMedia(
+        game,
+        (oldPath) => {
+          const mediaFileName = `${newBasename}${extensionOf(oldPath)}`;
+          const to = join(separator, directoryOf(oldPath), mediaFileName);
+          return { to, fileName: mediaFileName };
+        },
+        moves,
+        changes,
+        'rename',
+      );
 
   const newGame = withPaths(game, {
     basename: newBasename,
@@ -181,14 +215,21 @@ function planRename(index: LibraryIndex, request: RenameRomRequest): RomOperatio
     gamelists: [
       {
         system: game.system,
-        writes: [{ fileName: newFileName, matchName: oldFileName, metadata: game.metadata }],
+        writes: [
+          {
+            fileName: newFileName,
+            matchName: oldFileName,
+            metadata: game.metadata,
+            ...(shared ? { exact: true } : {}),
+          },
+        ],
         removals: [],
       },
     ],
     removeGame: refOf(game),
     newGame,
     changes: [...changes, { role: 'gamelist', action: 'update', name: 'Gamelist entry' }],
-    warnings: [],
+    warnings: shared ? [sharedNameWarning(siblings, 'renamed')] : [],
   };
 }
 
@@ -215,18 +256,28 @@ function planMove(index: LibraryIndex, request: MoveRomRequest): RomOperationPla
   const changes: PlannedChange[] = [
     { role: 'rom', action: 'move', name: fileName, toSystem: target.key },
   ];
-  const { media, mediaMtimeMs } = remapMedia(
-    game,
-    (oldPath, type) => {
-      const mediaFileName = fileNameOf(oldPath);
-      const to = join(separator, join(separator, target.mediaPath, type), mediaFileName);
-      return { to, fileName: mediaFileName };
-    },
-    moves,
-    changes,
-    'move',
-    target.key,
+  // M5: a sibling sharing the basename shares the media too, and leaves the
+  // source gamelist's basename fallback a choice between two games; a game in
+  // the target with this basename does the same to the target's.
+  const siblings = basenameSiblings(index, game);
+  const shared = siblings.length > 0;
+  const targetShared = index.games[target.key]?.some(
+    (other) => other.basename.toLowerCase() === game.basename.toLowerCase(),
   );
+  const { media, mediaMtimeMs } = shared
+    ? { media: {}, mediaMtimeMs: {} }
+    : remapMedia(
+        game,
+        (oldPath, type) => {
+          const mediaFileName = fileNameOf(oldPath);
+          const to = join(separator, join(separator, target.mediaPath, type), mediaFileName);
+          return { to, fileName: mediaFileName };
+        },
+        moves,
+        changes,
+        'move',
+        target.key,
+      );
 
   const newGame = withPaths(game, {
     system: target.key,
@@ -241,6 +292,9 @@ function planMove(index: LibraryIndex, request: MoveRomRequest): RomOperationPla
       `${target.displayName} does not list “${game.extension || extensionOf(game.romPath)}” as a ROM extension, so a later rescan may not show this game there.`,
     );
   }
+  if (shared) {
+    warnings.push(sharedNameWarning(siblings, 'moved'));
+  }
 
   return {
     kind: 'move',
@@ -250,8 +304,25 @@ function planMove(index: LibraryIndex, request: MoveRomRequest): RomOperationPla
     moves,
     deletes: [],
     gamelists: [
-      { system: source.key, writes: [], removals: [{ fileName }] },
-      { system: target.key, writes: [{ fileName, metadata: game.metadata }], removals: [] },
+      {
+        system: source.key,
+        writes: [],
+        removals: [{ fileName, ...(shared ? { exact: true } : {}) }],
+      },
+      {
+        system: target.key,
+        writes: [
+          {
+            fileName,
+            metadata: game.metadata,
+            ...(targetShared === true ? { exact: true } : {}),
+            // M6: the entry arrives with everything it had, not only the
+            // fields this app manages.
+            carryFrom: { system: source.key, fileName, exact: shared },
+          },
+        ],
+        removals: [],
+      },
     ],
     removeGame: refOf(game),
     newGame,
@@ -270,7 +341,13 @@ function planDelete(index: LibraryIndex, request: DeleteRomRequest): RomOperatio
     { role: 'rom', action: 'delete', name: fileNameOf(game.romPath) },
   ];
 
-  if (request.deleteMedia) {
+  // M5: with a sibling of the same basename still in the system, its media is
+  // this game's media (same files) and the basename fallback could pick its
+  // `<game>`. Delete `Game.zip` + media when only `./Game.7z` had an entry used
+  // to take the 7z's entry and art with it.
+  const siblings = basenameSiblings(index, game);
+  const shared = siblings.length > 0;
+  if (request.deleteMedia && !shared) {
     for (const type of MEDIA_TYPES) {
       const path = game.media[type];
       if (path !== undefined) {
@@ -281,7 +358,13 @@ function planDelete(index: LibraryIndex, request: DeleteRomRequest): RomOperatio
   }
 
   const gamelists: SystemGamelistPlan[] = request.deleteGamelistEntry
-    ? [{ system: game.system, writes: [], removals: [{ fileName: fileNameOf(game.romPath) }] }]
+    ? [
+        {
+          system: game.system,
+          writes: [],
+          removals: [{ fileName: fileNameOf(game.romPath), ...(shared ? { exact: true } : {}) }],
+        },
+      ]
     : [];
   if (request.deleteGamelistEntry) {
     changes.push({ role: 'gamelist', action: 'delete', name: 'Gamelist entry' });
@@ -296,8 +379,114 @@ function planDelete(index: LibraryIndex, request: DeleteRomRequest): RomOperatio
     gamelists,
     removeGame: refOf(game),
     changes,
-    warnings: [],
+    warnings:
+      shared && (request.deleteMedia || request.deleteGamelistEntry)
+        ? [sharedNameWarning(siblings, 'deleted')]
+        : [],
   };
+}
+
+function sharedNameWarning(
+  siblings: readonly IndexedGame[],
+  action: 'renamed' | 'moved' | 'deleted',
+): string {
+  const names = siblings.map((sibling) => `“${fileNameOf(sibling.romPath)}”`).join(', ');
+  return (
+    `${names} shares this game’s name, and with it the same artwork, so the artwork ` +
+    `stays where it is for ${siblings.length === 1 ? 'it' : 'them'}; only a gamelist ` +
+    `entry written for this exact file is ${action === 'deleted' ? 'removed' : action}.`
+  );
+}
+
+/** One system's gamelist, rendered from a plan and ready to write. */
+export interface RenderedGamelist {
+  readonly system: string;
+  readonly path: string;
+  readonly text: string;
+  /** The file being replaced had to be recovered — its backup must not be the plain `.bak`. */
+  readonly malformed: boolean;
+}
+
+/**
+ * Turns each system's gamelist plan into the exact text to write (§6, §8.4).
+ *
+ * `read` answers with the system gamelists already read for this operation,
+ * including any a write carries from. Refuses — before a single file moves — a
+ * gamelist that could not be read or has no `<gameList>` (M12), since writing
+ * over either would replace what it holds. A planned `carryFrom` is resolved
+ * here, against the source file, into the element whose unmanaged fields the
+ * write keeps (M6).
+ */
+export function renderGamelistPlans(
+  plans: readonly SystemGamelistPlan[],
+  read: (system: string) => SystemGamelist,
+): RenderedGamelist[] {
+  const rendered: RenderedGamelist[] = [];
+  for (const plan of plans) {
+    if (plan.writes.length === 0 && plan.removals.length === 0) {
+      continue;
+    }
+    const existing = read(plan.system);
+    assertGamelistWritable(existing);
+    const writes = plan.writes.map(({ carryFrom, ...write }): GamelistWrite => {
+      if (carryFrom === undefined) {
+        return write;
+      }
+      const carry = carriedElement(read(carryFrom.system), carryFrom.fileName, carryFrom.exact);
+      return carry === undefined ? write : { ...write, carry };
+    });
+    const text = serializeGamelist(
+      applyGamelistChanges(existing.document ?? emptyGamelistDocument(), {
+        writes,
+        removals: plan.removals,
+      }),
+      detectGamelistStyle(existing.text),
+    );
+    rendered.push({
+      system: plan.system,
+      path: existing.path,
+      text,
+      malformed: existing.malformed,
+    });
+  }
+  return rendered;
+}
+
+function carriedElement(
+  source: SystemGamelist,
+  fileName: string,
+  exact: boolean,
+): XmlElement | undefined {
+  if (source.document === undefined) {
+    return undefined;
+  }
+  const games = gamelistGames(source.document);
+  if (!exact) {
+    return findGamelistGame(games, fileName)?.element;
+  }
+  const wanted = pathKey(gamelistPathValue(fileName));
+  return games.find((game) => pathKey(gamelistPathValue(game.entry.path)) === wanted)?.element;
+}
+
+/**
+ * Whether an orphan the last scan reported is still one (M8): no ROM in its
+ * system — in the index as it is now, or in the folder as it is now — has its
+ * basename. The orphan list is only as fresh as the last scan, and an import
+ * since then does not touch it; cleaning up on its word deleted the new
+ * game's cover and `<game>`. Any name in the folder counts, folder games
+ * included, because being wrong here deletes something.
+ */
+export function isStillOrphaned(
+  index: LibraryIndex,
+  system: string,
+  basename: string,
+  romFolderNames: readonly string[],
+): boolean {
+  const wanted = basename.toLowerCase();
+  const indexed = Object.entries(index.games)
+    .filter(([key]) => key.toLowerCase() === system.toLowerCase())
+    .some(([, games]) => games.some((game) => game.basename.toLowerCase() === wanted));
+  return !indexed && !romFolderNames.some((name) => stemOf(name).toLowerCase() === wanted);
 }
 
 /**

@@ -56,34 +56,46 @@ export function createScanRunner(
     // top of an existing index. Without one it is promoted to a full scan.
     const scope = previous === undefined ? undefined : normaliseScope(payload?.systems);
 
-    const scan = await scanLibrary(fs, {
-      rootPath,
-      ...(scope === undefined ? {} : { systems: scope }),
-      // Read per scan rather than captured once: the user can point the app at
-      // a different gamelist folder without restarting it (task 4.5).
-      gamelistLocation: (await settings.read()).gamelistLocation,
-      signal: context.signal,
-      onProgress: (progress) => context.report(progress),
-    });
+    const gamelistLocation = (await settings.read()).gamelistLocation;
+    // Opened before the first read, so a game patched while the walk is under
+    // way — a scrape, an edit, an import — keeps its patch at commit (M4).
+    const window = store.beginScan(rootPath);
+    let committed: Awaited<ReturnType<IndexStore['commitScan']>>;
+    let scan: Awaited<ReturnType<typeof scanLibrary>>;
+    try {
+      scan = await scanLibrary(fs, {
+        rootPath,
+        ...(scope === undefined ? {} : { systems: scope }),
+        // Read per scan rather than captured once: the user can point the app at
+        // a different gamelist folder without restarting it (task 4.5).
+        gamelistLocation,
+        signal: context.signal,
+        onProgress: (progress) => context.report(progress),
+      });
 
-    // Cancellation between the scan and the write would persist a half-scoped
-    // index, so the last check happens as late as possible.
-    context.throwIfCancelled();
+      // Cancellation between the scan and the write would persist a half-scoped
+      // index, so the last check happens as late as possible.
+      context.throwIfCancelled();
 
-    // Merged onto the index as it is *now*, not onto `previous` — the snapshot
-    // this scan began with. A BIOS scan runs alongside the first scan of every
-    // launch and patches the index while this one walks the tree; building on
-    // the stale snapshot dropped its results and produced a diff based on a
-    // revision nobody held. See `IndexStore.commitScan`.
-    const committed = await store.commitScan(
-      rootPath,
-      (base) =>
-        mergeScan(rebuild ? undefined : base, scan, {
-          revision: store.nextRevision(scan.scannedAt),
-          ...(scope === undefined ? {} : { scope }),
-        }),
-      { durationMs: scan.durationMs, appVersion: appVersion() },
-    );
+      // Merged onto the index as it is *now*, not onto `previous` — the snapshot
+      // this scan began with. A BIOS scan runs alongside the first scan of every
+      // launch and patches the index while this one walks the tree; building on
+      // the stale snapshot dropped its results and produced a diff based on a
+      // revision nobody held. See `IndexStore.commitScan`.
+      const scanned = scan;
+      committed = await store.commitScan(
+        rootPath,
+        (base) =>
+          mergeScan(rebuild ? undefined : base, scanned, {
+            revision: store.nextRevision(scanned.scannedAt),
+            ...(scope === undefined ? {} : { scope }),
+            patchedDuringScan: { keys: window.keys, index: base },
+          }),
+        { durationMs: scanned.durationMs, appVersion: appVersion() },
+      );
+    } finally {
+      store.endScan(window);
+    }
     const next = committed.index;
     // A rebuild deliberately throws the old index away, so it reports the new
     // one whole rather than as a delta from something the user asked to discard.

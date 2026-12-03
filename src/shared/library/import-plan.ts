@@ -363,7 +363,10 @@ function gamesForSource(source: ImportSource, override: ImportOverride | undefin
     }
     return [verbatimGroup(source)];
   }
-  return groupMembers(members.roms, (member) => ({ entryName: member.name }), 'extract');
+  // The unrecognised members go in too (M10): a disc set can claim them (a
+  // `.sub`, a TOSEC `track02.raw`), and whatever no set claims is surfaced as
+  // its own item rather than left out of a set reported "ready" without it.
+  return groupMembers(members.all, (member) => ({ entryName: member.name }), 'extract');
 }
 
 function singleFileGroup(source: ImportSource): GameGroup {
@@ -409,12 +412,18 @@ interface Member {
   readonly path?: string;
 }
 
-/** Splits an archive's entries into ROM-ish members and notes a nested archive. */
+/**
+ * Picks out an archive's ROM-ish members, keeps every non-junk member in
+ * listing order (`all` — what nothing recognises included, never dropped: M10),
+ * and notes a nested archive.
+ */
 function classifyMembers(archive: ArchiveListing): {
   roms: Member[];
+  all: Member[];
   nestedArchive: boolean;
 } {
   const roms: Member[] = [];
+  const all: Member[] = [];
   let nestedArchive = false;
   for (const entry of archive.entries) {
     if (
@@ -432,18 +441,25 @@ function classifyMembers(archive: ArchiveListing): {
     if (JUNK_EXTENSIONS.has(ext)) {
       continue;
     }
-    if (SHEET_EXTENSIONS.has(ext) || KNOWN_ROM_EXTENSIONS.has(ext)) {
-      roms.push({
-        name: entry.name,
-        stem: stemOf(entry.name),
-        ext,
-        dir: directoryOf(entry.name),
-        size: entry.size,
-        ...(entry.crc32 === undefined ? {} : { crc32: entry.crc32 }),
-      });
+    const member: Member = {
+      name: entry.name,
+      stem: stemOf(entry.name),
+      ext,
+      dir: directoryOf(entry.name),
+      size: entry.size,
+      ...(entry.crc32 === undefined ? {} : { crc32: entry.crc32 }),
+    };
+    all.push(member);
+    if (isRecognised(member)) {
+      roms.push(member);
     }
   }
-  return { roms, nestedArchive };
+  return { roms, all, nestedArchive };
+}
+
+/** A sheet, or a file some system lists as a ROM. */
+function isRecognised(member: Member): boolean {
+  return SHEET_EXTENSIONS.has(member.ext) || KNOWN_ROM_EXTENSIONS.has(member.ext);
 }
 
 /**
@@ -468,29 +484,73 @@ function groupMembers(
   for (const list of byDir.values()) {
     const claimed = new Set<Member>();
     const sheets = list.filter((member) => SHEET_EXTENSIONS.has(member.ext));
+    // Inside an archive, a directory holding one sheet *is* that disc set: a
+    // member there that no system uses (a `.sbi`, a `.sub`) belongs to it,
+    // whatever it is called (M10). A ROM some system *does* use is still its
+    // own game — a pack can hold a `.cue` set and a `.gba` side by side. Loose
+    // files get no such rule: a folder the user picked can hold one `.cue` and
+    // a hundred unrelated games.
+    const wholeDirectory = kind === 'extract' && sheets.length === 1;
     for (const sheet of sheets) {
       if (claimed.has(sheet)) {
         continue;
       }
       claimed.add(sheet);
       const tracks = list.filter(
-        (member) => member !== sheet && !claimed.has(member) && isTrackOf(member, sheet),
+        (member) =>
+          member !== sheet &&
+          !claimed.has(member) &&
+          (isTrackOf(member, sheet) ||
+            (!JUNK_EXTENSIONS.has(member.ext) &&
+              ((wholeDirectory && !isRecognised(member)) || isNumberedTrackOf(member, sheet)))),
       );
       tracks.forEach((track) => claimed.add(track));
       games.push(discSetGroup(sheet, tracks, toFile, kind));
     }
-    // Every unclaimed, non-junk member is its own game. Archive members reaching
-    // here are all ROMs (junk was filtered when classifying); a bare file the
-    // user picked is honoured whatever its extension, so an unknown one still
-    // surfaces (as `unsupported`) rather than vanishing silently.
+    // Every unclaimed, non-junk member is its own game. A bare file the user
+    // picked is honoured whatever its extension, so an unknown one still
+    // surfaces (as `unsupported`) rather than vanishing silently. An archive
+    // member nothing recognises and no set claimed is surfaced the same way —
+    // as an item that says so — rather than dropped (M10).
     for (const member of list) {
       if (claimed.has(member) || JUNK_EXTENSIONS.has(member.ext)) {
         continue;
       }
-      games.push(singleMemberGroup(member, toFile, kind));
+      games.push(
+        kind === 'extract' && !isRecognised(member)
+          ? unclaimedMemberGroup(member, toFile, kind)
+          : singleMemberGroup(member, toFile, kind),
+      );
     }
   }
   return games;
+}
+
+/**
+ * A disc sheet's numbered tracks, named for their number alone — TOSEC's
+ * `Game.gdi` beside `track01.bin`, `track02.raw`, `track03.bin` (M10). The
+ * listing carries no bytes, so the sheet's own file list cannot be read; a
+ * `trackNN` file in the same directory as a `.gdi`/`.cue` is what it points at.
+ */
+function isNumberedTrackOf(member: Member, sheet: Member): boolean {
+  return (sheet.ext === '.gdi' || sheet.ext === '.cue') && /^track\s*\d+$/i.test(member.stem);
+}
+
+/** An archive member no system uses and no disc set claimed — shown, not imported. */
+function unclaimedMemberGroup(
+  member: Member,
+  toFile: (member: Member) => Pick<ImportPlanFile, 'entryName' | 'sourcePath'>,
+  kind: ImportKind,
+): GameGroup {
+  return {
+    ...singleMemberGroup(member, toFile, kind),
+    failure: {
+      status: 'unsupported',
+      detail:
+        `“${fileNameOf(member.name)}” is not a file any system uses, and no disc set in the ` +
+        'archive claims it, so it is not imported.',
+    },
+  };
 }
 
 /** A track belongs to a sheet when they share a stem, or the sheet's stem prefixes it. */

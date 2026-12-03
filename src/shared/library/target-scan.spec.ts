@@ -239,6 +239,34 @@ describe('mergeGamelists (task 18.5, §19.4)', () => {
   it('takes the filtered source list verbatim when the card has no gamelist (§19.7)', () => {
     expect(mergeGamelists(undefined, runXml, false)).toBe(runXml);
   });
+
+  it('adds a new game to the card with every field it had, not only managed ones (M6)', () => {
+    const run = [
+      '<?xml version="1.0"?>',
+      '<gameList>',
+      '\t<game id="42" source="ScreenScraper.fr">',
+      '\t\t<path>./New Game.gba</path>',
+      '\t\t<name>New Game</name>',
+      '\t\t<altemulator>mGBA</altemulator>',
+      '\t\t<completed>true</completed>',
+      '\t</game>',
+      '</gameList>',
+      '',
+    ].join('\r\n');
+
+    const merged = mergeGamelists(cardXml, run, false);
+
+    expect(merged).toContain('<game id="42" source="ScreenScraper.fr">');
+    expect(merged).toContain('<altemulator>mGBA</altemulator>');
+    expect(merged).toContain('<completed>true</completed>');
+    expect(merged).toContain('<scrap-source>device</scrap-source>');
+  });
+
+  it('refuses to merge into a card gamelist it cannot read as one (M12)', () => {
+    expect(() => mergeGamelists('<games><g/></games>', runXml, false)).toThrow(
+      expect.objectContaining({ code: 'io' }),
+    );
+  });
 });
 
 describe('resolveTargetProfile — ES-DE real on-disk layout (§19.3)', () => {

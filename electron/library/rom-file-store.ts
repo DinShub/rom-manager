@@ -1,25 +1,25 @@
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryDiff } from '../../src/shared/library/diff';
-import {
-  applyGamelistChanges,
-  detectGamelistStyle,
-  emptyGamelistDocument,
-  serializeGamelist,
-} from '../../src/shared/library/gamelist';
 import type { GamelistRemoval } from '../../src/shared/library/gamelist';
-import { readSystemGamelist } from '../../src/shared/library/gamelist-io';
-import { libraryLayout } from '../../src/shared/library/layout';
+import { gamelistBackupPath, readSystemGamelist } from '../../src/shared/library/gamelist-io';
+import type { SystemGamelist } from '../../src/shared/library/gamelist-io';
+import { libraryLayout, systemLayout } from '../../src/shared/library/layout';
 import type { GamelistLocation, LibraryLayout } from '../../src/shared/library/layout';
-import { planRomOperation } from '../../src/shared/library/file-ops';
+import {
+  isStillOrphaned,
+  planRomOperation,
+  renderGamelistPlans,
+} from '../../src/shared/library/file-ops';
 import type { RomOperationRequest, SystemGamelistPlan } from '../../src/shared/library/file-ops';
 import { runFileTransaction } from '../../src/shared/library/file-transaction';
 import type { LibraryMutateFs } from '../../src/shared/library/fs';
 import type { GameRef, IndexPatch, IndexedGame } from '../../src/shared/library/library-index';
 import { MEDIA_TYPES } from '../../src/shared/library/media';
-import type { OrphanGamelistEntry } from '../../src/shared/library/model';
+import type { OrphanGamelistEntry, OrphanMedia } from '../../src/shared/library/model';
 import { fileNameOf, pathKey, samePath } from '../../src/shared/library/paths';
 import type { Logger } from '../logger';
 import type { SettingsStore } from '../settings-store';
+import { gamelistLock } from './gamelist-lock';
 import type { IndexStore } from './index-store';
 
 /**
@@ -63,7 +63,7 @@ export class RomFileStore {
   }
 
   rename(request: RenameRomRequest): Promise<RomOperationOutcome> {
-    return this.#enqueue(() =>
+    return this.#enqueue(request.rootPath, () =>
       this.#run(request.rootPath, {
         kind: 'rename',
         system: request.system,
@@ -74,7 +74,7 @@ export class RomFileStore {
   }
 
   move(request: MoveRomRequest): Promise<RomOperationOutcome> {
-    return this.#enqueue(() =>
+    return this.#enqueue(request.rootPath, () =>
       this.#run(request.rootPath, {
         kind: 'move',
         system: request.system,
@@ -85,7 +85,7 @@ export class RomFileStore {
   }
 
   delete(request: DeleteRomRequest): Promise<RomOperationOutcome> {
-    return this.#enqueue(() =>
+    return this.#enqueue(request.rootPath, () =>
       this.#run(request.rootPath, {
         kind: 'delete',
         system: request.system,
@@ -97,11 +97,18 @@ export class RomFileStore {
   }
 
   cleanupOrphans(request: OrphanCleanupRequest): Promise<OrphanCleanupOutcome> {
-    return this.#enqueue(() => this.#cleanup(request));
+    return this.#enqueue(request.rootPath, () => this.#cleanup(request));
   }
 
-  #enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.#queue.then(work);
+  /**
+   * This store's own queue keeps its transactions from sharing staging names;
+   * inside it, the shared {@link gamelistLock} keeps the gamelist reads and
+   * writes from interleaving with `GamelistStore`'s (H2) — held across the
+   * whole operation, since the gamelist is read before the files move and
+   * written after.
+   */
+  #enqueue<T>(rootPath: string, work: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(() => gamelistLock.run(rootPath, work));
     this.#queue = run.catch(() => undefined);
     return run;
   }
@@ -150,7 +157,7 @@ export class RomFileStore {
         await tx.stageDelete(target);
       }
       for (const write of gamelistWrites) {
-        await tx.writeText(write.path, write.text);
+        await tx.writeText(write.path, write.text, write.backupPath);
       }
     });
 
@@ -189,14 +196,12 @@ export class RomFileStore {
 
     // Only files the index already knows to be orphans may be removed — a
     // renderer cannot name an arbitrary path to delete through this door.
-    const knownMedia = new Map(
-      index.orphans.media.map((entry) => [pathKey(entry.path), entry.path]),
-    );
-    const media = [...new Set((request.media ?? []).map(pathKey))]
+    const knownMedia = new Map(index.orphans.media.map((entry) => [pathKey(entry.path), entry]));
+    const candidateMedia = [...new Set((request.media ?? []).map(pathKey))]
       .map((key) => knownMedia.get(key))
-      .filter((path): path is string => path !== undefined);
+      .filter((entry): entry is OrphanMedia => entry !== undefined);
 
-    const entries = (request.gamelistEntries ?? [])
+    const candidateEntries = (request.gamelistEntries ?? [])
       .map((ref) =>
         index.orphans.gamelistEntries.find(
           (entry) =>
@@ -206,17 +211,52 @@ export class RomFileStore {
       )
       .filter((entry): entry is OrphanGamelistEntry => entry !== undefined);
 
-    if (media.length === 0 && entries.length === 0) {
+    if (candidateMedia.length === 0 && candidateEntries.length === 0) {
       return { removedMedia: 0, removedGamelistEntries: 0 };
     }
 
     const location = (await this.#settings.read()).gamelistLocation;
     const layout = libraryLayout(this.#fs, rootPath);
 
+    // M8: the orphan list is as old as the last scan. Each one is checked again
+    // now — against the index as it stands and the ROM folder as it is — and one
+    // a ROM has since claimed (an import, a file copied in) is left alone.
+    const folders = new Map<string, readonly string[]>();
+    const stillOrphaned = async (system: string, basename: string): Promise<boolean> => {
+      const key = system.toLowerCase();
+      let names = folders.get(key);
+      if (names === undefined) {
+        const listing = await this.#fs.readDirectory(
+          systemLayout(this.#fs, layout, system).romPath,
+        );
+        names = listing.map((entry) => entry.name);
+        folders.set(key, names);
+      }
+      return isStillOrphaned(index, system, basename, names);
+    };
+    const media: string[] = [];
+    const claimed: string[] = [];
+    for (const entry of candidateMedia) {
+      ((await stillOrphaned(entry.system, entry.basename)) ? media : claimed).push(entry.path);
+    }
+    const entries: OrphanGamelistEntry[] = [];
+    const claimedEntries: OrphanGamelistEntry[] = [];
+    for (const entry of candidateEntries) {
+      ((await stillOrphaned(entry.system, entry.basename)) ? entries : claimedEntries).push(entry);
+    }
+    if (claimed.length > 0 || claimedEntries.length > 0) {
+      this.#logger.info('Left alone orphans a ROM has claimed since the last scan', {
+        media: claimed.length,
+        gamelistEntries: claimedEntries.length,
+      });
+    }
+
     const bySystem = new Map<string, GamelistRemoval[]>();
     for (const entry of entries) {
       const removals = bySystem.get(entry.system) ?? [];
-      removals.push({ fileName: fileNameOf(entry.path) });
+      // By the `<path>` the entry itself holds, exactly: the basename fallback
+      // is the one guess an orphan cleanup must never make.
+      removals.push({ fileName: entry.path, exact: true });
       bySystem.set(entry.system, removals);
     }
     const plans: SystemGamelistPlan[] = [...bySystem].map(([system, removals]) => ({
@@ -231,7 +271,7 @@ export class RomFileStore {
         await tx.stageDelete(path);
       }
       for (const write of gamelistWrites) {
-        await tx.writeText(write.path, write.text);
+        await tx.writeText(write.path, write.text, write.backupPath);
       }
     });
 
@@ -240,9 +280,11 @@ export class RomFileStore {
       gamelistEntries: entries.length,
     });
 
+    // The ones a ROM has claimed are not orphans any more either, so they leave
+    // the list too; the next scan files them under their game.
     await this.#patch(rootPath, {
-      removeOrphanMedia: media,
-      removeOrphanGamelistEntries: entries.map((entry) => ({
+      removeOrphanMedia: [...media, ...claimed],
+      removeOrphanGamelistEntries: [...entries, ...claimedEntries].map((entry) => ({
         system: entry.system,
         basename: entry.basename,
       })),
@@ -260,25 +302,38 @@ export class RomFileStore {
     layout: LibraryLayout,
     location: GamelistLocation,
     plans: readonly SystemGamelistPlan[],
-  ): Promise<{ path: string; text: string }[]> {
-    const writes: { path: string; text: string }[] = [];
+  ): Promise<{ path: string; text: string; backupPath: string }[]> {
+    // Every gamelist the plans touch or carry an entry from, read once.
+    const systems = new Set<string>();
     for (const plan of plans) {
-      if (plan.writes.length === 0 && plan.removals.length === 0) {
-        continue;
+      if (plan.writes.length > 0 || plan.removals.length > 0) {
+        systems.add(plan.system);
+        for (const write of plan.writes) {
+          if (write.carryFrom !== undefined) {
+            systems.add(write.carryFrom.system);
+          }
+        }
       }
-      const existing = await readSystemGamelist(this.#fs, layout, plan.system, { location });
-      if (existing.unreadable !== undefined) {
-        throw fail(
-          'io',
-          `Cannot update ${existing.sourcePath ?? existing.path}: the existing file could not be read.`,
-        );
+    }
+    const read = new Map<string, SystemGamelist>();
+    for (const system of systems) {
+      read.set(system, await readSystemGamelist(this.#fs, layout, system, { location }));
+    }
+
+    const rendered = renderGamelistPlans(plans, (system) => {
+      const gamelist = read.get(system);
+      if (gamelist === undefined) {
+        throw fail('io', `The ${system} gamelist was not read before rendering it.`);
       }
-      const base = existing.document ?? emptyGamelistDocument();
-      const text = serializeGamelist(
-        applyGamelistChanges(base, { writes: plan.writes, removals: plan.removals }),
-        detectGamelistStyle(existing.text),
-      );
-      writes.push({ path: existing.path, text });
+      return gamelist;
+    });
+    const writes: { path: string; text: string; backupPath: string }[] = [];
+    for (const gamelist of rendered) {
+      writes.push({
+        path: gamelist.path,
+        text: gamelist.text,
+        backupPath: await gamelistBackupPath(this.#fs, gamelist.path, gamelist.malformed),
+      });
     }
     return writes;
   }

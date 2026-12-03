@@ -8,12 +8,18 @@ import {
   applyGamelistChanges,
   detectGamelistStyle,
   emptyGamelistDocument,
+  gamelistGames,
+  hasGamelistRoot,
   parseGamelist,
   serializeGamelist,
 } from './gamelist';
 import type { GamelistRemoval } from './gamelist';
+import type { IpcError } from '../ipc/errors';
 import type { MuosPreflight } from '../muos/muos-plan';
-import { fileNameOf } from './paths';
+import type { LibraryFs } from './fs';
+import { gamelistDirectoryFor, libraryLayout } from './layout';
+import type { GamelistLocation } from './layout';
+import { directoryOf, fileNameOf, pathKey } from './paths';
 
 /**
  * Planning an export (§9, tasks 9.1–9.3).
@@ -418,16 +424,69 @@ export function mergeGamelists(
     return runText;
   }
   const card = parseGamelist(cardText);
+  if (!hasGamelistRoot(card.document)) {
+    // M12: replacing it would drop every game the card holds, unseen.
+    const error: IpcError = {
+      code: 'io',
+      message:
+        'The gamelist already on the target has no <gameList> this app can read, so it was ' +
+        'left untouched and nothing was merged into it. Check its format and encoding.',
+    };
+    throw error;
+  }
   const held = new Set(card.entries.map((entry) => entry.basename.toLowerCase()));
   const run = parseGamelist(runText);
 
-  const writes = run.entries
-    .filter((entry) => overwrite || !held.has(entry.basename.toLowerCase()))
-    .map((entry) => ({ fileName: fileNameOf(entry.path), metadata: entry.metadata }));
+  // M6: each `<game>` goes across whole — `altemulator`, `completed`, another
+  // tool's fields — not as only the fields this app manages.
+  const writes = gamelistGames(run.document)
+    .filter(({ entry }) => overwrite || !held.has(entry.basename.toLowerCase()))
+    .map(({ entry, element }) => ({
+      fileName: fileNameOf(entry.path),
+      metadata: entry.metadata,
+      carry: element,
+    }));
 
   return serializeGamelist(
     applyGamelistChanges(card.document, { writes }),
     detectGamelistStyle(cardText),
+  );
+}
+
+/**
+ * Why an export may not be written to `target`, or `undefined` when it may (M7).
+ *
+ * An export writes `gamelists/<system>/gamelist.xml` filtered to the games it
+ * carries. Aimed at the library's own folder with Overwrite on, that replaced
+ * the library's real gamelists with a subset of themselves — ROMs and media
+ * were guarded by "same file, skip", documents were not, and no `.bak` was
+ * kept. So a target that is, contains, or sits inside the library's `Roms`
+ * folder or the folder its gamelists live in is refused outright, before
+ * anything is planned or written.
+ */
+export function exportTargetConflict(
+  fs: LibraryFs,
+  rootPath: string,
+  gamelistLocation: GamelistLocation,
+  target: ExportTarget,
+): string | undefined {
+  const layout = libraryLayout(fs, rootPath);
+  // `<folder>/<system>/gamelist.xml` — the folder above any one system's.
+  const gamelists = directoryOf(gamelistDirectoryFor(fs, layout, 'system', gamelistLocation));
+  const destination = pathKey(target.path);
+  const under = (path: string, folder: string): boolean =>
+    path.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
+  const overlaps = (protectedPath: string): boolean => {
+    const guarded = pathKey(protectedPath);
+    return destination === guarded || under(destination, guarded) || under(guarded, destination);
+  };
+  if (!overlaps(layout.romsPath) && !overlaps(gamelists)) {
+    return undefined;
+  }
+  return (
+    `“${target.path}” overlaps this library’s own ROM or gamelist folders. Exporting there ` +
+    'would overwrite the library’s gamelists with only the exported games, so choose a ' +
+    'folder outside the library.'
   );
 }
 
