@@ -143,20 +143,23 @@ function fallbackChain(primary: string | undefined): readonly string[] {
 /**
  * The region preference chain for a ROM (§7.3).
  *
- * The regions the filename names come first, then the canonical fallback for the
- * primary one, then the universal tail — all deduped. `configuredChain` (a user
- * setting) is spliced in ahead of the tail, so a user who always wants European
- * art can say so without losing the filename's own hint.
+ * The regions the filename names come first, then `configuredChain` (a user
+ * setting), then the canonical fallback, then the universal tail — all deduped.
+ * So a user who always wants European art can say so without losing the
+ * filename's own hint: a `(Japan)` dump still leads with Japan, and an untagged
+ * one leads with Europe.
+ *
+ * The setting used to be spliced in *after* the fallback, which for every ROM
+ * already holds us/wor/eu/jp — so choosing Europe for an untagged ROM still
+ * produced `us, wor, eu, jp`, and the setting only ever mattered for the regions
+ * no fallback names (review M13). With no region in the filename, the fallback
+ * now follows the user's first choice rather than defaulting to USA.
  */
 export function regionChain(fileName: string, configuredChain: readonly string[] = []): string[] {
   const detected = regionsFromFileName(fileName);
-  const primary = detected[0];
-  return dedupe([
-    ...detected,
-    ...fallbackChain(primary),
-    ...configuredChain.map((code) => code.toLowerCase()),
-    ...UNIVERSAL_TAIL,
-  ]);
+  const configured = configuredChain.map((code) => code.toLowerCase());
+  const primary = detected[0] ?? configured[0];
+  return dedupe([...detected, ...configured, ...fallbackChain(primary), ...UNIVERSAL_TAIL]);
 }
 
 /** The language preference chain — English first, then any configured extras. */

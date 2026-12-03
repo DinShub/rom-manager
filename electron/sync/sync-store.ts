@@ -36,6 +36,7 @@ import {
   healthRequest,
   isSyncthingHealth,
   ignoresRequest,
+  liveShareEntries,
   parseConnections,
   parseEvents,
   parseFolderCompletion,
@@ -50,11 +51,19 @@ import {
   versionRequest,
 } from '../../src/shared/sync/syncthing-api';
 import {
+  describeFolderElsewhere,
   describeFolderProblems,
+  describeTlsFailure,
   findFolderById,
-  findFolderByPath,
+  foldersCarryingSaves,
+  guiTransportFor,
+  isHomeEndpoint,
+  resolveSavesFolder,
 } from '../../src/shared/sync/syncthing-config';
-import type { SyncthingConfig } from '../../src/shared/sync/syncthing-config';
+import type {
+  SyncthingConfig,
+  SyncthingFolderConfig,
+} from '../../src/shared/sync/syncthing-config';
 import {
   isSyncConfigured,
   proposedSavesPath,
@@ -83,15 +92,21 @@ import type {
   SyncPeer,
   SyncStatus,
 } from '../../src/shared/sync/sync-ipc';
-import { moveFileAcrossVolumes, writeFileAtomic } from '../fs-atomic';
+import { writeFileAtomic } from '../fs-atomic';
 import type { IndexStore } from '../library/index-store';
 import { listLegacySaves, scanSaves } from '../library/save-scanner';
 import type { Logger } from '../logger';
 import type { RetroArchInstaller } from '../launch/retroarch-install';
 import type { SettingsStore } from '../settings-store';
-import { SyncthingClient } from './syncthing-client';
-import type { HttpFetch } from './syncthing-client';
-import { locateSyncthing, readMuosCard, readSyncthingConfig } from './syncthing-locator';
+import { moveSaveWithoutOverwrite } from './save-move';
+import { SyncthingClient, pinnedHttpsFetch } from './syncthing-client';
+import type { HttpFetch, SyncthingOutcome } from './syncthing-client';
+import {
+  locateSyncthing,
+  readGuiCertificate,
+  readMuosCard,
+  readSyncthingConfig,
+} from './syncthing-locator';
 import type { SyncthingHome } from './syncthing-locator';
 
 /**
@@ -162,12 +177,18 @@ export class SyncStore {
       return { status: 'not-installed', searched: located.searched };
     }
 
-    const client = this.#clientFor(baseUrl, located.found?.config.apiKey);
+    const client = await this.#clientFor(baseUrl, located.found?.config);
     const health = await client.send(healthRequest());
     if (!health.ok) {
-      return health.error.kind === 'unreachable'
+      if (health.error.kind !== 'unreachable') {
+        return { status: 'unreachable', baseUrl, reason: health.error.message };
+      }
+      // Nothing listening and a certificate refused are different answers with
+      // different fixes; both used to read "not running" (review M19).
+      const tls = /^https:/i.test(baseUrl) ? describeTlsFailure(health.error.message) : undefined;
+      return tls === undefined
         ? { status: 'not-running', baseUrl }
-        : { status: 'unreachable', baseUrl, reason: health.error.message };
+        : { status: 'unreachable', baseUrl, reason: tls };
     }
     // A 200 on that port is not proof of Syncthing, and the *next* call sends
     // the API key. Whatever else has bound 8384 — another app's admin page, a
@@ -235,15 +256,26 @@ export class SyncStore {
     // setup built by hand the answer is usually yes, and adopting it moves
     // nothing, re-shares nothing, and re-pairs nothing.
     const adoption = configured ? undefined : await this.#proposeAdoption(config);
-    const folder =
-      (dirs === undefined ? undefined : findFolderByPath(config, dirs.saveDir)) ??
-      findFolderByPath(config, sharedSavesPath) ??
-      findFolderById(config, folderId);
-    if (folder === undefined) {
+    const match = resolveSavesFolder(config, {
+      folderId,
+      paths: [...(dirs === undefined ? [] : [dirs.saveDir]), sharedSavesPath],
+    });
+    if (match.kind === 'elsewhere') {
+      // The app's folder id, syncing some other path (review M18). Not shown as
+      // the folder in use — that would read as healthy — but said out loud.
+      return {
+        ...base,
+        folderId: match.folder.id,
+        folderProblems: [describeFolderElsewhere(match.folder, dirs?.saveDir ?? match.expected)],
+        ...(adoption === undefined ? {} : { adoption }),
+      };
+    }
+    if (match.kind === 'none') {
       return { ...base, ...(adoption === undefined ? {} : { adoption }) };
     }
+    const folder = match.folder;
 
-    const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(presence.baseUrl);
     const [statusResult, connectionsResult] = await Promise.all([
       client.send(dbStatusRequest(folder.id)),
       client.send(connectionsRequest()),
@@ -333,7 +365,20 @@ export class SyncStore {
     await mkdir(dirs.stateDir, { recursive: true }).catch(() => undefined);
 
     const config = await this.#config(presence.baseUrl);
-    const existing = findFolderByPath(config, sharedSavesPath) ?? findFolderById(config, wantedId);
+    const match = resolveSavesFolder(config, { folderId: wantedId, paths: [sharedSavesPath] });
+    if (match.kind === 'elsewhere') {
+      // Same id, different path (review M18). Adopting it recorded the new path
+      // while Syncthing went on syncing the old one; creating another with the
+      // same id is an error Syncthing rejects. Neither is the app's call to make.
+      return {
+        ok: false,
+        action: 'failed',
+        folderId: match.folder.id,
+        problems: [],
+        message: describeFolderElsewhere(match.folder, sharedSavesPath),
+      };
+    }
+    const existing = match.kind === 'match' ? match.folder : undefined;
     if (existing !== undefined) {
       await this.#rememberFolder(existing.id, sharedSavesPath);
       const problems = describeFolderProblems(existing);
@@ -349,7 +394,7 @@ export class SyncStore {
       };
     }
 
-    const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(presence.baseUrl);
     const created = await client.send(
       createFolderRequest({
         id: wantedId,
@@ -396,7 +441,7 @@ export class SyncStore {
     let client: SyncthingClient | undefined;
     let folderPath: string | undefined;
     if (presence.status === 'ready') {
-      client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+      client = await this.#clientFor(presence.baseUrl);
       const current = await client.send(ignoresRequest(folderId));
       if (current.ok) {
         existing = parseIgnores(current.value);
@@ -481,7 +526,7 @@ export class SyncStore {
       };
     }
 
-    const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(presence.baseUrl);
     const name =
       request.name?.trim() === '' || request.name === undefined
         ? 'muOS handheld'
@@ -497,37 +542,70 @@ export class SyncStore {
         };
       }
     }
-
-    const settings = await this.#deps.settings.read();
-    const folderId = savesFolderId(settings.sync);
-    const folder =
-      findFolderById(config, folderId) ??
-      findFolderByPath(
-        config,
-        resolveSaveDirs(settings.sync, request.rootPath)?.saveDir ??
-          proposedSavesPath(settings.sync, request.rootPath),
-      );
-    if (folder !== undefined) {
-      const share = [...new Set([...folder.deviceIds, learned.deviceId])];
-      const shared = await client.send(shareFolderRequest(folder.id, share));
-      if (!shared.ok) {
-        return {
-          ok: false,
-          deviceId: learned.deviceId,
-          message: `Added the device, but sharing the folder failed: ${shared.error.message}`,
-        };
-      }
-    }
-
+    // The device is in Syncthing now, whatever happens to the shares below — and
+    // a saves folder set up later is created already shared with it.
     await this.#rememberDevice(learned.deviceId);
-    return {
-      ok: true,
+    const learnedFields = {
       deviceId: learned.deviceId,
       ...(learned.source === undefined ? {} : { source: learned.source }),
       ...(learned.check === undefined ? {} : { check: learned.check }),
+    };
+
+    // Every folder the saves travel through — two for an adopted saves + states
+    // pair, whose states folder used to be left unshared (review, Low).
+    const settings = await this.#deps.settings.read();
+    const dirs =
+      resolveSaveDirs(settings.sync, request.rootPath) ??
+      saveDirsFor(proposedSavesPath(settings.sync, request.rootPath));
+    const folders = foldersCarryingSaves(config, {
+      folderId: savesFolderId(settings.sync),
+      directories: [dirs.saveDir, dirs.stateDir],
+    });
+    if (folders.length === 0) {
+      // Said plainly: this used to report "shared the saves folder" with no
+      // folder there to share.
+      return {
+        ok: false,
+        ...learnedFields,
+        message:
+          'Added the handheld to Syncthing, but there is no saves folder to share with it yet. ' +
+          'Set up the saves folder, then pair again.',
+      };
+    }
+
+    const shared: string[] = [];
+    const failures: string[] = [];
+    for (const folder of folders) {
+      if (folder.deviceIds.includes(learned.deviceId)) {
+        shared.push(labelOf(folder));
+        continue;
+      }
+      const share = [...new Set([...folder.deviceIds, learned.deviceId])];
+      const outcome = await this.#shareFolder(client, folder.id, share);
+      if (outcome.ok) {
+        shared.push(labelOf(folder));
+      } else {
+        failures.push(`"${labelOf(folder)}": ${outcome.error.message}`);
+      }
+    }
+    if (failures.length > 0) {
+      return {
+        ok: false,
+        ...learnedFields,
+        message:
+          `Added the device${shared.length === 0 ? '' : `, and shared ${quoteList(shared)}`}, but ` +
+          `sharing ${failures.length === 1 ? 'a folder' : `${failures.length} folders`} failed: ${failures.join('; ')}`,
+      };
+    }
+    return {
+      ok: true,
+      ...learnedFields,
       message:
-        'Added the handheld and shared the saves folder. The device will now show two prompts — ' +
-        'accept the new device, then the new folder — and its path there is /run/muos/storage/save.',
+        folders.length === 1
+          ? 'Added the handheld and shared the saves folder. The device will now show two prompts — ' +
+            'accept the new device, then the new folder — and its path there is /run/muos/storage/save.'
+          : `Added the handheld and shared ${quoteList(shared)}. The device will now show a prompt ` +
+            'for the new device, then one for each new folder.',
     };
   }
 
@@ -616,7 +694,7 @@ export class SyncStore {
     if (presence.status !== 'ready') {
       return false;
     }
-    const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(presence.baseUrl);
     const folderId = savesFolderId(settings.sync);
     const outcome = await client.send(scanRequest(folderId));
     if (!outcome.ok) {
@@ -645,7 +723,7 @@ export class SyncStore {
       // Syncthing at all, and a warning they cannot act on is noise.
       return { status: 'clear' };
     }
-    const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(presence.baseUrl);
     const folderId = savesFolderId(settings.sync);
     const status = await client.send(dbStatusRequest(folderId));
     if (!status.ok) {
@@ -702,41 +780,50 @@ export class SyncStore {
    * copy-verify-remove for a cross-volume move, which is what a library on `D:`
    * syncing into a folder on `C:` needs and what this used not to do: `rename`
    * threw `EXDEV`, every file was logged as "could not move", and the summary
-   * still read like a migration. A destination that exists is never overwritten.
+   * still read like a migration.
+   *
+   * A destination that exists is never overwritten — and that is now enforced by
+   * the move itself (review H8), not only by the preview: a file that arrived
+   * after the plan was made (a Syncthing pull) is refused at the moment of the
+   * move and counted with the skips.
    */
   async migrateSaves(rootPath: string): Promise<MigrateSavesResult> {
     const settings = await this.#deps.settings.read();
     const dirs = resolveSaveDirs(settings.sync, rootPath);
     if (dirs === undefined) {
-      return { moved: 0, skipped: 0, message: 'Save syncing is not set up yet.' };
+      return { moved: 0, skipped: 0, failed: 0, message: 'Save syncing is not set up yet.' };
     }
     const plan = await this.#migrationPlan(dirs);
     if (plan.empty) {
-      return { moved: 0, skipped: 0, message: 'There was nothing to move.' };
+      return { moved: 0, skipped: 0, failed: 0, message: 'There was nothing to move.' };
     }
     let moved = 0;
     let failed = 0;
+    let refused = 0;
     for (const move of plan.moves) {
       try {
-        await moveFileAcrossVolumes(move.from, move.to);
-        moved += 1;
+        if ((await moveSaveWithoutOverwrite(move.from, move.to)) === 'moved') {
+          moved += 1;
+        } else {
+          refused += 1;
+          this.#deps.logger.info('A save appeared at the destination; left both alone', {
+            from: move.from,
+            to: move.to,
+          });
+        }
       } catch (cause) {
         failed += 1;
         this.#deps.logger.warn('Could not move a save', { from: move.from, cause: String(cause) });
       }
     }
-    this.#deps.logger.info('Migrated saves into the shared folder', {
-      moved,
-      failed,
-      skipped: plan.skipped.length,
-    });
+    const skipped = plan.skipped.length + refused;
+    this.#deps.logger.info('Migrated saves into the shared folder', { moved, failed, skipped });
     return {
       moved,
-      skipped: plan.skipped.length,
+      skipped,
+      failed,
       message: `Moved ${moved} file${moved === 1 ? '' : 's'} into ${dirs.saveDir}.${
-        plan.skipped.length === 0
-          ? ''
-          : ` ${plan.skipped.length} were already there and were left alone.`
+        skipped === 0 ? '' : ` ${skipped} were already there and were left alone.`
       }${
         // Said out loud rather than left in the log: a file that would not move
         // is still in its old folder, so it is not being synced.
@@ -755,10 +842,15 @@ export class SyncStore {
   async #migrationPlan(dirs: SaveDirPair): Promise<SaveMigrationPlan> {
     const legacySaveDir = path.join(this.#deps.userDataPath, 'retroarch-saves');
     const legacyStateDir = path.join(this.#deps.userDataPath, 'retroarch-states');
-    const [saves, states, existing] = await Promise.all([
+    // What is already at the destination, walked by the **same** walker as the
+    // legacy folders and so to the same depth. It used to be the save scanner's
+    // two-level view while the legacy side went four deep, so a nested save that
+    // was already there was planned as a move — and moved over (review H8).
+    const [saves, states, existingSaves, existingStates] = await Promise.all([
       listLegacySaves(legacySaveDir),
       listLegacySaves(legacyStateDir),
-      scanSaves(dirs),
+      listLegacySaves(dirs.saveDir),
+      listLegacySaves(dirs.stateDir),
     ]);
     return planSaveMigration({
       legacySaveDir,
@@ -769,10 +861,10 @@ export class SyncStore {
         ...saves.map((file) => ({ kind: 'save' as const, ...file })),
         ...states.map((file) => ({ kind: 'state' as const, ...file })),
       ],
-      existing: existing.entries.map(
-        (entry) =>
-          `${entry.kind === 'save' ? dirs.saveDir : dirs.stateDir}/${entry.coreFolder === '' ? '' : `${entry.coreFolder}/`}${entry.fileName}`,
-      ),
+      existing: [
+        ...existingSaves.map((file) => `${dirs.saveDir}/${file.relativePath}`),
+        ...existingStates.map((file) => `${dirs.stateDir}/${file.relativePath}`),
+      ],
     });
   }
 
@@ -826,6 +918,11 @@ export class SyncStore {
    * already exists, and the only thing that changes is that the app now *knows*
    * where the saves go and will keep writing them there rather than somewhere
    * of its own choosing.
+   *
+   * §23 is explicit that adopting "re-shares nothing" — so the review's "share on
+   * adopt as well" is deliberately not done here. A handheld is given the adopted
+   * folders by pairing it, which shares every folder carrying saves or states.
+   * `smoke-phase27` guards that this sends Syncthing nothing but reads.
    */
   async adopt(rootPath: string): Promise<ConfigureFolderResult> {
     const presence = await this.probe();
@@ -934,7 +1031,7 @@ export class SyncStore {
     if (presence.status !== 'ready') {
       return;
     }
-    const client = this.#clientFor(presence.baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(presence.baseUrl);
     // `since: 0` means "whatever is current", so the first poll never replays
     // the daemon's whole history at a panel that just opened.
     let cursor: EventCursor = { since: 0 };
@@ -975,28 +1072,89 @@ export class SyncStore {
   /* Plumbing                                                                */
   /* ---------------------------------------------------------------------- */
 
-  #clientFor(baseUrl: string, apiKey?: string): SyncthingClient {
+  /**
+   * A client for `baseUrl`, carrying what the located home vouches for — its
+   * API key, and for an HTTPS GUI its own certificate — **only when `baseUrl`
+   * is that home's endpoint**. A manual endpoint pointing anywhere else used to
+   * be sent this machine's key (review, Low); it now gets no key it was not
+   * issued for, and no certificate that is not its own.
+   *
+   * The config is re-read every time unless the caller just read it, so a
+   * rotated key needs no user action (§23.10).
+   */
+  async #clientFor(baseUrl: string, preloaded?: SyncthingConfig): Promise<SyncthingClient> {
+    const home = this.#home;
+    const config =
+      home === undefined ? undefined : (preloaded ?? (await readSyncthingConfig(home.home)));
+    const homeBaseUrl = config?.baseUrl ?? home?.config.baseUrl;
+    const apiKey = isHomeEndpoint(baseUrl, homeBaseUrl) ? config?.apiKey : undefined;
+    const fetch =
+      home !== undefined && guiTransportFor(baseUrl, homeBaseUrl) === 'pinned-https'
+        ? ((await this.#pinnedFetch(home.home)) ?? this.#deps.fetch)
+        : this.#deps.fetch;
     return new SyncthingClient({
-      fetch: this.#deps.fetch,
+      fetch,
       baseUrl,
       ...(apiKey === undefined ? {} : { apiKey }),
       logger: this.#deps.logger,
     });
   }
 
-  /** Re-read every time, so a rotated key needs no user action (§23.10). */
-  async #apiKey(): Promise<string | undefined> {
-    if (this.#home === undefined) {
+  /**
+   * The transport for the local daemon's HTTPS GUI, trusting exactly the
+   * certificate Syncthing generated for it (review M19). `undefined` — and so
+   * the ordinary transport, whose refusal the probe reports as a TLS problem —
+   * when there is no certificate to read.
+   */
+  async #pinnedFetch(home: string): Promise<HttpFetch | undefined> {
+    const certificate = await readGuiCertificate(home);
+    if (certificate === undefined) {
       return undefined;
     }
-    const config = await readSyncthingConfig(this.#home.home);
-    return config.apiKey;
+    try {
+      return pinnedHttpsFetch(certificate);
+    } catch (cause) {
+      this.#deps.logger.debug('Could not read the Syncthing GUI certificate', {
+        cause: String(cause),
+      });
+      return undefined;
+    }
+  }
+
+  /**
+   * Sets a folder's share list without disturbing the entries already on it.
+   *
+   * The PATCH replaces the `devices` array whole, so the daemon's current
+   * entries are read first and sent back as they were — an untrusted device
+   * keeps its encryption password ({@link shareFolderRequest}). When they cannot
+   * be read, nothing is written: a share list sent blind could strip one.
+   */
+  async #shareFolder(
+    client: SyncthingClient,
+    folderId: string,
+    deviceIds: readonly string[],
+  ): Promise<SyncthingOutcome<unknown>> {
+    const live = await client.send(configRequest());
+    if (!live.ok) {
+      return live;
+    }
+    const current = liveShareEntries(live.value, folderId);
+    if (current === undefined) {
+      return {
+        ok: false,
+        error: {
+          kind: 'not-found',
+          message: 'Syncthing did not list the folder, so its share list was left as it was.',
+        },
+      };
+    }
+    return client.send(shareFolderRequest(folderId, deviceIds, current));
   }
 
   async #config(baseUrl: string): Promise<SyncthingConfig> {
     // The daemon's live view, which may be ahead of the file on disk; the file
     // is the fallback, and it is what supplies the key in the first place.
-    const client = this.#clientFor(baseUrl, await this.#apiKey());
+    const client = await this.#clientFor(baseUrl);
     const outcome = await client.send(configRequest());
     if (outcome.ok) {
       const parsed = parseLiveConfig(outcome.value);
@@ -1051,6 +1209,17 @@ export class SyncStore {
   get searchedPaths(): readonly string[] {
     return this.#searched;
   }
+}
+
+function labelOf(folder: SyncthingFolderConfig): string {
+  return folder.label === '' ? folder.id : folder.label;
+}
+
+function quoteList(labels: readonly string[]): string {
+  const quoted = labels.map((label) => `"${label}"`);
+  return quoted.length <= 1
+    ? (quoted[0] ?? '')
+    : `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}`;
 }
 
 /** The games the join needs, with the core each would launch on (§23.2). */

@@ -48,6 +48,16 @@ export function classifyHttpStatus(status: number, body?: string): ScraperError 
   return { kind, status, message: statusMessage(kind, status), retryable: isRetryable(kind) };
 }
 
+/**
+ * `431` is ScreenScraper's *other* daily quota: too many ROMs it could not
+ * recognise today ("nettoyez vos roms et revenez demain"). It was read as a
+ * momentary thread limit, so every remaining game backed off and retried four
+ * times against an answer that cannot change before tomorrow, and the run never
+ * halted (review M14). It is a quota — it stops the run — with its own message,
+ * because the remedy (fix the unrecognised ROMs) is not the 430 one.
+ */
+const UNRECOGNISED_QUOTA_STATUS = 431;
+
 function statusKind(status: number): ScraperErrorKind {
   switch (status) {
     case 400:
@@ -57,10 +67,10 @@ function statusKind(status: number): ScraperErrorKind {
       return 'auth';
     case 404:
       return 'not-found';
-    case 429:
-    case 431: // thread allowance momentarily exceeded — ease off and retry
+    case 429: // thread allowance momentarily exceeded — ease off and retry
       return 'rate-limit';
     case 430: // the day's request quota is spent
+    case UNRECOGNISED_QUOTA_STATUS: // the day's unrecognised-ROM quota is spent
       return 'quota';
     case 423:
     case 426:
@@ -98,7 +108,9 @@ function statusMessage(kind: ScraperErrorKind, status: number): string {
     case 'rate-limit':
       return 'ScreenScraper is throttling requests; easing off.';
     case 'quota':
-      return 'Your ScreenScraper request quota for today is used up.';
+      return status === UNRECOGNISED_QUOTA_STATUS
+        ? 'ScreenScraper’s daily limit on unrecognised ROMs is used up; try again tomorrow.'
+        : 'Your ScreenScraper request quota for today is used up.';
     case 'maintenance':
       return 'ScreenScraper is closed or under maintenance.';
     case 'server':

@@ -247,6 +247,71 @@ describe('SyncService', () => {
     });
   });
 
+  // ── The Q31 migration ──────────────────────────────────────────────────────
+
+  describe('migrating the old saves (review M20)', () => {
+    // It used to toast "Moved your existing saves" for every answer, including
+    // a run that moved nothing and one that left saves unsynced in the old folder.
+    it('confirms a migration that moved everything it planned to', async () => {
+      ipc.handlers['sync:migrate-saves'] = () => ({
+        moved: 3,
+        skipped: 1,
+        failed: 0,
+        message: 'Moved 3.',
+      });
+
+      await sync.migrate();
+
+      expect(notify.levels()).toEqual(['success']);
+      expect(notify.shown[0]?.summary).toBe('Moved your existing saves');
+    });
+
+    it('warns when some saves could not be moved', async () => {
+      ipc.handlers['sync:migrate-saves'] = () => ({
+        moved: 2,
+        skipped: 0,
+        failed: 1,
+        message: 'Moved 2. 1 could not be moved and are still where they were.',
+      });
+
+      await sync.migrate();
+
+      expect(notify.levels()).toEqual(['failure']);
+      expect(notify.shown[0]).toMatchObject({
+        summary: 'Some saves were not moved',
+        detail: 'Moved 2. 1 could not be moved and are still where they were.',
+      });
+    });
+
+    it('warns when nothing moved at all', async () => {
+      ipc.handlers['sync:migrate-saves'] = () => ({
+        moved: 0,
+        skipped: 0,
+        failed: 4,
+        message: 'Moved 0 files. 4 could not be moved.',
+      });
+
+      await sync.migrate();
+
+      expect(notify.levels()).toEqual(['failure']);
+      expect(notify.shown[0]?.summary).toBe('No saves were moved');
+    });
+
+    it('does not claim a move when every save was already there', async () => {
+      ipc.handlers['sync:migrate-saves'] = () => ({
+        moved: 0,
+        skipped: 2,
+        failed: 0,
+        message: 'Moved 0 files. 2 were already there and were left alone.',
+      });
+
+      await sync.migrate();
+
+      expect(notify.levels()).toEqual(['failure']);
+      expect(notify.shown[0]?.summary).toBe('No saves were moved');
+    });
+  });
+
   // ── The busy flag ──────────────────────────────────────────────────────────
 
   describe('the busy flag', () => {

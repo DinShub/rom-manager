@@ -1,3 +1,5 @@
+import { findGame } from '../library/library-index';
+import type { IndexedGame, LibraryIndex } from '../library/library-index';
 import type { GameHashes } from '../library/model';
 
 /**
@@ -29,4 +31,40 @@ export function gamesNeedingHash<T extends { readonly hashes?: GameHashes }>(
   games: readonly T[],
 ): T[] {
   return games.filter(needsHash);
+}
+
+/** A CRC just computed, with the identity of the bytes it was computed over. */
+export interface ComputedHash {
+  readonly system: string;
+  readonly romPath: string;
+  /** The file's size and mtime *when it was hashed* — §5.5's "same bytes" test. */
+  readonly romSize: number;
+  readonly romMtimeMs: number;
+  readonly crc32: string;
+}
+
+/**
+ * The index upserts that record freshly computed CRCs — onto the games as the
+ * index holds them **now**.
+ *
+ * Hashing a library takes minutes, and the upsert used to be the snapshot taken
+ * when it started with a CRC spread on top: a scrape, an edit or a rename that
+ * landed in the meantime was quietly reverted in the index. So only `hashes` is
+ * patched, onto the current entry; a game that has since left the index is not
+ * brought back; and a file whose size or mtime moved was rewritten under the
+ * hasher, so its CRC describes bytes that no longer exist and is dropped.
+ */
+export function hashUpserts(index: LibraryIndex, computed: readonly ComputedHash[]): IndexedGame[] {
+  const upserts: IndexedGame[] = [];
+  for (const result of computed) {
+    const current = findGame(index, result.system, result.romPath);
+    if (current === undefined) {
+      continue;
+    }
+    if (current.romSize !== result.romSize || current.romMtimeMs !== result.romMtimeMs) {
+      continue;
+    }
+    upserts.push({ ...current, hashes: { ...(current.hashes ?? {}), crc32: result.crc32 } });
+  }
+  return upserts;
 }

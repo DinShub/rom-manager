@@ -129,6 +129,10 @@ async function collect(
  * Legacy `userData` saves, for Q31's migration preview. Recursive, because the
  * old folders' shape depended on whatever the user's own `retroarch.cfg` said at
  * the time — flat for some installs, per-core for others.
+ *
+ * Also how the migration lists what is already at the destination, so both
+ * sides are walked to the same depth (review H8): a file deeper than the other
+ * walk could see was planned as a move over a save that was already there.
  */
 export async function listLegacySaves(
   directory: string,

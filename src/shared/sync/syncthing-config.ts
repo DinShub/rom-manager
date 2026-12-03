@@ -180,6 +180,166 @@ export function findFolderById(
 }
 
 /**
+ * Which Syncthing folder carries the app's saves — and whether it really does.
+ *
+ * - `match`: a folder at one of `paths`, or the folder with the app's id whose
+ *   path is one of them or above one.
+ * - `elsewhere`: a folder with the app's **id** but a path that covers none of
+ *   them (review M18). It used to be adopted on the strength of the id alone:
+ *   the app recorded the new path, RetroArch wrote there, Syncthing went on
+ *   syncing the old one, and the panel reported a healthy folder. Finding one
+ *   is a conflict for the user to resolve, never a folder to take over.
+ * - `none`: nothing to adopt, so the app may create the folder.
+ */
+export type SavesFolderMatch =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'match'; readonly folder: SyncthingFolderConfig }
+  | {
+      readonly kind: 'elsewhere';
+      readonly folder: SyncthingFolderConfig;
+      /** The path the saves actually go to, which the folder does not cover. */
+      readonly expected: string;
+    };
+
+export function resolveSavesFolder(
+  config: SyncthingConfig,
+  wanted: { readonly folderId: string; readonly paths: readonly string[] },
+): SavesFolderMatch {
+  const paths = wanted.paths.filter((entry) => entry.trim() !== '');
+  for (const entry of paths) {
+    const byPath = findFolderByPath(config, entry);
+    if (byPath !== undefined) {
+      return { kind: 'match', folder: byPath };
+    }
+  }
+  const byId = findFolderById(config, wanted.folderId);
+  if (byId === undefined) {
+    return { kind: 'none' };
+  }
+  if (paths.some((entry) => coversPath(byId.path, entry))) {
+    return { kind: 'match', folder: byId };
+  }
+  return { kind: 'elsewhere', folder: byId, expected: paths[0] ?? '' };
+}
+
+/** The `elsewhere` conflict in the user's words — shown, never silently resolved. */
+export function describeFolderElsewhere(folder: SyncthingFolderConfig, expected: string): string {
+  return (
+    `Syncthing's folder "${folder.label || folder.id}" syncs ${folder.path}, not ${expected}, ` +
+    `so saves written to ${expected} are not being synced. Point that folder at ${expected} in ` +
+    `Syncthing, or remove it, and set this up again.`
+  );
+}
+
+/**
+ * Every folder a newly paired device must be given for the saves to reach it:
+ * the app's folder by id, plus whichever folders cover the save and state
+ * directories. One folder for the app's own `<shared>/file`+`state` layout; two
+ * for an adopted `…/saves` + `…/states` pair, whose state folder was never
+ * shared before (review, Low) — so savestates silently stayed on the PC.
+ */
+export function foldersCarryingSaves(
+  config: SyncthingConfig,
+  wanted: { readonly folderId: string; readonly directories: readonly string[] },
+): SyncthingFolderConfig[] {
+  const found: SyncthingFolderConfig[] = [];
+  const add = (folder: SyncthingFolderConfig | undefined): void => {
+    if (folder !== undefined && !found.some((entry) => entry.id === folder.id)) {
+      found.push(folder);
+    }
+  };
+  for (const directory of wanted.directories) {
+    // The deepest folder covering the directory — the one RetroArch writes into.
+    add(
+      config.folders
+        .filter((folder) => folder.path !== '' && coversPath(folder.path, directory))
+        .sort((a, b) => b.path.length - a.path.length)[0],
+    );
+  }
+  const byId = findFolderById(config, wanted.folderId);
+  // By id only when it covers one of the directories — a same-id folder
+  // somewhere else is the M18 conflict, not a folder to share.
+  if (byId !== undefined && wanted.directories.some((directory) => coversPath(byId.path, directory))) {
+    add(byId);
+  }
+  return found;
+}
+
+/** True when `target` is `folder` itself or somewhere inside it. */
+function coversPath(folder: string, target: string): boolean {
+  const base = pathKey(folder);
+  const child = pathKey(target);
+  return base !== '' && (child === base || child.startsWith(`${base}/`));
+}
+
+/**
+ * True when `baseUrl` is the GUI of the Syncthing whose home the app read.
+ *
+ * That home is where the API key and the GUI certificate come from, so this is
+ * the test for sending either. A **manual endpoint** pointing anywhere else used
+ * to be sent this machine's key (review, Low) — handing the credential for one
+ * daemon to whatever answered at another address. Loopback spellings are one
+ * machine, so `localhost` and `127.0.0.1` on the same port count as the same.
+ */
+export function isHomeEndpoint(baseUrl: string, homeBaseUrl: string | undefined): boolean {
+  if (homeBaseUrl === undefined) {
+    return false;
+  }
+  const a = endpointKey(baseUrl);
+  const b = endpointKey(homeBaseUrl);
+  return a !== undefined && a === b;
+}
+
+/**
+ * How to reach a Syncthing GUI (review M19).
+ *
+ * Syncthing serves an HTTPS GUI with a certificate it **generated for itself**
+ * (`https-cert.pem` in its home), which no system trust store accepts — so a
+ * healthy daemon was reported "not running". For the daemon whose home the app
+ * read, the answer is to trust exactly that certificate, not to switch
+ * verification off. Any other HTTPS endpoint keeps the system's trust store.
+ */
+export function guiTransportFor(
+  baseUrl: string,
+  homeBaseUrl: string | undefined,
+): 'http' | 'pinned-https' | 'system-https' {
+  if (!/^https:/i.test(baseUrl.trim())) {
+    return 'http';
+  }
+  return isHomeEndpoint(baseUrl, homeBaseUrl) ? 'pinned-https' : 'system-https';
+}
+
+/**
+ * A connection failure that is really a certificate refusal, in the user's
+ * words — or `undefined` for an ordinary "nothing is listening". The two used to
+ * read the same ("not running"), which sent people looking for a daemon that was
+ * running fine behind a certificate the app would not accept (review M19).
+ */
+export function describeTlsFailure(message: string): string | undefined {
+  if (!/cert|self[- ]signed|tls|ssl|handshake|unable to verify/i.test(message)) {
+    return undefined;
+  }
+  return (
+    "Syncthing's web GUI uses HTTPS, and its certificate could not be verified " +
+    `(${message.trim()}). Turn off "Use HTTPS for GUI" in Syncthing's settings, or check ` +
+    'that the certificate in its config folder is the one it serves.'
+  );
+}
+
+/** An endpoint's identity for comparison: scheme, host (loopback folded) and port. */
+function endpointKey(value: string): string | undefined {
+  try {
+    const url = new URL(value.trim());
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    const loopback = host === 'localhost' || host === '::1' || /^127\./.test(host);
+    const port = url.port === '' ? (url.protocol === 'https:' ? '443' : '80') : url.port;
+    return `${url.protocol}//${loopback ? 'loopback' : host}:${port}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * What is wrong with a folder for save syncing, in the user's words. Empty means
  * nothing is. Reported rather than fixed: an adopted folder is the user's, and
  * silently switching someone's `sendonly` backup to `sendreceive` would be the

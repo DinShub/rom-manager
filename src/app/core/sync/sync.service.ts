@@ -271,7 +271,13 @@ export class SyncService {
     }
   }
 
-  /** Q31: performed only here, only when the user accepts the preview. */
+  /**
+   * Q31: performed only here, only when the user accepts the preview.
+   *
+   * The toast follows what happened. It used to say "Moved your existing saves"
+   * whatever the answer — including a run that moved nothing, or one that left
+   * saves behind in a folder that is not synced (review M20).
+   */
   async migrate(): Promise<MigrateSavesResult | undefined> {
     const rootPath = this.#rootPath();
     if (rootPath === undefined) {
@@ -280,7 +286,13 @@ export class SyncService {
     this.#busy.set(true);
     try {
       const result = await this.#ipc.invoke('sync:migrate-saves', { rootPath });
-      this.#notify.success('Moved your existing saves', result.message);
+      if (result.moved === 0) {
+        this.#notify.failure('No saves were moved', result.message);
+      } else if (result.failed > 0) {
+        this.#notify.failure('Some saves were not moved', result.message);
+      } else {
+        this.#notify.success('Moved your existing saves', result.message);
+      }
       await this.refresh();
       return result;
     } catch (cause) {

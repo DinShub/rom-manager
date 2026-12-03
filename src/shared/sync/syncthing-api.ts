@@ -219,17 +219,54 @@ export function createFolderRequest(input: SavesFolderInput): SyncthingRequest {
  * Adds a device to an existing folder's share list — a **partial** body, which
  * is why this is `PATCH` and not the `PUT` §23.10 refuses: the app states the
  * one field it means to change and leaves every other setting the user chose.
+ *
+ * A PATCH still replaces the `devices` array whole, though, and each entry in
+ * it carries more than an id — an untrusted device's `encryptionPassword`, an
+ * `introducedBy`. So `current` — the folder's entries as the daemon holds them
+ * ({@link liveShareEntries}) — are sent back exactly as they were, and only a
+ * device new to the folder is written as a bare id. Without it, sharing an
+ * adopted folder with a handheld would silently strip the encryption from a
+ * device the user set up as untrusted.
  */
 export function shareFolderRequest(
   folderId: string,
   deviceIds: readonly string[],
+  current: readonly unknown[] = [],
 ): SyncthingRequest {
   return {
     method: 'PATCH',
     path: `/rest/config/folders/${encodeURIComponent(folderId)}`,
-    body: { devices: deviceIds.map((deviceID) => ({ deviceID })) },
+    body: { devices: deviceIds.map((deviceID) => entryFor(current, deviceID) ?? { deviceID }) },
     needsKey: true,
   };
+}
+
+/**
+ * A folder's `devices` entries from a `GET /rest/config` answer, untouched —
+ * the input {@link shareFolderRequest} needs to keep them. `undefined` when the
+ * answer does not have the folder, so a caller can refuse to write a share list
+ * it could not read first.
+ *
+ * Kept as raw values on purpose, and never on `SyncthingFolderConfig`: that type
+ * crosses IPC to the renderer, and these entries can hold encryption passwords.
+ */
+export function liveShareEntries(config: unknown, folderId: string): readonly unknown[] | undefined {
+  const folders = (config as { folders?: unknown } | null)?.folders;
+  if (!Array.isArray(folders)) {
+    return undefined;
+  }
+  const folder = folders.find(
+    (entry) => (entry as { id?: unknown } | null)?.id === folderId,
+  ) as { devices?: unknown } | undefined;
+  return Array.isArray(folder?.devices) ? folder.devices : undefined;
+}
+
+function entryFor(current: readonly unknown[], deviceId: string): unknown {
+  const wanted = deviceId.toUpperCase();
+  return current.find((entry) => {
+    const id = (entry as { deviceID?: unknown } | null)?.deviceID;
+    return typeof id === 'string' && id.toUpperCase() === wanted;
+  });
 }
 
 export function ignoresRequest(folder: string): SyncthingRequest {

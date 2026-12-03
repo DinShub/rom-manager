@@ -1,3 +1,7 @@
+import { X509Certificate } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
+import { checkServerIdentity, rootCertificates } from 'node:tls';
+
 import { isAllowedRequest } from '../../src/shared/sync/syncthing-api';
 import type { SyncthingRequest } from '../../src/shared/sync/syncthing-api';
 import type { Logger } from '../logger';
@@ -179,7 +183,7 @@ export class SyncthingClient {
       }
       return { ok: true, value: (text.trim() === '' ? undefined : safeJson(text)) as T };
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
+      const message = describeFailure(cause);
       this.#logger?.debug('Syncthing request failed', { path: request.path, message });
       return {
         ok: false,
@@ -205,4 +209,72 @@ function safeJson(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A failure's message with its nested causes' codes. `fetch` rejects with a
+ * bare "fetch failed" and keeps the reason — a refused connection, a refused
+ * certificate — on `cause`, and those two need different answers (review M19).
+ */
+function describeFailure(cause: unknown): string {
+  const parts: string[] = [];
+  let current: unknown = cause;
+  for (let depth = 0; depth < 3 && current !== undefined && current !== null; depth++) {
+    if (!(current instanceof Error)) {
+      parts.push(String(current));
+      break;
+    }
+    const code = (current as { code?: unknown }).code;
+    parts.push(typeof code === 'string' ? `${current.message} (${code})` : current.message);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return parts.join(': ');
+}
+
+/**
+ * A transport that trusts the one certificate Syncthing generated for its own
+ * GUI (review M19).
+ *
+ * With "Use HTTPS for GUI" on, Syncthing serves a self-signed certificate from
+ * `https-cert.pem` in its home — the folder the API key is read from — and the
+ * app's usual transport, which trusts only the system's roots, refused it: a
+ * running daemon was reported "not running". This verifies the chain against
+ * that certificate (and the usual roots, for a GUI someone gave a real
+ * certificate) and accepts the server's identity only when it presents exactly
+ * that certificate. The hostname check is what it replaces, not verification:
+ * Syncthing names the certificate after the machine, and the app dials the
+ * loopback address, so the names never agree.
+ *
+ * Only ever used for the daemon whose home the certificate came from; see
+ * `guiTransportFor`.
+ */
+export function pinnedHttpsFetch(certificatePem: string): HttpFetch {
+  const pinned = new X509Certificate(certificatePem).fingerprint256;
+  const ca = [...rootCertificates, certificatePem];
+  return (url, init = {}) =>
+    new Promise((resolve, reject) => {
+      const outgoing = httpsRequest(
+        url,
+        {
+          method: init.method ?? 'GET',
+          ...(init.headers === undefined ? {} : { headers: init.headers }),
+          ...(init.signal === undefined ? {} : { signal: init.signal }),
+          ca,
+          checkServerIdentity: (host, certificate) =>
+            certificate.fingerprint256 === pinned ? undefined : checkServerIdentity(host, certificate),
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          response.on('data', (chunk: Buffer) => chunks.push(chunk));
+          response.on('error', reject);
+          response.on('end', () => {
+            const status = response.statusCode ?? 0;
+            const body = Buffer.concat(chunks).toString('utf8');
+            resolve({ status, ok: status >= 200 && status < 300, text: async () => body });
+          });
+        },
+      );
+      outgoing.on('error', reject);
+      outgoing.end(init.body);
+    });
 }

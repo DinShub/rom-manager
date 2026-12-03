@@ -10,6 +10,7 @@ import {
   deviceIdRequest,
   eventsRequest,
   healthRequest,
+  liveShareEntries,
   ignoresRequest,
   isAllowedRequest,
   parseConnections,
@@ -114,6 +115,34 @@ describe("Syncthing's REST API (§23.10, task 27.4)", () => {
       expect(request.method).toBe('PATCH');
       expect(request.path).toBe('/rest/config/folders/someone-elses');
       expect(request.body).toEqual({ devices: [{ deviceID: 'AAA' }] });
+    });
+
+    it('sends the folder’s existing entries back whole, encryption password and all', () => {
+      // A PATCH replaces the `devices` array. An entry cut down to its id would
+      // drop an untrusted device's password and start sending it plaintext.
+      const live = {
+        folders: [
+          {
+            id: 'ra-saves',
+            devices: [
+              { deviceID: 'THIS-PC', introducedBy: '', encryptionPassword: '' },
+              { deviceID: 'CLOUD-BOX', introducedBy: '', encryptionPassword: 'hunter2' },
+            ],
+          },
+        ],
+      };
+      const current = liveShareEntries(live, 'ra-saves');
+      const request = shareFolderRequest('ra-saves', ['THIS-PC', 'cloud-box', 'HANDHELD'], current);
+      expect(request.body).toEqual({
+        devices: [
+          { deviceID: 'THIS-PC', introducedBy: '', encryptionPassword: '' },
+          { deviceID: 'CLOUD-BOX', introducedBy: '', encryptionPassword: 'hunter2' },
+          { deviceID: 'HANDHELD' },
+        ],
+      });
+      // A folder the answer does not have is "could not read", not "no devices".
+      expect(liveShareEntries(live, 'missing')).toBeUndefined();
+      expect(liveShareEntries(null, 'ra-saves')).toBeUndefined();
     });
   });
 

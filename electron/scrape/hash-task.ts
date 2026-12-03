@@ -4,7 +4,8 @@ import type { LibraryDiff } from '../../src/shared/library/diff';
 import { pooledMap } from '../../src/shared/library/fs';
 import { allGames } from '../../src/shared/library/library-index';
 import type { IndexedGame } from '../../src/shared/library/library-index';
-import { needsHash } from '../../src/shared/scrape/hash';
+import { hashUpserts, needsHash } from '../../src/shared/scrape/hash';
+import type { ComputedHash } from '../../src/shared/scrape/hash';
 import type { TaskContext, TaskRunner } from '../../src/shared/tasks/task-manager';
 import type { IndexStore } from '../library/index-store';
 import type { Logger } from '../logger';
@@ -81,7 +82,7 @@ export function createHashRunner(
     const hashed = await pooledMap(
       targets,
       HASH_CONCURRENCY,
-      async (game): Promise<IndexedGame | undefined> => {
+      async (game): Promise<ComputedHash | undefined> => {
         context.throwIfCancelled();
         try {
           const result = await hashRom(game.romPath, {
@@ -91,7 +92,13 @@ export function createHashRunner(
           });
           done += 1;
           context.report({ completed: done, total: targets.length, message: game.basename });
-          return { ...game, hashes: { ...(game.hashes ?? {}), crc32: result.crc32 } };
+          return {
+            system: game.system,
+            romPath: game.romPath,
+            romSize: game.romSize,
+            romMtimeMs: game.romMtimeMs,
+            crc32: result.crc32,
+          };
         } catch (cause) {
           if (context.signal.aborted) {
             throw cause; // a cancellation, not a per-file failure
@@ -106,8 +113,12 @@ export function createHashRunner(
       context.signal,
     );
 
-    const upserts = hashed.filter((game): game is IndexedGame => game !== undefined);
+    const computed = hashed.filter((result): result is ComputedHash => result !== undefined);
     context.throwIfCancelled();
+    // Onto the index as it is *now*, not the snapshot read before the pass: a
+    // scrape or edit during it must survive, and a game removed must stay gone.
+    const current = await indexes.load(rootPath);
+    const upserts = current === undefined ? [] : hashUpserts(current, computed);
     if (upserts.length > 0) {
       const diff = await indexes.patch(rootPath, { upsertGames: upserts });
       if (diff !== undefined) {

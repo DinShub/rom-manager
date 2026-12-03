@@ -2,6 +2,7 @@ import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryScrapePayload, LibraryScrapeResult } from '../../src/shared/ipc/tasks';
 import { pooledMap } from '../../src/shared/library/fs';
 import type { GameRef } from '../../src/shared/library/library-index';
+import { redactString } from '../../src/shared/logging/redact';
 import { hasMemberAccount } from '../../src/shared/scrape/screenscraper-credentials';
 import type { GameLookup } from '../../src/shared/scrape/match';
 import { ScrapeQueue } from '../../src/shared/scrape/request-queue';
@@ -77,13 +78,33 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
           return { ref, halted: true };
         }
         context.throwIfCancelled();
-        const outcome = await deps.scrapeStore.scrapeGame(rootPath, ref, {
-          mediaTypes,
-          ...(payload?.mode === undefined ? {} : { mode: payload.mode }),
-          ...(payload?.regionChain === undefined ? {} : { regionChainConfig: payload.regionChain }),
-          lookup,
-          signal: context.signal,
-        });
+        let outcome: ScrapeGameOutcome;
+        try {
+          outcome = await deps.scrapeStore.scrapeGame(rootPath, ref, {
+            mediaTypes,
+            ...(payload?.mode === undefined ? {} : { mode: payload.mode }),
+            ...(payload?.regionChain === undefined ? {} : { regionChainConfig: payload.regionChain }),
+            lookup,
+            queue,
+            signal: context.signal,
+          });
+        } catch (cause) {
+          if (context.signal.aborted) {
+            throw cause; // a cancellation, not a per-game failure
+          }
+          // One game's EPERM or full disk is that game's failure, not the run's
+          // (review H3): it used to reject the whole pool, settle the task
+          // `failed` with no summary, and leave the other workers writing.
+          scrapeLog.warn('Could not scrape a game', { romPath: ref.romPath, cause: describe(cause) });
+          outcome = {
+            status: 'failed',
+            filledFields: [],
+            downloaded: [],
+            skippedMedia: [],
+            failedMedia: [],
+            message: describe(cause),
+          };
+        }
         done += 1;
         context.report({
           completed: done,
@@ -113,7 +134,10 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
       } else if (status === 'unmatched') {
         unmatched += 1;
         unmatchedGames.push(item.ref);
-      } else if (status === 'error' && (error?.kind === 'quota' || error?.kind === 'auth')) {
+      } else if (
+        status === 'error' &&
+        (error?.kind === 'quota' || error?.kind === 'auth' || (error !== undefined && error === queue.stopError))
+      ) {
         // Not a per-game failure — a casualty of the halt; the reason is reported.
       } else {
         failed += 1;
@@ -142,4 +166,9 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
 
 function invalid(message: string): IpcError {
   return { code: 'invalid-request', message };
+}
+
+/** Redacted here too: the message goes to the renderer, not only to the log. */
+function describe(cause: unknown): string {
+  return redactString(cause instanceof Error ? cause.message : String(cause));
 }

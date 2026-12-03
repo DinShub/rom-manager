@@ -95,6 +95,16 @@ export interface LibraryMutateFs extends LibraryWriteFs {
  *
  * A scan issues tens of thousands of `stat` calls; sequentially that is dead
  * time waiting on the disk, and unbounded it starves the event loop.
+ *
+ * **The first failure stops the hand-out.** This used to be a bare
+ * `Promise.all` over the workers: it rejected on the first worker that threw,
+ * while every sibling went on pulling items until the list ran out. A batch
+ * scrape kept hashing, downloading and *writing* games after its task had been
+ * reported failed — and, being over, could no longer be cancelled. Now no
+ * worker takes another item once one has failed (or `signal` has aborted); the
+ * ones already busy finish the item in hand, and only then does the call reject
+ * with the first error, so a caller that sees the rejection knows the work has
+ * stopped rather than merely that it has been told about it.
  */
 export async function pooledMap<T, R>(
   items: readonly T[],
@@ -105,18 +115,28 @@ export async function pooledMap<T, R>(
   const results = new Array<R>(items.length);
   const size = Math.max(1, Math.min(limit, items.length));
   let next = 0;
+  let failure: { readonly error: unknown } | undefined;
 
   const run = async (): Promise<void> => {
-    for (;;) {
+    while (failure === undefined) {
       const index = next++;
       if (index >= items.length) {
         return;
       }
-      signal?.throwIfAborted();
-      results[index] = await worker(items[index] as T, index);
+      try {
+        signal?.throwIfAborted();
+        results[index] = await worker(items[index] as T, index);
+      } catch (error) {
+        failure ??= { error };
+        return;
+      }
     }
   };
 
+  // `run` never rejects, so this waits for every worker to come to rest.
   await Promise.all(Array.from({ length: size }, run));
+  if (failure !== undefined) {
+    throw failure.error;
+  }
   return results;
 }
