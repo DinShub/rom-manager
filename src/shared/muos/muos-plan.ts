@@ -5,7 +5,7 @@ import type { ExportDocument, ExportFile, ExportPlan, ExportScope } from '../lib
 import { planBiosFiles, posix, resolveExportGames } from '../library/export-plan';
 import { artworkTargetsFor } from './artwork-scale';
 import type { MuosPanel } from './artwork-scale';
-import { MUOS_DISC_DIRECTORY, groupDiscs } from './multi-disc';
+import { MUOS_DISC_DIRECTORY, planDiscGroups, titleOf, withoutDiscMarkers } from './multi-disc';
 import type { DiscGroup } from './multi-disc';
 import { normaliseCollections } from '../library/collections';
 import { extensionOf, fileNameOf } from '../library/paths';
@@ -195,6 +195,30 @@ export interface MuosCollision {
   readonly sources: readonly string[];
 }
 
+/**
+ * A multi-disc set the `.m3u` option (§22.10) left as separate entries. Its
+ * discs are exported exactly as they would be with the option off — nothing is
+ * dropped or half-grouped — and the reason is said here instead.
+ */
+export interface MuosUngroupedDiscSet {
+  /** The playlist the set would have had, e.g. `ROMS/psx/Final Fantasy VII.m3u`. */
+  readonly path: string;
+  readonly reason: MuosUngroupedReason;
+  /** The ROMs left where they are. */
+  readonly sources: readonly string[];
+}
+
+/**
+ * - `existing-playlist`: the library has its own `.m3u` for this title, which
+ *   names the discs where they are — moving them would break it.
+ * - `ambiguous-discs`: two discs claim one place (two formats, or two releases
+ *   whose tags do not tell them apart), so no order is right.
+ * - `illegal-name`: the playlist's own name is one the card cannot store (§18.7).
+ * - `collision`: something else already claims the playlist's path (see `collisions`).
+ */
+export type MuosUngroupedReason =
+  'existing-playlist' | 'ambiguous-discs' | 'illegal-name' | 'collision';
+
 export interface MuosCollectionInfo {
   readonly name: string;
   readonly mount: string;
@@ -211,6 +235,8 @@ export interface MuosPreflight {
   readonly skippedVideos: number;
   /** ROM basenames skipped for holding a FAT32-illegal character (§18.7). */
   readonly illegalNames: readonly string[];
+  /** Multi-disc sets the `.m3u` option left as separate discs, and why (§22.10). */
+  readonly ungroupedDiscSets: readonly MuosUngroupedDiscSet[];
   /** Present when the favourites collection is on — its mount and a sample path (§18.5). */
   readonly collection?: MuosCollectionInfo;
   /** `name/folder.json` only shows with the device's *Friendly Folder Names* on (§18.4). */
@@ -242,6 +268,30 @@ interface FolderGroup {
   readonly systemEntry?: SystemEntry;
   readonly esdeKeys: string[];
   readonly games: IndexedGame[];
+}
+
+/** A ROM offered to the multi-disc grouping, carried back out with its group. */
+interface DiscGame {
+  readonly basename: string;
+  readonly fileName: string;
+  readonly game: IndexedGame;
+}
+
+/**
+ * One entry the device lists — a game on its own, or (§22.10) a multi-disc set
+ * whose entry is its `.m3u`. Every side file is keyed to an entry, never to a
+ * file: the playlist is what the user sees, so it is what gets the art, the
+ * description, the name and the collection slot, once.
+ */
+interface MuosEntry {
+  /** The basename muOS joins on: the ROM's, or the playlist's. */
+  readonly basename: string;
+  /** The file the device lists, under `ROMS/<folder>/`. */
+  readonly fileName: string;
+  /** The games behind it, the one whose data wins first; a set's discs before their tracks. */
+  readonly members: readonly IndexedGame[];
+  /** Set for a multi-disc set. */
+  readonly discGroup?: DiscGroup<DiscGame>;
 }
 
 export function planMuosExport(
@@ -293,7 +343,10 @@ export function planMuosExport(
   // Keyed by the lower-cased destination (FAT32 is case-insensitive), but the
   // original-case path is kept for the report so it reads like the file it names.
   const collisions = new Map<string, { path: string; sources: Set<string> }>();
-  const claimed = new Map<string, string>(); // lower-cased dest path → first source
+  // lower-cased dest path → who claimed it, and what it holds
+  const claimed = new Map<string, { source: string; identity: string }>();
+  const ungroupedDiscSets: MuosUngroupedDiscSet[] = [];
+  let placedGames = 0;
 
   // Description/name/collection accumulators, grouped by catalogue and folder so
   // merged systems share one catalogue and one `name/<folder>.json` (§18.4).
@@ -302,73 +355,113 @@ export function planMuosExport(
   let favouriteCount = 0;
   let collectionSample: string | undefined;
 
-  /** Claims a destination; records a collision and returns false if already taken. */
-  const claim = (destination: string, source: string): boolean => {
+  /**
+   * Claims a destination. A second claim with the same `identity` — the same
+   * source file, or the same text — is a `duplicate`: one write serves both, so
+   * it is no collision (a `Game.cue` and `Game.bin` share their cover). Anything
+   * else already there is a `collision`, recorded for the preflight.
+   */
+  const claim = (
+    destination: string,
+    source: string,
+    identity: string = source,
+  ): 'claimed' | 'duplicate' | 'collision' => {
     const key = destination.toLowerCase();
     const existing = claimed.get(key);
     if (existing !== undefined) {
+      if (existing.identity === identity) {
+        return 'duplicate';
+      }
       const entry = collisions.get(key) ?? {
         path: destination,
-        sources: new Set<string>([existing]),
+        sources: new Set<string>([existing.source]),
       };
       entry.sources.add(source);
       collisions.set(key, entry);
-      return false;
+      return 'collision';
     }
-    claimed.set(key, source);
-    return true;
+    claimed.set(key, { source, identity });
+    return 'claimed';
   };
 
   for (const folderKey of [...groups.keys()]) {
     const group = groups.get(folderKey)!;
     const { resolved } = group;
     const catalogue = resolved.system?.catalogue || undefined;
+    const romFolder = posix(MUOS_ROMS_DIRECTORY, resolved.folder);
 
-    // §22.10 (task 26.2): which games in this folder are discs of one game.
-    // `discOf` maps a basename to the playlist it belongs to; a game in no group
-    // — which is every game unless the option is on — is untouched.
-    const discGroups =
-      options.multiDiscPlaylists === true
-        ? groupDiscs(
-            group.games.map((game) => ({
-              basename: game.basename,
-              fileName: fileNameOf(game.romPath),
-            })),
-          )
-        : [];
-    const discOf = new Map<string, DiscGroup>();
-    for (const discGroup of discGroups) {
-      for (const disc of discGroup.discs) {
-        discOf.set(disc.basename.toLowerCase(), discGroup);
-      }
-    }
-    const playlistWritten = new Set<string>();
-
+    // A FAT32-illegal name would be rejected by the card mid-copy, so skip the
+    // whole game here rather than write a file that cannot land (§18.7).
+    const exportable: IndexedGame[] = [];
     for (const game of group.games) {
       const romFileName = fileNameOf(game.romPath);
-      // A FAT32-illegal name would be rejected by the card mid-copy, so skip the
-      // whole game here rather than write a file that cannot land (§18.7).
       if (FAT32_ILLEGAL.test(game.basename) || FAT32_ILLEGAL.test(romFileName)) {
         illegalNames.push(romFileName);
-        continue;
+      } else {
+        exportable.push(game);
       }
+    }
 
-      // §22.10: a disc lands inside the folder muOS does not browse, and the
-      // `.m3u` beside it becomes the single entry the device shows.
-      const discGroup = discOf.get(game.basename.toLowerCase());
-      const romDestination =
-        discGroup === undefined
-          ? posix(MUOS_ROMS_DIRECTORY, resolved.folder, romFileName)
-          : posix(MUOS_ROMS_DIRECTORY, resolved.folder, MUOS_DISC_DIRECTORY, romFileName);
-      if (discGroup !== undefined && !playlistWritten.has(discGroup.basename.toLowerCase())) {
-        playlistWritten.add(discGroup.basename.toLowerCase());
-        documents.push({
-          kind: 'static',
-          path: posix(MUOS_ROMS_DIRECTORY, resolved.folder, discGroup.playlistFileName),
-          content: discGroup.playlist,
+    // §22.10 (task 26.2): which games in this folder are discs of one game, and
+    // so land inside the folder muOS does not browse, with the `.m3u` beside it
+    // as the single entry the device shows. A game in no group — which is every
+    // game unless the option is on — is untouched.
+    const discOf = new Map<IndexedGame, DiscGroup<DiscGame>>();
+    if (options.multiDiscPlaylists === true) {
+      const discPlan = planDiscGroups(
+        exportable.map((game) => ({
+          basename: game.basename,
+          fileName: fileNameOf(game.romPath),
+          game,
+        })),
+      );
+      for (const set of discPlan.ungrouped) {
+        ungroupedDiscSets.push({
+          path: posix(romFolder, set.playlistFileName),
+          reason: 'ambiguous-discs',
+          sources: set.files.map((disc) => disc.game.romPath),
         });
       }
-      if (claim(romDestination, game.romPath)) {
+      const userPlaylists = playlistTitlesIn(index, group.esdeKeys);
+      for (const discGroup of discPlan.groups) {
+        const path = posix(romFolder, discGroup.playlistFileName);
+        // In this order, so a path is only ever claimed for a set that will be
+        // written. The user's own `.m3u` names the discs where they are, and
+        // moving them would break it: the library's choice wins over the option.
+        let reason: MuosUngroupedReason | undefined;
+        if (userPlaylists.has(discGroup.title.toLowerCase())) {
+          reason = 'existing-playlist';
+        } else if (FAT32_ILLEGAL.test(discGroup.basename)) {
+          reason = 'illegal-name';
+        } else if (claim(path, `${discGroup.discs[0]!.game.romPath}#m3u`) !== 'claimed') {
+          reason = 'collision';
+        }
+        if (reason !== undefined) {
+          ungroupedDiscSets.push({
+            path,
+            reason,
+            sources: discGroup.files.map((disc) => disc.game.romPath),
+          });
+          continue;
+        }
+        documents.push({ kind: 'static', path, content: discGroup.playlist });
+        for (const disc of discGroup.files) {
+          discOf.set(disc.game, discGroup);
+        }
+      }
+    }
+
+    // Every ROM first, so the side files below only ever describe a game that
+    // is on the card. A ROM that lost its destination (a merge, §18.2) is a
+    // reported collision and gets no name, art, text or collection entry: they
+    // would be keyed to the winner's file and describe the wrong game.
+    const placed = new Set<IndexedGame>();
+    for (const game of exportable) {
+      const romFileName = fileNameOf(game.romPath);
+      const romDestination = discOf.has(game)
+        ? posix(romFolder, MUOS_DISC_DIRECTORY, romFileName)
+        : posix(romFolder, romFileName);
+      if (claim(romDestination, game.romPath) === 'claimed') {
         files.push({
           from: game.romPath,
           path: romDestination,
@@ -377,32 +470,35 @@ export function planMuosExport(
           bytes: game.romSize,
         });
         romBytes += game.romSize;
+        placed.add(game);
+        placedGames++;
       }
+    }
 
-      // Artwork — each set from its own fallback chain, renamed to the ROM's
-      // exact basename (§18.1), and only when the system has a catalogue.
+    for (const entry of entriesOf(exportable, placed, discOf)) {
+      // Artwork — each set from its own fallback chain, renamed to the entry's
+      // exact basename (§18.1), and only when the system has a catalogue. For a
+      // multi-disc set that is the playlist's basename, not disc 1's (§22.10).
       if (catalogue !== undefined) {
         let hasBox = false;
         for (const set of artwork) {
-          const source = pickArtwork(game, set);
-          if (source === undefined) {
+          const picked = pickEntryArtwork(entry, set);
+          if (picked === undefined) {
             continue;
           }
+          const { game, source, type } = picked;
           if (set === 'video' && extensionOf(source) !== '.mp4') {
             skippedVideos++;
             continue;
           }
-          // §22.10: the entry the device shows is the `.m3u`, so its artwork
-          // must be named for the playlist, not for disc 1 (§18.1's exact-case
-          // rename applies to it exactly as it did to the ROM).
-          const artBasename = discGroup?.basename ?? game.basename;
           const destination = posix(
             MUOS_CATALOGUE_DIRECTORY,
             catalogue,
             set,
-            `${artBasename}${extensionOf(source)}`,
+            `${entry.basename}${extensionOf(source)}`,
           );
-          if (claim(destination, source)) {
+          const outcome = claim(destination, source);
+          if (outcome === 'claimed') {
             // §22.9: a ceiling, not a size — the executor decodes the image and
             // leaves anything already smaller exactly as it is.
             const maxEdge =
@@ -414,12 +510,12 @@ export function planMuosExport(
               path: destination,
               role: 'media',
               system: game.system,
-              mediaType: sourceTypeFor(game, source),
+              mediaType: type,
               ...(maxEdge === undefined || maxEdge <= 0 ? {} : { maxEdge }),
             });
-            if (set === 'box') {
-              hasBox = true;
-            }
+          }
+          if (set === 'box' && outcome !== 'collision') {
+            hasBox = true;
           }
         }
         if (artwork.has('box') && !hasBox) {
@@ -427,51 +523,49 @@ export function planMuosExport(
         }
 
         // Description → catalogue/<Catalogue>/text/<basename>.txt (§18.4).
-        if (withDescriptions && game.metadata.desc) {
+        const described = entry.members.find((member) => member.metadata.desc);
+        const desc = described?.metadata.desc;
+        if (withDescriptions && described !== undefined && desc) {
           const destination = posix(
             MUOS_CATALOGUE_DIRECTORY,
             catalogue,
             'text',
-            `${game.basename}.txt`,
+            `${entry.basename}.txt`,
           );
-          if (claim(destination, `${game.romPath}#desc`)) {
-            documents.push({ kind: 'static', path: destination, content: game.metadata.desc });
+          if (claim(destination, `${described.romPath}#desc`, `desc:${desc}`) === 'claimed') {
+            documents.push({ kind: 'static', path: destination, content: desc });
           }
         }
       }
 
       // Display name → name/<folder>.json, keyed by lowercased basename, written
       // only when it differs from the filename so the file stays honest (§18.4).
-      if (withDisplayNames) {
-        const displayName = game.metadata.name?.trim();
-        if (displayName && displayName !== game.basename) {
-          const map = nameByFolder.get(resolved.folder) ?? {};
-          map[game.basename.toLowerCase()] = displayName;
-          nameByFolder.set(resolved.folder, map);
-        }
+      const displayName = displayNameOf(entry);
+      if (withDisplayNames && displayName !== undefined && displayName !== entry.basename) {
+        const map = nameByFolder.get(resolved.folder) ?? {};
+        map[entry.basename.toLowerCase()] = displayName;
+        nameByFolder.set(resolved.folder, map);
       }
 
-      // Favourites collection (§18.5) — one .cfg per flagged game, its name hashed
-      // from the absolute on-device path so a device-side re-add dedupes. A
-      // custom collection (§22.7, task 25.3) is the same document under its own
-      // name, which is the whole reason it can export natively here.
+      // Favourites collection (§18.5) — one .cfg per flagged entry, its name
+      // hashed from the absolute on-device path so a device-side re-add dedupes.
+      // A custom collection (§22.7, task 25.3) is the same document under its
+      // own name, which is the whole reason it can export natively here. For a
+      // multi-disc set the path is the `.m3u`'s — disc 1 lives in the folder
+      // muOS does not browse, so a `.cfg` naming it could not be launched — and
+      // the set is one favourite if any of its discs is.
       const custom =
-        options.customCollections === true ? normaliseCollections(game.metadata.collections) : [];
-      const isFavourite = withFavourites && game.metadata.favorite === true;
+        options.customCollections === true
+          ? normaliseCollections(
+              entry.members.flatMap((member) => member.metadata.collections ?? []),
+            )
+          : [];
+      const isFavourite =
+        withFavourites && entry.members.some((member) => member.metadata.favorite === true);
       if (isFavourite || custom.length > 0) {
-        // §22.10, the same rule the artwork above follows: the entry the device
-        // shows for a multi-disc game is the `.m3u`, not disc 1 — which lives in
-        // the folder muOS deliberately does not browse. Pointing a collection at
-        // `<folder>/<disc 1>.cue` named a path that exists nowhere on the card,
-        // so a multi-disc game added to a collection could not be launched from
-        // it at all. The entry, its hash and its name all follow the playlist.
-        const entryFileName = discGroup?.playlistFileName ?? romFileName;
-        const entryBasename = discGroup?.basename ?? game.basename;
-        const onDevicePath = `${mount}/${MUOS_ROMS_DIRECTORY}/${resolved.folder}/${entryFileName}`;
+        const onDevicePath = `${mount}/${MUOS_ROMS_DIRECTORY}/${resolved.folder}/${entry.fileName}`;
         const hash = fnv1a32Hex(onDevicePath);
-        const displayName =
-          discGroup === undefined ? game.metadata.name?.trim() || game.basename : entryBasename;
-        const content = `${onDevicePath}\n${resolved.folder}\n${displayName}`;
+        const content = `${onDevicePath}\n${resolved.folder}\n${displayName ?? entry.basename}`;
         // A collection name becomes a folder on the card, so it is sanitised the
         // way §18.7 sanitises every muOS path.
         const names = [
@@ -482,12 +576,10 @@ export function planMuosExport(
           const entryPath = posix(
             MUOS_COLLECTION_DIRECTORY,
             collection,
-            `${entryBasename}-${hash}.cfg`,
+            `${entry.basename}-${hash}.cfg`,
           );
-          // Three discs of one game are one entry, not three: they now resolve
-          // to the same playlist, so they would otherwise write the same file
-          // three times over.
-          if (!collectionEntries.some((entry) => entry.path === entryPath)) {
+          // Two names that sanitise alike are one folder, so one entry.
+          if (!collectionEntries.some((existing) => existing.path === entryPath)) {
             collectionEntries.push({ path: entryPath, content });
           }
         }
@@ -556,6 +648,7 @@ export function planMuosExport(
     gamesWithoutBox,
     skippedVideos,
     illegalNames,
+    ungroupedDiscSets,
     withDisplayNames,
     collection: withFavourites
       ? { name: FAVOURITES_COLLECTION, mount, games: favouriteCount, samplePath: collectionSample }
@@ -564,7 +657,9 @@ export function planMuosExport(
 
   return {
     format: 'muos',
-    games: games.length - illegalNames.length,
+    // The games actually placed: an illegal name is skipped (§18.7) and a ROM
+    // that lost its destination to another is a collision, not an export.
+    games: placedGames,
     systems: orderedEsdeKeys,
     files,
     documents,
@@ -576,25 +671,98 @@ export function planMuosExport(
 
 // --- Helpers -----------------------------------------------------------------
 
-/** The first present source in an artwork set's fallback chain (§18.3). */
-function pickArtwork(game: IndexedGame, set: MuosArtwork): string | undefined {
+/**
+ * The entries a folder's placed games make, in the games' order: each game on
+ * its own, except a multi-disc set's files, which are one entry — the `.m3u` —
+ * where its first file stood.
+ */
+function entriesOf(
+  games: readonly IndexedGame[],
+  placed: ReadonlySet<IndexedGame>,
+  discOf: ReadonlyMap<IndexedGame, DiscGroup<DiscGame>>,
+): MuosEntry[] {
+  const entries: MuosEntry[] = [];
+  const seen = new Set<DiscGroup<DiscGame>>();
+  for (const game of games) {
+    if (!placed.has(game)) {
+      continue;
+    }
+    const discGroup = discOf.get(game);
+    if (discGroup === undefined) {
+      entries.push({
+        basename: game.basename,
+        fileName: fileNameOf(game.romPath),
+        members: [game],
+      });
+    } else if (!seen.has(discGroup)) {
+      seen.add(discGroup);
+      const discs = discGroup.discs.map((disc) => disc.game);
+      const tracks = discGroup.files
+        .map((file) => file.game)
+        .filter((member) => !discs.includes(member));
+      entries.push({
+        basename: discGroup.basename,
+        fileName: discGroup.playlistFileName,
+        members: [...discs, ...tracks].filter((member) => placed.has(member)),
+        discGroup,
+      });
+    }
+  }
+  return entries;
+}
+
+/**
+ * The first present source in an artwork set's fallback chain (§18.3). For a
+ * multi-disc set the chain is walked across every disc before falling back, so
+ * disc 2's cover beats disc 1's title screen.
+ */
+function pickEntryArtwork(
+  entry: MuosEntry,
+  set: MuosArtwork,
+): { game: IndexedGame; source: string; type: MediaType } | undefined {
   for (const type of ARTWORK_CHAINS[set]) {
-    const source = game.media[type];
-    if (source !== undefined) {
-      return source;
+    for (const game of entry.members) {
+      const source = game.media[type];
+      if (source !== undefined) {
+        return { game, source, type };
+      }
     }
   }
   return undefined;
 }
 
-/** Which media type a chosen source path belongs to, for the plan's record. */
-function sourceTypeFor(game: IndexedGame, source: string): MediaType | undefined {
-  for (const [type, path] of Object.entries(game.media)) {
-    if (path === source) {
-      return type as MediaType;
+/**
+ * The name the device shows for an entry (§18.4), or `undefined` when the
+ * gamelist has none. A multi-disc set takes its first named disc's, with the
+ * disc marker taken out — the entry is the whole game, not disc 1.
+ */
+function displayNameOf(entry: MuosEntry): string | undefined {
+  for (const game of entry.members) {
+    const name = game.metadata.name?.trim();
+    if (name) {
+      const shown = entry.discGroup === undefined ? name : withoutDiscMarkers(name);
+      return shown === '' ? undefined : shown;
     }
   }
   return undefined;
+}
+
+/**
+ * The titles the library's own `.m3u` files already gather in a folder's
+ * systems (§22.10). The whole library's, not just the scope's: a playlist left
+ * out of this export may be on the card from the last one, naming discs a
+ * regrouping would move.
+ */
+function playlistTitlesIn(index: LibraryIndex, systems: readonly string[]): Set<string> {
+  const titles = new Set<string>();
+  for (const system of systems) {
+    for (const game of index.games[system] ?? []) {
+      if (extensionOf(game.romPath) === '.m3u') {
+        titles.add(titleOf(game.basename).toLowerCase());
+      }
+    }
+  }
+  return titles;
 }
 
 /** The readable folder label: the system's full name, else the muOS name, else the folder. */
@@ -609,6 +777,7 @@ interface PreflightInputs {
   readonly gamesWithoutBox: number;
   readonly skippedVideos: number;
   readonly illegalNames: readonly string[];
+  readonly ungroupedDiscSets: readonly MuosUngroupedDiscSet[];
   readonly withDisplayNames: boolean;
   readonly collection?: MuosCollectionInfo;
 }
@@ -654,6 +823,7 @@ function buildPreflight(
     gamesWithoutBox: inputs.gamesWithoutBox,
     skippedVideos: inputs.skippedVideos,
     illegalNames: [...inputs.illegalNames],
+    ungroupedDiscSets: [...inputs.ungroupedDiscSets],
     collection: inputs.collection,
     friendlyFolderNames: inputs.withDisplayNames,
   };
