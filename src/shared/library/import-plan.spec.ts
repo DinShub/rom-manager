@@ -205,6 +205,107 @@ describe('planImport — archives (tasks 14.3–14.4)', () => {
     expect(plan.items[0]?.files).toHaveLength(3);
   });
 
+  describe('members nothing recognises (review M10, warn never filter)', () => {
+    it('keeps a TOSEC GDI’s numbered tracks, unknown extensions and all, with the sheet', () => {
+      const src = archive('Shenmue.zip', [
+        entry('Shenmue (1999)(Sega)(US)[!].gdi', 100),
+        entry('track01.bin', 1000),
+        entry('track02.raw', 2000),
+        entry('track03.bin', 3000),
+      ]);
+      const plan = planImport({
+        index: makeIndex([{ key: 'dreamcast', extensions: ['.gdi', '.cdi', '.chd'] }]),
+        sources: [src],
+        overrides: [{ path: src.path, system: 'dreamcast' }],
+      });
+
+      expect(plan.items).toHaveLength(1);
+      expect(plan.items[0]?.status).toBe('ready');
+      expect(plan.items[0]?.files.map((file) => file.destFileName)).toEqual([
+        'Shenmue (1999)(Sega)(US)[!].gdi',
+        'track01.bin',
+        'track02.raw',
+        'track03.bin',
+      ]);
+    });
+
+    it('keeps every non-junk member of a lone sheet’s directory with the set', () => {
+      const src = archive('Game.7z', [
+        entry('Game.cue', 100),
+        entry('Game.img', 1000),
+        entry('Game.sbi', 10),
+        entry('readme.txt', 5),
+      ]);
+      const plan = planImport({ index: makeIndex([]), sources: [src] });
+
+      expect(plan.items).toHaveLength(1);
+      expect(plan.items[0]?.files.map((file) => file.destFileName)).toEqual([
+        'Game.cue',
+        'Game.img',
+        'Game.sbi',
+      ]);
+    });
+
+    it('does not pull another system’s ROM into a lone sheet’s set', () => {
+      const src = archive('Pack.7z', [
+        entry('Game.cue', 100),
+        entry('Game.bin', 1000),
+        entry('Mario (USA).gba', 2048),
+      ]);
+      const plan = planImport({ index: makeIndex([]), sources: [src] });
+
+      expect(plan.items.map((item) => item.files.map((file) => file.destFileName))).toEqual([
+        ['Game.cue', 'Game.bin'],
+        ['Mario (USA).gba'],
+      ]);
+    });
+
+    it('surfaces an unrecognised member no set claims instead of dropping it', () => {
+      const src = archive('Pack.zip', [
+        entry('Mario (USA).gba', 2048, '22222222'),
+        entry('Mario (USA).sav0', 64),
+      ]);
+      const plan = planImport({
+        index: makeIndex([{ key: 'gba', extensions: ['.gba'] }]),
+        sources: [src],
+      });
+
+      expect(plan.items.map((item) => [item.destFileName, item.status])).toEqual([
+        ['Mario (USA).gba', 'ready'],
+        ['Mario (USA).sav0', 'unsupported'],
+      ]);
+      expect(plan.items[1]?.detail).toContain('Mario (USA).sav0');
+      expect(plan.summary.unsupported).toBe(1);
+    });
+
+    it('groups a loose TOSEC GDI with its numbered tracks too', () => {
+      const plan = planImport({
+        index: makeIndex([]),
+        sources: [
+          bareFile('Shenmue.gdi', 100),
+          bareFile('track01.bin', 1000),
+          bareFile('track02.raw', 2000),
+        ],
+      });
+
+      expect(plan.items).toHaveLength(1);
+      expect(plan.items[0]?.files.map((file) => file.destFileName)).toEqual([
+        'Shenmue.gdi',
+        'track01.bin',
+        'track02.raw',
+      ]);
+    });
+
+    it('still leaves loose files of other games alone beside a single `.cue`', () => {
+      const plan = planImport({
+        index: makeIndex([]),
+        sources: [bareFile('Castlevania (USA).cue', 100), bareFile('Metroid (USA).gba', 500)],
+      });
+
+      expect(plan.items).toHaveLength(2);
+    });
+  });
+
   it('splits a multi-ROM pack into one game per ROM, each resolving itself', () => {
     const src = archive('Pack.7z', [
       entry('Sonic (USA).gen', 1024, '11111111'),

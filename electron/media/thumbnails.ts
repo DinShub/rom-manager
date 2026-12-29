@@ -2,7 +2,14 @@ import { nativeImage } from 'electron';
 import { readFile, readdir, rm, stat, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
 
+import type { IpcError } from '../../src/shared/ipc/errors';
 import { pathKey } from '../../src/shared/library/paths';
+import {
+  THUMBNAIL_FOLDER_MARKER,
+  THUMBNAIL_FOLDER_MARKER_TEXT,
+  isThumbnailEntryName,
+  thumbnailFolderOwnership,
+} from '../../src/shared/media/thumbnail-folder';
 import { writeFileAtomic } from '../fs-atomic';
 import type { Logger } from '../logger';
 
@@ -106,6 +113,11 @@ export class ThumbnailCache {
   /** Generations running right now, and the calls waiting for a slot. */
   #encoding = 0;
   readonly #waiting: (() => void)[] = [];
+  /**
+   * Whether the current folder is the cache's own to write into — settled once
+   * per folder, on the first write, by `#claim`. See `thumbnail-folder.ts`.
+   */
+  #owned: Promise<boolean> | undefined;
 
   constructor(baseDir: string, logger: Logger, maxBytes = DEFAULT_MAX_CACHE_BYTES) {
     this.#directory = path.join(baseDir, THUMBNAIL_DIRECTORY_NAME);
@@ -119,10 +131,11 @@ export class ThumbnailCache {
 
   /**
    * Points the cache at a different base folder (task 10.1). Always a
-   * `thumbnails` subfolder of whatever is chosen, so {@link clear} can wipe it
-   * whole without ever touching a sibling the user also keeps there. In-flight
-   * work keyed to the old folder is dropped — its answers would be written where
-   * nothing now reads them.
+   * `thumbnails` subfolder of whatever is chosen, so {@link clear} never touches
+   * a sibling the user also keeps there — and that subfolder is only cleared,
+   * trimmed or written to when it is marked as the cache's own (see
+   * `thumbnail-folder.ts`). In-flight work keyed to the old folder is dropped —
+   * its answers would be written where nothing now reads them.
    */
   setBaseDir(baseDir: string): void {
     const next = path.join(baseDir, THUMBNAIL_DIRECTORY_NAME);
@@ -132,27 +145,98 @@ export class ThumbnailCache {
     this.#directory = next;
     this.#inFlight.clear();
     this.#totalBytes = undefined; // a different folder, a different total
+    this.#owned = undefined; // and a different owner, possibly
   }
 
   /**
    * Empties the cache (task 10.1). Every entry is derived from a source file and
    * rebuilt on the next miss, so this only ever costs a little re-decoding — the
    * escape hatch for a cache that has grown large or gone stale on odd files.
+   *
+   * Refused, with the reason, when the folder is not the cache's: it used to
+   * delete `<chosen folder>/thumbnails` whole, whoever had made it.
    */
   async clear(): Promise<number> {
-    let count: number;
+    let names: string[];
     try {
-      count = (await readdir(this.#directory)).length;
+      names = await readdir(this.#directory);
     } catch {
       return 0; // Never written to yet — nothing to clear.
     }
+    if (thumbnailFolderOwnership(names) === 'foreign') {
+      this.#logger.warn('Refused to clear a thumbnail folder the app did not create', {
+        directory: this.#directory,
+      });
+      const refusal: IpcError = {
+        code: 'invalid-request',
+        message: `${this.#directory} holds files ROM Manager did not create, so it was left alone. Choose a different thumbnail cache folder in Settings.`,
+      };
+      throw refusal;
+    }
     // One recursive remove rather than a concurrent unlink per file: a cache for
-    // a large library can hold tens of thousands, and the next miss recreates the
-    // folder (`writeFileAtomic` makes it), so removing it whole is safe.
+    // a large library can hold tens of thousands, and the next miss recreates
+    // and re-marks the folder (`#claim`), so removing it whole is safe — it holds
+    // nothing but the cache's own files.
     await rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
     this.#inFlight.clear();
     this.#totalBytes = 0;
-    return count;
+    this.#owned = undefined;
+    return names.filter(isThumbnailEntryName).length;
+  }
+
+  /**
+   * Whether the cache may write into its folder, deciding — and marking — once.
+   *
+   * A missing or empty folder is created and marked, and so is an unmarked one
+   * that holds nothing but cache entries (a cache from before the marker). Any
+   * other folder is somebody else's: nothing is written there, so nothing of
+   * the cache's is there for a sweep to trim, and thumbnails are served from
+   * memory without being kept.
+   */
+  #claim(): Promise<boolean> {
+    if (this.#owned === undefined) {
+      const pending: Promise<boolean> = this.#decideOwnership(this.#directory).then((verdict) => {
+        // A failure to look or to mark may be passing; the next write asks
+        // again — unless the folder has changed since, and so has the question.
+        if (verdict === 'retry' && this.#owned === pending) {
+          this.#owned = undefined;
+        }
+        return verdict === 'ours';
+      });
+      this.#owned = pending;
+    }
+    return this.#owned;
+  }
+
+  async #decideOwnership(directory: string): Promise<'ours' | 'foreign' | 'retry'> {
+    let names: string[];
+    try {
+      names = await readdir(directory);
+    } catch (cause) {
+      if ((cause as { code?: string } | null)?.code !== 'ENOENT') {
+        return 'retry';
+      }
+      names = [];
+    }
+    const ownership = thumbnailFolderOwnership(names);
+    if (ownership === 'foreign') {
+      this.#logger.warn('The thumbnail folder holds files the app did not create; not caching', {
+        directory,
+      });
+      return 'foreign';
+    }
+    if (ownership !== 'ours') {
+      try {
+        await writeFileAtomic(
+          path.join(directory, THUMBNAIL_FOLDER_MARKER),
+          THUMBNAIL_FOLDER_MARKER_TEXT,
+        );
+      } catch (cause) {
+        this.#logger.debug('Could not mark the thumbnail folder', { cause: String(cause) });
+        return 'retry';
+      }
+    }
+    return 'ours';
   }
 
   /**
@@ -214,10 +298,14 @@ export class ThumbnailCache {
         return undefined;
       }
 
-      // Atomic, so a crash mid-write cannot leave a truncated image that would
-      // be served as a broken tile for the rest of the file's life.
-      await writeFileAtomic(cachePath, Buffer.from(bytes));
-      this.#account(bytes.length);
+      // Only into a folder that is the cache's own; otherwise the tile is still
+      // served, just not kept.
+      if (await this.#claim()) {
+        // Atomic, so a crash mid-write cannot leave a truncated image that would
+        // be served as a broken tile for the rest of the file's life.
+        await writeFileAtomic(cachePath, Buffer.from(bytes));
+        this.#account(bytes.length);
+      }
       return { bytes: Buffer.from(bytes), contentType };
     } catch (cause) {
       this.#logger.debug('Could not build a thumbnail', { filePath, cause: String(cause) });
@@ -377,7 +465,10 @@ export class ThumbnailCache {
     }
   }
 
-  /** Every cache file with its size and last-used time. */
+  /**
+   * Every cache file with its size and last-used time — cache entries only, so
+   * neither the marker nor anything else in the folder is ever trimmed.
+   */
   async #listEntries(): Promise<{ path: string; bytes: number; usedAt: number }[]> {
     let names: string[];
     try {
@@ -386,7 +477,7 @@ export class ThumbnailCache {
       return []; // never written to
     }
     const entries: { path: string; bytes: number; usedAt: number }[] = [];
-    for (const name of names) {
+    for (const name of names.filter(isThumbnailEntryName)) {
       const filePath = path.join(this.#directory, name);
       try {
         const stats = await stat(filePath);

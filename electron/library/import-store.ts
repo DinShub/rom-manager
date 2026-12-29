@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryDiff } from '../../src/shared/library/diff';
-import { runFileTransaction } from '../../src/shared/library/file-transaction';
+import { placeStagedFiles, runFileTransaction } from '../../src/shared/library/file-transaction';
 import { isDirectoryLike, isFileLike } from '../../src/shared/library/fs';
 import type { LibraryMutateFs } from '../../src/shared/library/fs';
 import {
@@ -23,7 +23,9 @@ import type { GamelistLocation, LibraryLayout } from '../../src/shared/library/l
 import type { IndexPatch, IndexedGame } from '../../src/shared/library/library-index';
 import type { SystemEntry } from '../../src/shared/library/model';
 import { extensionOf, fileNameOf, pathKey, stemOf } from '../../src/shared/library/paths';
-import { describeSystem } from '../../src/shared/library/system-table';
+import { readGameSurroundings } from '../../src/shared/library/scanner';
+import { deriveScrapeState } from '../../src/shared/library/scrape-state';
+import { NON_ROM_FILE_NAMES, describeSystem } from '../../src/shared/library/system-table';
 import { isSyncArtefact } from '../../src/shared/sync/sync-artefacts';
 import { listArchive } from '../archive/archive-reader';
 import { extractArchive } from '../archive/seven-zip';
@@ -186,9 +188,18 @@ export class ImportStore {
           if (placed === 'skipped') {
             skippedCollision++;
           } else {
+            // The art and `<game>` the game just claimed (H1) were orphans a
+            // moment ago; the list says so no longer, as a scan's would not.
+            const claimed = (entry: { system: string; basename: string }): boolean =>
+              entry.system.toLowerCase() === placed.system.toLowerCase() &&
+              entry.basename.toLowerCase() === placed.game.basename.toLowerCase();
             const patch: IndexPatch = {
               upsertGames: [placed.game],
               ...(placed.systemEntry === undefined ? {} : { upsertSystems: [placed.systemEntry] }),
+              removeOrphanMedia: index.orphans.media.filter(claimed).map((entry) => entry.path),
+              removeOrphanGamelistEntries: index.orphans.gamelistEntries
+                .filter(claimed)
+                .map((entry) => ({ system: entry.system, basename: entry.basename })),
             };
             if (placed.systemEntry !== undefined) {
               upsertedSystems.add(placed.system.toLowerCase());
@@ -293,21 +304,37 @@ export class ImportStore {
       });
     } else {
       // Bare file or archive-native verbatim: copy, so the source is untouched
-      // (§8.5.4). Roll back the copies already done if a later one fails.
-      const copied: string[] = [];
-      try {
-        for (const file of item.files) {
-          const dest = this.#fs.join(systemRomDir, file.destFileName);
-          await copyFileAtomic(file.sourcePath ?? '', dest);
-          copied.push(dest);
-        }
-      } catch (cause) {
-        await Promise.all(copied.map((dest) => this.#fs.deleteFile(dest).catch(() => undefined)));
-        throw cause;
-      }
+      // (§8.5.4). Each copy is staged beside its destination and moved into
+      // place transactionally (M9): a failure part-way through an Overwrite
+      // puts back the files the earlier copies replaced. Deleting the copies,
+      // as this used to, deleted the only originals along with them.
+      await placeStagedFiles(
+        this.#fs,
+        item.files.map((file) => ({
+          to: this.#fs.join(systemRomDir, file.destFileName),
+          stage: (temporary: string) => copyFileAtomic(file.sourcePath ?? '', temporary),
+        })),
+      );
     }
 
     const placed = await this.#fs.stat(primaryDest);
+    // H1: a `<game>` and art may already exist for this name — a re-import, an
+    // Overwrite. They are read as a scan would read them; an empty entry in the
+    // index would be written back over the real one by the next launch or edit.
+    const onDisk = await this.#fs.readDirectory(systemRomDir);
+    const surroundings = await readGameSurroundings(
+      this.#fs,
+      layout,
+      system,
+      primary.destFileName,
+      onDisk
+        .filter(
+          (entry) => isFileLike(entry.kind) && !NON_ROM_FILE_NAMES.has(entry.name.toLowerCase()),
+        )
+        .map((entry) => entry.name),
+      location,
+    );
+    const metadata = surroundings.metadata ?? {};
     const game: IndexedGame = {
       system,
       basename: stemOf(primary.destFileName),
@@ -315,11 +342,12 @@ export class ImportStore {
       extension: extensionOf(primary.destFileName),
       romSize: placed?.size ?? primary.size ?? 0,
       romMtimeMs: placed?.mtimeMs ?? 0,
-      media: {},
-      mediaMtimeMs: {},
-      metadata: {},
-      // An import adds an unscraped game; metadata and art come later (§8.5).
-      scrapeState: 'unscraped',
+      media: surroundings.media,
+      mediaMtimeMs: surroundings.mediaMtimeMs,
+      metadata,
+      // A new name is an unscraped game, its metadata and art to come (§8.5);
+      // one that already had either is whatever they make it.
+      scrapeState: deriveScrapeState(metadata, surroundings.media),
       // An extracted ROM's CRC is known from the archive's directory, so store it
       // — a bare file's is left for the first scrape to compute lazily (§7.9).
       ...(item.kind === 'extract' && primary.crc32 !== undefined

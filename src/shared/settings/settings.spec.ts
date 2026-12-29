@@ -13,6 +13,7 @@ import {
   rememberRoot,
   setGamelistLocation,
   settingsRecoveryMessage,
+  unusablePrimaryName,
 } from './settings';
 import type { SettingsSource } from './settings';
 
@@ -393,5 +394,43 @@ describe('recoverSettings', () => {
     expect(recovery.source).toBe('file');
     expect(recovery.settings.watchLibrary).toBe(false);
     expect(recovery.settings.libraryRoot).toBeUndefined();
+  });
+});
+
+describe('unusablePrimaryName', () => {
+  const now = new Date('2026-12-03T20:15:30.123Z');
+  const OLDER = JSON.stringify({ libraryRoot: 'D:\\Older' });
+
+  it('keeps a file that would not read, rather than saving over it', () => {
+    // A transient lock at startup fell back to the backup, and the first save
+    // wrote the fallback over the real file — making a blip permanent.
+    const recovery = recoverSettings(
+      { kind: 'error', detail: 'EBUSY: locked' },
+      { kind: 'text', text: OLDER },
+    );
+    expect(unusablePrimaryName(recovery, now)).toBe(
+      'settings.json.unreadable-2026-12-03T20-15-30-123Z',
+    );
+  });
+
+  it('keeps a damaged file too — it may be one stray comma from a hand edit', () => {
+    const recovery = recoverSettings({ kind: 'text', text: '{"a": 1,' }, { kind: 'absent' });
+    expect(unusablePrimaryName(recovery, now)).toBe(
+      'settings.json.damaged-2026-12-03T20-15-30-123Z',
+    );
+  });
+
+  it('has nothing to keep after a clean load, a first run or a missing file', () => {
+    const clean = recoverSettings({ kind: 'text', text: OLDER }, { kind: 'absent' });
+    const firstRun = recoverSettings({ kind: 'absent' }, { kind: 'absent' });
+    const missing = recoverSettings({ kind: 'absent' }, { kind: 'text', text: OLDER });
+    for (const recovery of [clean, firstRun, missing]) {
+      expect(unusablePrimaryName(recovery, now), recovery.source).toBeUndefined();
+    }
+  });
+
+  it('names a file Windows can hold — no colons', () => {
+    const recovery = recoverSettings({ kind: 'error', detail: 'EPERM' }, { kind: 'absent' });
+    expect(unusablePrimaryName(recovery, now)).not.toContain(':');
   });
 });

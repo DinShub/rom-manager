@@ -16,9 +16,16 @@ describe('classifyHttpStatus (§7.6)', () => {
     expect(classifyHttpStatus(403)).toMatchObject({ kind: 'auth', retryable: false });
     expect(classifyHttpStatus(404)).toMatchObject({ kind: 'not-found', retryable: false });
     expect(classifyHttpStatus(429)).toMatchObject({ kind: 'rate-limit', retryable: true });
-    expect(classifyHttpStatus(431)).toMatchObject({ kind: 'rate-limit', retryable: true });
     expect(classifyHttpStatus(430)).toMatchObject({ kind: 'quota', retryable: false });
     expect(classifyHttpStatus(503)).toMatchObject({ kind: 'server', retryable: true });
+  });
+
+  it('reads 431 as the daily unrecognised-ROM quota, which halts the run', () => {
+    // Review M14: this spec used to assert `rate-limit`, so every remaining
+    // game retried four times against an answer that holds until tomorrow.
+    const error = classifyHttpStatus(431);
+    expect(error).toMatchObject({ kind: 'quota', retryable: false, status: 431 });
+    expect(error?.message).toContain('unrecognised');
   });
 
   it('trusts a French error sentence over the status code', () => {

@@ -7,7 +7,9 @@ name: Release
 # Runs when:
 #   • a tag like `v1.2.3` is pushed  → builds AND cuts a DRAFT Release for that tag
 #   • triggered manually (Actions ▸ Release ▸ Run workflow):
-#       - with a `tag` input   → builds AND cuts a DRAFT Release for that tag
+#       - with a `tag` input   → builds the TAGGED commit (if the tag exists; otherwise
+#                                the commit the run was started from, which the release
+#                                step then tags) AND cuts a DRAFT Release for it
 #       - with no `tag` input   → builds only, uploading the exes as run artifacts
 #
 # Every run uploads the exes as workflow artifacts, so you can smoke-test the
@@ -26,6 +28,11 @@ name: Release
 #   scraper disabled (every other feature works). GITHUB_TOKEN is provided
 #   automatically — no setup needed. No code-signing secrets are used (the build
 #   is unsigned; users get a one-time SmartScreen prompt).
+#
+# Hardening (review 2026-12): third-party actions are pinned by commit SHA (the tag
+# they were pinned from is in the trailing comment); the build job has read-only
+# repository access and does not keep the checkout token in .git/config while
+# `npm ci` runs dependency install scripts; only the publish job can write.
 
 on:
   push:
@@ -39,19 +46,79 @@ on:
         default: ''
 
 permissions:
-  contents: write        # required to create the Release and upload assets
+  contents: read
 
 jobs:
-  build-and-release:
+  build:
     runs-on: windows-latest        # Windows: electron-builder emits the .exe targets
     timeout-minutes: 40
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      sha: ${{ steps.meta.outputs.sha }}
+      sevenzip_version: ${{ steps.sevenzip.outputs.version }}
+      sevenzip_license: ${{ steps.sevenzip.outputs.license }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0             # all tags, so a manual run can check out the tag it names
+          persist-credentials: false
+
+      # Tag/version gate. On a tag (pushed or supplied) the package.json version is
+      # aligned to it so the artifact filenames read e.g. "ROM-Manager-1.2.3-x64-setup.exe".
+      #
+      # A manual run used to build whatever branch it was started from and label it
+      # with the tag — so `tag=v1.1.0` from `main` shipped main's HEAD as 1.1.0. Now
+      # an existing tag is checked out and built; a new tag is built from the run's
+      # commit and created at exactly that commit by the publish job. The input
+      # reaches bash through `env`, never by `${{ }}` interpolation into the script,
+      # and must look like a version tag.
+      - name: Resolve release tag, version & commit
+        id: meta
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$INPUT_TAG"
+          fi
+          if [ -n "$TAG" ]; then
+            if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::'$TAG' is not a version tag like v1.2.3 or v1.2.3-beta.1"
+              exit 1
+            fi
+            if git rev-parse -q --verify "refs/tags/$TAG^{commit}" >/dev/null; then
+              git checkout --detach "refs/tags/$TAG"
+            fi
+            # A published (non-draft) release for this tag must never be overwritten:
+            # installed copies may already have downloaded it.
+            if IS_DRAFT=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+              if [ "$IS_DRAFT" != "true" ]; then
+                echo "::error::Release $TAG is already published; refusing to replace its assets."
+                exit 1
+              fi
+            fi
+            VERSION="${TAG#v}"
+          else
+            VERSION="0.0.0-dev.$RUN_NUMBER"
+          fi
+          SHA="$(git rev-parse HEAD)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag='$TAG', version='$VERSION', commit=$SHA"
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -59,29 +126,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Tag/version gate. On a tag (pushed or supplied) the package.json version is
-      # aligned to it so the artifact filenames read e.g. "ROM-Manager-1.2.3-x64-setup.exe".
-      - name: Resolve release tag & version
-        id: meta
-        shell: bash
-        run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          else
-            TAG="${{ github.event.inputs.tag }}"
-          fi
-          if [ -n "$TAG" ]; then
-            VERSION="${TAG#v}"
-          else
-            VERSION="0.0.0-dev.${{ github.run_number }}"
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Resolved tag='$TAG', version='$VERSION'"
-
       - name: Apply version to package.json
         shell: bash
-        run: npm pkg set version="${{ steps.meta.outputs.version }}"   # in-place, no git interaction
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: npm pkg set version="$VERSION"   # in-place, no git interaction
 
       # The bundled 7-Zip console is gitignored (redistributable but large), so it is
       # fetched here from the *pinned* release named in resources/7-Zip/7zip.lock.json
@@ -105,6 +154,11 @@ jobs:
           echo "license=$LICENSE" >> "$GITHUB_OUTPUT"
           echo "Bundling 7-Zip $VERSION ($LICENSE)"
 
+      # The release gate runs everything the CI workflow runs — a release must be at
+      # least as checked as an ordinary push.
+      - name: Format check
+        run: npm run format:check
+
       - name: Type-check (Electron main/preload)
         run: npm run typecheck:electron
 
@@ -119,9 +173,14 @@ jobs:
           SCREENSCRAPER_DEVPASSWORD: ${{ secrets.SCREENSCRAPER_DEVPASSWORD }}
         run: npm run build
 
-      # `--publish never` stays: this workflow's own release step owns publishing,
-      # and electron-builder must not create a competing draft release beside it
-      # now that package.json carries a `build.publish` block (§20.12).
+      # Each suite self-skips what the runner cannot reach (no RetroArch, no Syncthing,
+      # no real library) and still exercises the real-filesystem paths on temp dirs.
+      - name: Smoke tests (plain node)
+        run: npm run smoke
+
+      # `--publish never` stays: the publish job owns publishing, and electron-builder
+      # must not create a competing draft release beside it now that package.json
+      # carries a `build.publish` block (§20.12).
       - name: Package (Windows installer + portable)
         run: npx --no-install electron-builder --win --publish never
 
@@ -132,7 +191,7 @@ jobs:
       # Always available, for both tag and no-tag runs. The update feed rides
       # along so a build can be smoke-tested against it without cutting a release.
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rom-manager-windows-${{ steps.meta.outputs.version }}
           path: |
@@ -142,34 +201,50 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Publishes only when a tag was resolved. action-gh-release creates the tag at
-      # the current commit if it does not exist yet (e.g. a manual run with a `tag`).
-      #
-      # `latest.yml` is what makes the release updatable at all (§20.2): without it
-      # electron-updater has no feed, and every installed copy stays where it is.
-      # The blockmap is optional — with it, a patch update downloads a few MB
-      # instead of ~100; without it, electron-updater silently fetches the whole
-      # file. Artifact names are space-free (§20.12), so the name on disk, the name
-      # in `latest.yml` and the uploaded asset name are the same string.
-      # `draft: true` is deliberate and load-bearing. `autoUpdater.allowDowngrade` is
-      # false (updater.ts:172), so a release cannot be recalled once every installed
-      # copy has polled it — only superseded, after the damage. A draft is invisible to
-      # the update feed, which makes publishing a two-step act: cut it, verify the real
-      # artifact by hand (the manual Phase 22 checks), then press Publish. Flip this to
-      # false only if those checks ever become automatic.
-      - name: Publish GitHub Release (draft)
-        if: steps.meta.outputs.tag != ''
-        uses: softprops/action-gh-release@v2
+  # Publishes only when a tag was resolved, and is the only job that can write.
+  #
+  # `latest.yml` is what makes the release updatable at all (§20.2): without it
+  # electron-updater has no feed, and every installed copy stays where it is.
+  # The blockmap is optional — with it, a patch update downloads a few MB
+  # instead of ~100; without it, electron-updater silently fetches the whole
+  # file. Artifact names are space-free (§20.12), so the name on disk, the name
+  # in `latest.yml` and the uploaded asset name are the same string.
+  # `draft: true` is deliberate and load-bearing. `autoUpdater.allowDowngrade` is
+  # false (updater.ts), so a release cannot be recalled once every installed
+  # copy has polled it — only superseded, after the damage. A draft is invisible to
+  # the update feed, which makes publishing a two-step act: cut it, verify the real
+  # artifact by hand (the manual Phase 22 checks), then press Publish. Flip this to
+  # false only if those checks ever become automatic.
+  publish:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write        # required to create the Release and upload assets
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: ROM Manager ${{ steps.meta.outputs.tag }}
+          name: rom-manager-windows-${{ needs.build.outputs.version }}
+          path: release
+
+      # A tag that does not exist yet is created at exactly the commit that was
+      # built (`target_commitish`), never at whatever the branch has moved on to.
+      - name: Publish GitHub Release (draft)
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          target_commitish: ${{ needs.build.outputs.sha }}
+          name: ROM Manager ${{ needs.build.outputs.tag }}
           draft: true
-          prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
+          prerelease: ${{ contains(needs.build.outputs.tag, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
-            ROM Manager is MIT licensed. It bundles **7-Zip ${{ steps.sevenzip.outputs.version }}**
-            (${{ steps.sevenzip.outputs.license }}); the licence text ships beside the binaries in
+            ROM Manager is MIT licensed. It bundles **7-Zip ${{ needs.build.outputs.sevenzip_version }}**
+            (${{ needs.build.outputs.sevenzip_license }}); the licence text ships beside the binaries in
             `resources/7-Zip/7-Zip-License.txt` inside the install. The app only *extracts* RAR
             archives, never creates them. Third-party notices: `THIRD-PARTY-NOTICES.md`.
 

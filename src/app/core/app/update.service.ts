@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 
 import {
   RELEASES_URL,
+  canCheckForUpdates,
   describeUpdateState,
   isUpdateBusy,
   releaseUrl,
@@ -68,6 +69,8 @@ export class UpdateService {
   readonly version = computed(() => updateVersion(this.#state()));
   readonly percent = computed(() => updatePercent(this.#state()));
   readonly busy = computed(() => isUpdateBusy(this.#state()));
+  /** Whether *Check now* is offered — not while a downloaded update waits (M31). */
+  readonly canCheck = computed(() => canCheckForUpdates(this.#state()));
   readonly available = computed(() => this.#state().status === 'available');
   readonly ready = computed(() => this.#state().status === 'ready');
   readonly failed = computed(() => this.#state().status === 'failed');
@@ -106,7 +109,7 @@ export class UpdateService {
 
   /** Checks the feed now. Manual by default — this is the *Check now* button. */
   async check(manual = true): Promise<void> {
-    if (this.busy() || this.hidden()) {
+    if (!this.canCheck() || this.hidden()) {
       return;
     }
     try {

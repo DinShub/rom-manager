@@ -28,8 +28,11 @@
  *
  * Bundled and run by `scripts/smoke-phase27.mjs`; no Electron runtime needed.
  */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -39,8 +42,9 @@ import { RetroArchInstaller } from '../electron/launch/retroarch-install';
 import { IndexStore } from '../electron/library/index-store';
 import { listLegacySaves, scanSaves } from '../electron/library/save-scanner';
 import { SettingsStore } from '../electron/settings-store';
+import { moveSaveWithoutOverwrite } from '../electron/sync/save-move';
 import { SyncStore } from '../electron/sync/sync-store';
-import { SyncthingClient } from '../electron/sync/syncthing-client';
+import { SyncthingClient, pinnedHttpsFetch } from '../electron/sync/syncthing-client';
 import {
   candidateHomes,
   locateSyncthing,
@@ -67,7 +71,7 @@ import {
   statusRequest,
   parseSystemStatus,
 } from '../src/shared/sync/syncthing-api';
-import { describeFolderProblems } from '../src/shared/sync/syncthing-config';
+import { describeFolderProblems, describeTlsFailure } from '../src/shared/sync/syncthing-config';
 
 const noopLogger: any = {
   child: () => noopLogger,
@@ -529,6 +533,77 @@ async function main(): Promise<void> {
     kicked ? 'landed' : 'declined, as expected without our folder',
   );
 
+  console.log('\n9. The migration never overwrites a save (review H8)');
+  // The preview used to look two levels into the shared folder while the legacy
+  // walk went four, and the move was a `rename` — which on Windows replaces the
+  // destination. A save already there, nested deeper, was moved over.
+  const h8 = path.join(work, 'h8');
+  const h8UserData = path.join(h8, 'userData');
+  const h8Dirs = saveDirsFor(path.join(h8, 'Saves'));
+  const h8Legacy = path.join(h8UserData, 'retroarch-saves');
+  const deepLegacy = path.join(h8Legacy, 'mGBA', 'Region', 'Sub', 'Deep (USA).srm');
+  const deepThere = path.join(h8Dirs.saveDir, 'mGBA', 'Region', 'Sub', 'Deep (USA).srm');
+  await mkdir(path.dirname(deepLegacy), { recursive: true });
+  await mkdir(path.dirname(deepThere), { recursive: true });
+  await writeFile(deepLegacy, 'OLD SAVE FROM USERDATA');
+  await writeFile(deepThere, 'NEWER SAVE FROM THE HANDHELD');
+  await writeFile(path.join(h8Legacy, 'Fresh (USA).srm'), 'FRESH');
+  const h8Settings = new SettingsStore(h8UserData, noopLogger);
+  await h8Settings.update((current) => ({
+    ...current,
+    sync: { ...current.sync, sharedSavesPath: path.join(h8, 'Saves') },
+  }));
+  const h8Store = new SyncStore({
+    settings: h8Settings,
+    indexes: new IndexStore(h8UserData, noopLogger),
+    logger: noopLogger,
+    fetch: fetch as never,
+    userDataPath: h8UserData,
+  });
+  const h8Plan = (await h8Store.status(path.join(h8, 'library'))).migration?.plan;
+  check(
+    'a save already there four folders deep is planned as a skip, not a move',
+    h8Plan?.moves.length === 1 && h8Plan.skipped.length === 1,
+    `${h8Plan?.moves.length ?? 0} move(s), ${h8Plan?.skipped.length ?? 0} skip(s)`,
+  );
+  const migrated = await h8Store.migrateSaves(path.join(h8, 'library'));
+  check(
+    'the migration moves the new save and reports the other as left alone',
+    migrated.moved === 1 && migrated.skipped === 1 && migrated.failed === 0,
+    migrated.message,
+  );
+  check(
+    'the handheld’s newer save is untouched',
+    (await readFile(deepThere, 'utf8')) === 'NEWER SAVE FROM THE HANDHELD',
+  );
+  check('and the old copy is still in userData, not lost', existsSync(deepLegacy));
+  // A save that lands after the plan — a Syncthing pull — is refused by the
+  // move itself, which is the guarantee that does not depend on timing.
+  const racedFrom = path.join(h8Legacy, 'Raced (USA).srm');
+  const racedTo = path.join(h8Dirs.saveDir, 'Raced (USA).srm');
+  await writeFile(racedFrom, 'OLD');
+  await writeFile(racedTo, 'PULLED A MOMENT AGO');
+  const raced = await moveSaveWithoutOverwrite(racedFrom, racedTo);
+  check(
+    'a destination that appeared after planning is refused at the move',
+    raced === 'exists' && (await readFile(racedTo, 'utf8')) === 'PULLED A MOMENT AGO' && existsSync(racedFrom),
+    raced,
+  );
+  const plainTo = path.join(h8Dirs.saveDir, 'gpSP', 'Plain (USA).srm');
+  await writeFile(racedFrom, 'MOVE ME');
+  const plain = await moveSaveWithoutOverwrite(racedFrom, plainTo);
+  check(
+    'and a free destination is an ordinary move',
+    plain === 'moved' && !existsSync(racedFrom) && (await readFile(plainTo, 'utf8')) === 'MOVE ME',
+    plain,
+  );
+
+  console.log('\n10. A GUI on HTTPS with Syncthing’s own certificate (review M19)');
+  await checkPinnedGui(path.join(work, 'tls'));
+
+  console.log('\n11. Adopting re-shares nothing (§23)');
+  await checkAdoptWritesNothing(path.join(work, 'adopt'));
+
   await rm(work, { recursive: true, force: true }).catch(() => {});
   console.log(
     failures === 0
@@ -536,6 +611,185 @@ async function main(): Promise<void> {
       : `\n${failures} check(s) FAILED.`,
   );
   process.exit(failures === 0 ? 0 : 1);
+}
+
+/**
+ * Serves a throwaway HTTPS "GUI" with a certificate shaped exactly like the one
+ * Syncthing generates — self-signed, not a CA, named after the machine rather
+ * than the loopback address the app dials — and checks the pinned transport
+ * trusts that certificate and only that one. Needs `openssl` to mint the
+ * certificates; without it, a skip.
+ */
+async function checkPinnedGui(directory: string): Promise<void> {
+  try {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+  } catch {
+    skip('the pinned HTTPS transport', 'no openssl on PATH to mint a test certificate');
+    return;
+  }
+  await mkdir(directory, { recursive: true });
+  const mint = (name: string): { key: string; cert: string } => {
+    const key = path.join(directory, `${name}-key.pem`);
+    const cert = path.join(directory, `${name}-cert.pem`);
+    execFileSync(
+      'openssl',
+      [
+        'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+        '-keyout', key, '-out', cert, '-days', '2',
+        '-subj', '/O=Syncthing/OU=Automatically Generated/CN=some-other-pc',
+        '-addext', 'subjectAltName=DNS:some-other-pc',
+        '-addext', 'basicConstraints=critical,CA:FALSE',
+        '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
+        '-addext', 'extendedKeyUsage=serverAuth,clientAuth',
+      ],
+      // MSYS builds of openssl would otherwise rewrite `/O=…` as a path.
+      { stdio: 'ignore', env: { ...process.env, MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*' } },
+    );
+    return { key, cert };
+  };
+  const gui = mint('gui');
+  const other = mint('other');
+  const guiCert = await readFile(gui.cert, 'utf8');
+  const server = createServer(
+    { key: await readFile(gui.key), cert: guiCert },
+    (_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end('{"status":"OK"}');
+    },
+  );
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `https://127.0.0.1:${port}`;
+  try {
+    const pinned = await new SyncthingClient({ fetch: pinnedHttpsFetch(guiCert), baseUrl }).send(
+      healthRequest(),
+    );
+    check(
+      'the GUI’s own certificate is trusted, though it names another host',
+      pinned.ok,
+      pinned.ok ? '' : pinned.error.message,
+    );
+    const wrong = await new SyncthingClient({
+      fetch: pinnedHttpsFetch(await readFile(other.cert, 'utf8')),
+      baseUrl,
+    }).send(healthRequest());
+    check(
+      'a different certificate is refused, and the refusal reads as TLS',
+      !wrong.ok && describeTlsFailure(wrong.error.message) !== undefined,
+      wrong.ok ? 'accepted!' : wrong.error.message,
+    );
+    const system = await new SyncthingClient({ fetch: fetch as never, baseUrl }).send(healthRequest());
+    check(
+      'the system trust store alone refuses it — reported as TLS, not "not running"',
+      !system.ok && describeTlsFailure(system.error.message) !== undefined,
+      system.ok ? 'accepted!' : system.error.message,
+    );
+  } finally {
+    server.close();
+  }
+}
+
+/**
+ * §23: adopting "moves no files, re-shares nothing, and leaves a paired device
+ * paired". Drives the real `adopt()` against a stand-in daemon, with a handheld
+ * already paired through the app and missing from both adopted folders — the
+ * case where a share would be tempting. Every request is recorded; the only
+ * acceptable ones are reads.
+ *
+ * The store finds Syncthing through a throwaway home (`LOCALAPPDATA` pointed at
+ * a temp folder for the duration) whose GUI address nothing listens on, and its
+ * transport is the stand-in, so no request can reach a real Syncthing.
+ */
+async function checkAdoptWritesNothing(directory: string): Promise<void> {
+  const saveDir = path.join(directory, 'RetroArch', 'saves');
+  const stateDir = path.join(directory, 'RetroArch', 'states');
+  const fakeHome = path.join(directory, 'LocalAppData');
+  await mkdir(path.join(fakeHome, 'Syncthing'), { recursive: true });
+  await writeFile(
+    path.join(fakeHome, 'Syncthing', 'config.xml'),
+    '<configuration version="37"><gui enabled="true" tls="false">' +
+      '<address>127.0.0.1:1</address><apikey>smoke-only-key</apikey></gui></configuration>',
+  );
+  const sent: string[] = [];
+  const answer = (body: unknown) => ({
+    status: 200,
+    ok: true,
+    text: async () => JSON.stringify(body),
+  });
+  const folder = (id: string, folderPath: string) => ({
+    id,
+    label: id,
+    path: folderPath,
+    type: 'sendreceive',
+    paused: false,
+    fsWatcherEnabled: true,
+    versioning: { type: 'staggered' },
+    devices: [{ deviceID: 'THIS-PC', encryptionPassword: '' }],
+  });
+  const daemon = async (url: string, init?: { method?: string }) => {
+    const { host, pathname: route } = new URL(url);
+    sent.push(`${init?.method ?? 'GET'} ${route}`);
+    if (host !== '127.0.0.1:1') {
+      throw new Error(`the stand-in was asked for ${host}`);
+    }
+    switch (route) {
+      case '/rest/noauth/health':
+        return answer({ status: 'OK' });
+      case '/rest/system/status':
+        return answer({ myID: 'THIS-PC' });
+      case '/rest/system/version':
+        return answer({ version: 'v1.29.0' });
+      case '/rest/config':
+        return answer({
+          folders: [folder('ra-saves', saveDir), folder('ra-states', stateDir)],
+          devices: [{ deviceID: 'THIS-PC', name: 'pc' }],
+        });
+      default:
+        return answer({});
+    }
+  };
+  const userData = path.join(directory, 'userData');
+  const settings = new SettingsStore(userData, noopLogger);
+  await settings.update((current) => ({
+    ...current,
+    sync: { ...current.sync, deviceIds: ['EARLIER-HANDHELD'] },
+  }));
+  const store = new SyncStore({
+    settings,
+    indexes: new IndexStore(userData, noopLogger),
+    logger: noopLogger,
+    fetch: daemon as never,
+    userDataPath: userData,
+    installer: {
+      configuredSaveDirs: async () => ({ saveDir, stateDir }),
+      sortsSavesByCore: async () => true,
+    } as unknown as RetroArchInstaller,
+  });
+
+  const realLocalAppData = process.env['LOCALAPPDATA'];
+  process.env['LOCALAPPDATA'] = fakeHome;
+  let adopted: Awaited<ReturnType<SyncStore['adopt']>>;
+  try {
+    adopted = await store.adopt(path.join(directory, 'library'));
+  } finally {
+    if (realLocalAppData === undefined) {
+      delete process.env['LOCALAPPDATA'];
+    } else {
+      process.env['LOCALAPPDATA'] = realLocalAppData;
+    }
+  }
+  check('the hand-built pair is adopted', adopted.ok && adopted.action === 'adopted', adopted.message);
+  const writes = sent.filter((line) => !line.startsWith('GET '));
+  check(
+    'and Syncthing was sent nothing but reads — no share list, no folder, no device',
+    writes.length === 0,
+    writes.length === 0 ? `${sent.length} read(s)` : writes.join(', '),
+  );
+  const after = (await settings.read()).sync;
+  check(
+    'the handheld paired earlier is still listed as paired',
+    after.deviceIds.includes('EARLIER-HANDHELD'),
+  );
 }
 
 void main().catch((cause) => {

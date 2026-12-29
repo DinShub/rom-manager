@@ -561,6 +561,12 @@
                   name the SD card cannot store.
                 </p>
               }
+              @if (pre.ungroupedDiscSets.length > 0) {
+                <p class="export__warn">
+                  <ng-icon name="lucideLayers" /> {{ pre.ungroupedDiscSets.length }} multi-disc
+                  game(s) left as separate discs — no playlist could be written safely.
+                </p>
+              }
               @if (pre.collection; as collection) {
                 <p class="export__warn export__warn--muted">
                   <ng-icon name="lucideStar" />

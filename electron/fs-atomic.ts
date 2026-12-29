@@ -1,6 +1,7 @@
 import { copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { retryTransient } from '../src/shared/app/fs-retry';
 import { noteSelfWrite } from './library/self-writes';
 
 /**
@@ -45,7 +46,10 @@ export async function writeFileAtomic(
     // Noted *before* the rename that publishes it: the watcher's event can
     // arrive while the `await` below is still settling.
     noteSelfWrite(filePath);
-    await rename(temporaryPath, filePath);
+    // Retried briefly: on Windows a scanner or sync client holding the target
+    // for an instant fails the replace with `EPERM`/`EBUSY`, and a settings
+    // save or index write lost to that blip is lost for good.
+    await retryTransient(() => rename(temporaryPath, filePath));
     // And the directory entry itself, so the rename survives too. Best-effort:
     // Windows does not allow opening a directory this way, and there the rename
     // is already ordered — a failure here must not fail the write.

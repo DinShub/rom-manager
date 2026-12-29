@@ -174,6 +174,9 @@ export const SCAN_WARNING_CODES = [
   // Excluding them is right; doing it silently is not — two devices disagreed
   // about a file in the user's library, and only the user can say which wins.
   'sync-conflicts',
+  // Review M11: games stored as folders (`Game.ps3/`) were found and are not
+  // indexed yet — every file operation still assumes a ROM is one file.
+  'folder-games',
 ] as const;
 
 export type ScanWarningCode = (typeof SCAN_WARNING_CODES)[number];

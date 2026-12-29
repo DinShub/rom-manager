@@ -251,6 +251,27 @@ export function settingsRecoveryMessage(recovery: SettingsRecovery): string | un
     : `${cause} and there was no usable backup, so ROM Manager has started from defaults. Your library folders and sync settings will need setting up again.`;
 }
 
+/**
+ * The name to move an unusable `settings.json` aside to before the first save
+ * overwrites it, or `undefined` when there is nothing on disk worth keeping.
+ *
+ * A recovery from the backup or from defaults is held in memory, and the next
+ * save used to write it straight over the file that would not load — which made
+ * a passing lock, or a hand-edit with one stray comma, permanent. The file that
+ * failed is the user's real configuration as far as anyone knows; it is kept,
+ * renamed, and the app moves on. `missing` has nothing to keep.
+ *
+ * The stamp is filesystem-safe (no `:`), and sorts in time order.
+ */
+export function unusablePrimaryName(recovery: SettingsRecovery, now: Date): string | undefined {
+  if (recovery.failure !== 'unreadable' && recovery.failure !== 'invalid') {
+    return undefined;
+  }
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const kind = recovery.failure === 'unreadable' ? 'unreadable' : 'damaged';
+  return `${SETTINGS_FILE_NAME}.${kind}-${stamp}`;
+}
+
 /** Points the app at a different gamelist folder (task 4.5). */
 export function setGamelistLocation(
   settings: AppSettings,

@@ -1,4 +1,4 @@
-import { ScrapeQueue } from './request-queue';
+import { OUTAGE_HALT_AFTER, ScrapeQueue } from './request-queue';
 import type { ScraperCallResult } from './request-queue';
 import type { ScraperError } from './screenscraper';
 
@@ -109,5 +109,48 @@ describe('ScrapeQueue hard stop (task 7.6)', () => {
     });
     expect(later.error).toEqual(QUOTA); // fails fast with the same message
     expect(laterCalled).toBe(false); // and never runs
+  });
+});
+
+describe('ScrapeQueue outage halt', () => {
+  const NETWORK: ScraperError = {
+    kind: 'network',
+    message: 'Could not reach ScreenScraper.',
+    retryable: true,
+  };
+
+  it(`halts after ${OUTAGE_HALT_AFTER} calls in a row exhaust their retries on an outage`, async () => {
+    // Nothing used to stop a batch during a lasting outage: every game spent
+    // its whole retry budget, one after another, for the rest of the library.
+    const queue = new ScrapeQueue({ concurrency: 1, maxRetries: 1, sleep: async () => {} });
+    for (let call = 0; call < OUTAGE_HALT_AFTER; call++) {
+      expect(queue.stopped).toBe(false);
+      const result = await queue.run(async () => ({ error: NETWORK }));
+      expect(result.error).toEqual(NETWORK); // each exhausted call still reports its own error
+    }
+    expect(queue.stopped).toBe(true);
+    expect(queue.stopError).toMatchObject({ kind: 'network', retryable: false });
+    expect(queue.stopError?.message).toContain(`${OUTAGE_HALT_AFTER} requests in a row`);
+
+    let laterCalled = false;
+    const later = await queue.run(async () => {
+      laterCalled = true;
+      return { value: 1 };
+    });
+    expect(later.error).toBe(queue.stopError);
+    expect(laterCalled).toBe(false);
+  });
+
+  it('starts counting again after any answer from the server', async () => {
+    const queue = new ScrapeQueue({ concurrency: 1, maxRetries: 0, sleep: async () => {} });
+    const fail = (): Promise<ScraperCallResult<number>> => Promise.resolve({ error: RETRYABLE });
+    for (let round = 0; round < 3; round++) {
+      for (let call = 0; call < OUTAGE_HALT_AFTER - 1; call++) {
+        await queue.run(fail);
+      }
+      // A miss is an answer: the server is there, whatever it said.
+      await queue.run(async () => (round % 2 === 0 ? { error: NOT_FOUND } : { value: 1 }));
+    }
+    expect(queue.stopped).toBe(false);
   });
 });

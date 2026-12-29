@@ -1,11 +1,18 @@
 import {
   baseUrlFor,
+  describeFolderElsewhere,
   describeFolderProblems,
+  describeTlsFailure,
   emptySyncthingConfig,
   findFolderById,
   findFolderByPath,
+  foldersCarryingSaves,
+  guiTransportFor,
+  isHomeEndpoint,
   parseSyncthingConfig,
+  resolveSavesFolder,
 } from './syncthing-config';
+import type { SyncthingConfig, SyncthingFolderConfig } from './syncthing-config';
 
 /**
  * A real Windows `config.xml` (version 52), trimmed to the elements this app
@@ -176,5 +183,111 @@ describe('a config that cannot be understood (§6 applied to someone else\'s fil
 
   it('has an empty shape for not-installed, which is a normal answer', () => {
     expect(emptySyncthingConfig()).toEqual({ folders: [], devices: [], malformed: false });
+  });
+});
+
+const folderAt = (id: string, path: string, deviceIds: string[] = []): SyncthingFolderConfig => ({
+  id,
+  label: '',
+  path,
+  type: 'sendreceive',
+  paused: false,
+  fsWatcherEnabled: true,
+  versioning: 'simple',
+  deviceIds,
+});
+const configWith = (...folders: SyncthingFolderConfig[]): SyncthingConfig => ({
+  folders,
+  devices: [],
+  malformed: false,
+});
+
+describe('which folder carries the saves (review M18)', () => {
+  it('matches a folder at the path, whatever its id', () => {
+    const match = resolveSavesFolder(configWith(folderAt('mine', 'D:\\Games\\Saves')), {
+      folderId: 'rommanager-saves',
+      paths: ['D:/Games/Saves'],
+    });
+    expect(match).toMatchObject({ kind: 'match', folder: { id: 'mine' } });
+  });
+
+  it('matches the app’s id when its folder is the save folder or above it', () => {
+    const match = resolveSavesFolder(configWith(folderAt('rommanager-saves', 'D:\\Games')), {
+      folderId: 'rommanager-saves',
+      paths: ['D:/Games/Saves/file'],
+    });
+    expect(match.kind).toBe('match');
+  });
+
+  it('reports the app’s id pointing somewhere else as a conflict, not a folder to adopt', () => {
+    // It used to be adopted on the id alone: the app recorded the new path,
+    // RetroArch wrote there, and Syncthing went on syncing the old one.
+    const elsewhere = folderAt('rommanager-saves', 'E:\\Old Library\\Saves');
+    const match = resolveSavesFolder(configWith(elsewhere), {
+      folderId: 'rommanager-saves',
+      paths: ['D:/Games/Saves'],
+    });
+    expect(match).toEqual({ kind: 'elsewhere', folder: elsewhere, expected: 'D:/Games/Saves' });
+    expect(describeFolderElsewhere(elsewhere, 'D:/Games/Saves')).toContain('E:\\Old Library\\Saves');
+  });
+
+  it('finds nothing when there is nothing to adopt', () => {
+    expect(resolveSavesFolder(configWith(), { folderId: 'x', paths: ['D:/a'] })).toEqual({ kind: 'none' });
+  });
+});
+
+describe('the folders a paired handheld must be given (review, Low)', () => {
+  it('shares both halves of an adopted saves + states pair', () => {
+    // Only the saves folder used to be shared, so savestates never left the PC.
+    const saves = folderAt('ra-saves', 'C:\\RetroArch\\saves');
+    const states = folderAt('ra-states', 'C:\\RetroArch\\states');
+    const found = foldersCarryingSaves(configWith(saves, states, folderAt('other', 'D:\\Music')), {
+      folderId: 'ra-saves',
+      directories: ['C:/RetroArch/saves', 'C:/RetroArch/states'],
+    });
+    expect(found.map((folder) => folder.id)).toEqual(['ra-saves', 'ra-states']);
+  });
+
+  it('shares the app’s own folder once for its file/ and state/ halves', () => {
+    const found = foldersCarryingSaves(configWith(folderAt('rommanager-saves', 'D:\\Games\\Saves')), {
+      folderId: 'rommanager-saves',
+      directories: ['D:/Games/Saves/file', 'D:/Games/Saves/state'],
+    });
+    expect(found.map((folder) => folder.id)).toEqual(['rommanager-saves']);
+  });
+
+  it('shares nothing that does not hold the saves — not even a folder with the app’s id', () => {
+    const found = foldersCarryingSaves(configWith(folderAt('rommanager-saves', 'E:\\Elsewhere')), {
+      folderId: 'rommanager-saves',
+      directories: ['D:/Games/Saves/file', 'D:/Games/Saves/state'],
+    });
+    expect(found).toEqual([]);
+  });
+});
+
+describe('what a Syncthing endpoint is trusted with (review M19, Low)', () => {
+  it('treats only the located home’s own GUI as the home endpoint', () => {
+    expect(isHomeEndpoint('http://127.0.0.1:8384', 'http://127.0.0.1:8384')).toBe(true);
+    // One machine, however its loopback is spelled.
+    expect(isHomeEndpoint('http://localhost:8384', 'http://127.0.0.1:8384')).toBe(true);
+    // A manual endpoint elsewhere is not sent this machine's API key.
+    expect(isHomeEndpoint('http://192.168.1.20:8384', 'http://127.0.0.1:8384')).toBe(false);
+    expect(isHomeEndpoint('http://127.0.0.1:9999', 'http://127.0.0.1:8384')).toBe(false);
+    expect(isHomeEndpoint('https://127.0.0.1:8384', 'http://127.0.0.1:8384')).toBe(false);
+    expect(isHomeEndpoint('http://127.0.0.1:8384', undefined)).toBe(false);
+  });
+
+  it('pins the home’s own certificate for its HTTPS GUI, and nothing else', () => {
+    expect(guiTransportFor('http://127.0.0.1:8384', 'http://127.0.0.1:8384')).toBe('http');
+    expect(guiTransportFor('https://127.0.0.1:8384', 'https://127.0.0.1:8384')).toBe('pinned-https');
+    expect(guiTransportFor('https://192.168.1.20:8384', 'https://127.0.0.1:8384')).toBe('system-https');
+  });
+
+  it('tells a refused certificate apart from nothing listening', () => {
+    expect(describeTlsFailure('fetch failed: self-signed certificate (DEPTH_ZERO_SELF_SIGNED_CERT)')).toContain(
+      'HTTPS',
+    );
+    expect(describeTlsFailure('net::ERR_CERT_AUTHORITY_INVALID')).toBeDefined();
+    expect(describeTlsFailure('fetch failed: connect ECONNREFUSED 127.0.0.1:8384 (ECONNREFUSED)')).toBeUndefined();
   });
 });

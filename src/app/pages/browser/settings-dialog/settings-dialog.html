@@ -495,7 +495,10 @@
                   hlmBtn
                   size="sm"
                   variant="ghost"
-                  [disabled]="update.busy()"
+                  [disabled]="!update.canCheck()"
+                  [attr.title]="
+                    update.ready() ? 'An update is downloaded — restart to install it first' : null
+                  "
                   (click)="update.check()"
                 >
                   <ng-icon

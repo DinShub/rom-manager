@@ -384,6 +384,31 @@ export function isUpdateBusy(state: UpdateState): boolean {
   return state.status === 'checking' || state.status === 'downloading';
 }
 
+/**
+ * Whether a check may run from this state — the guard *Check now*, the 6-hourly
+ * timer and the main process all share.
+ *
+ * `ready` refuses, like `downloading`. A downloaded update is armed to install on
+ * quit (`autoInstallOnAppQuit`), and a re-check replaced the `ready` state with
+ * whatever the feed said next: an `up-to-date` there told the user they were on
+ * the latest release while the downloaded one still installed on the next quit,
+ * and the *Restart now* action was gone. Nothing a check could learn is worth
+ * that — the update that is ready installs either way, and the next check after
+ * the restart sees anything newer.
+ *
+ * Deliberately not folded into {@link isUpdateBusy}: `ready` is not busy. The
+ * About dialog's one button is *Restart now* in that state, and the busy flag
+ * disables it and spins the Settings icon.
+ */
+export function canCheckForUpdates(state: UpdateState): boolean {
+  return (
+    state.status !== 'checking' &&
+    state.status !== 'downloading' &&
+    state.status !== 'ready' &&
+    state.status !== 'unavailable'
+  );
+}
+
 /** The release page for a version — the *Open release notes* link (§20.6). */
 export function releaseUrl(version: string): string {
   const trimmed = version.trim();

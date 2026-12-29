@@ -118,6 +118,13 @@ export interface SaveScanResult {
 
 export interface MigrateSavesResult {
   readonly moved: number;
+  /** Left alone because a save was already at the destination — never overwritten. */
   readonly skipped: number;
+  /**
+   * Could not be moved and are still in the old folder, so not being synced.
+   * Carried separately so the renderer can tell "moved your saves" from a run
+   * that moved nothing or lost some along the way (review M20).
+   */
+  readonly failed: number;
   readonly message: string;
 }
