@@ -138,7 +138,9 @@ export function coresDirFor(root: string, config?: RetroArchConfig): string {
  * `<root>/info`. Used for **labels only**; the `CORE_TABLE` join is untouched.
  */
 export function coreInfoDirFor(root: string, config?: RetroArchConfig): string {
-  return resolveConfigPath(root, configValue(config, 'libretro_info_path')) ?? joinFrom(root, 'info');
+  return (
+    resolveConfigPath(root, configValue(config, 'libretro_info_path')) ?? joinFrom(root, 'info')
+  );
 }
 
 /**

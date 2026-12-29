@@ -182,9 +182,7 @@
             <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
               <hlm-progress-indicator />
             </hlm-progress>
-            <small role="status" aria-live="polite">{{
-              progressMessage() ?? 'Importing…'
-            }}</small>
+            <small role="status" aria-live="polite">{{ progressMessage() ?? 'Importing…' }}</small>
           </div>
         } @else if (result(); as result) {
           <div class="import__result">

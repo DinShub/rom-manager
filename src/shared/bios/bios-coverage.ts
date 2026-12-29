@@ -1,7 +1,4 @@
-import {
-  biosRequirementsForSystem,
-  biosSystemsWithRequirements,
-} from './bios-table';
+import { biosRequirementsForSystem, biosSystemsWithRequirements } from './bios-table';
 import type { BiosRequirement } from './bios-table';
 import { identifyInventory } from './bios-inventory';
 import type { BiosInventory, IdentifiedBiosFile } from './bios-inventory';
@@ -173,7 +170,8 @@ export function launchCoverageForSystem(
       continue;
     }
     const group = entry.requirement.group;
-    const groupMembers = group === undefined ? [entry] : entries.filter((e) => e.requirement.group === group);
+    const groupMembers =
+      group === undefined ? [entry] : entries.filter((e) => e.requirement.group === group);
     const groupUnmet = groupMembers.some((member) => unmet.has(member.requirement));
     if (entry.status === 'misnamed' && groupUnmet) {
       misnamed.push(entry);
@@ -182,7 +180,9 @@ export function launchCoverageForSystem(
     // group with any member at the top of the folder needs no note.
     const metAtRoot = located.some(
       (other) =>
-        groupMembers.includes(other.entry) && other.entry.status === 'present' && !other.inSubfolder,
+        groupMembers.includes(other.entry) &&
+        other.entry.status === 'present' &&
+        !other.inSubfolder,
     );
     if (entry.status === 'present' && inSubfolder && !metAtRoot) {
       unverifiedLocation.push(entry);

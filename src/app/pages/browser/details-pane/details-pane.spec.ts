@@ -40,7 +40,10 @@ describe('DetailsPane — Undo takes back only the last edit (M2)', () => {
   /** Something other than the pane changes the game — the grid, a launch, a scrape. */
   function landElsewhere(change: GameMetadata): void {
     const current = golden();
-    store.patch({ upsertGames: [{ ...current, metadata: { ...current.metadata, ...change } }] }, 'r9');
+    store.patch(
+      { upsertGames: [{ ...current, metadata: { ...current.metadata, ...change } }] },
+      'r9',
+    );
   }
 
   beforeEach(async () => {
@@ -75,7 +78,10 @@ describe('DetailsPane — Undo takes back only the last edit (M2)', () => {
         { provide: MediaService, useValue: { available: () => true } },
         { provide: SyncService, useValue: {} },
         { provide: ConfirmService, useValue: {} },
-        { provide: NotificationService, useValue: { success: () => undefined, info: () => undefined } },
+        {
+          provide: NotificationService,
+          useValue: { success: () => undefined, info: () => undefined },
+        },
       ],
     });
     store = TestBed.inject(LibraryStore);

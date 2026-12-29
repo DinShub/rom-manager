@@ -63,7 +63,9 @@ export class LaunchService {
   }
 
   /** Decides what a Play action should do next, without spawning anything (§11.5). */
-  async resolve(game: Pick<IndexedGame, 'system' | 'romPath'>): Promise<LaunchResolution | undefined> {
+  async resolve(
+    game: Pick<IndexedGame, 'system' | 'romPath'>,
+  ): Promise<LaunchResolution | undefined> {
     const request = this.#request(game);
     if (request === undefined) {
       return undefined;
@@ -147,7 +149,10 @@ export class LaunchService {
   /** Native picker for a custom emulator executable (§11.1). */
   async chooseExecutable(system?: string): Promise<string | undefined> {
     try {
-      const result = await this.#ipc.invoke('launch:choose-executable', system === undefined ? {} : { system });
+      const result = await this.#ipc.invoke(
+        'launch:choose-executable',
+        system === undefined ? {} : { system },
+      );
       return result.path;
     } catch (cause) {
       this.#report('Could not choose an emulator', cause);
@@ -250,7 +255,9 @@ export class LaunchService {
   #report(summary: string, cause: unknown): void {
     this.#errors.report(
       summary,
-      cause instanceof IpcCallError ? cause.toIpcError() : { code: 'unknown', message: 'Unexpected failure.' },
+      cause instanceof IpcCallError
+        ? cause.toIpcError()
+        : { code: 'unknown', message: 'Unexpected failure.' },
     );
   }
 }

@@ -32,9 +32,7 @@ export function buildRetroArchArgs(input: RetroArchArgsInput): string[] {
   return [
     '-L',
     input.corePath,
-    ...(input.appendConfigPath === undefined
-      ? []
-      : ['--appendconfig', input.appendConfigPath]),
+    ...(input.appendConfigPath === undefined ? [] : ['--appendconfig', input.appendConfigPath]),
     ...(input.extraArgs ?? []),
     input.romPath,
   ];

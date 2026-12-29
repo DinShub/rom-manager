@@ -308,7 +308,10 @@
               />
               <span class="export__option-label">
                 Your collections
-                <small>each one as a muOS collection of its own — {{ collections().length }} to write</small>
+                <small
+                  >each one as a muOS collection of its own — {{ collections().length }} to
+                  write</small
+                >
               </span>
             </label>
           }
@@ -621,9 +624,7 @@
             <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
               <hlm-progress-indicator />
             </hlm-progress>
-            <small role="status" aria-live="polite">{{
-              progressMessage() ?? 'Exporting…'
-            }}</small>
+            <small role="status" aria-live="polite">{{ progressMessage() ?? 'Exporting…' }}</small>
           </div>
         } @else if (summary(); as summary) {
           <div class="export__summary">

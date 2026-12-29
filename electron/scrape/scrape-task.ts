@@ -61,18 +61,27 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
       const result = await queue.run(() =>
         deps.client
           .gameInfo(credentials, query, context.signal)
-          .then((response) => (response.game !== undefined ? { value: response.game } : { error: response.error })),
+          .then((response) =>
+            response.game !== undefined ? { value: response.game } : { error: response.error },
+          ),
       );
       return { game: result.value, error: result.error };
     };
 
-    scrapeLog.info('Batch scrape started', { rootPath, games: games.length, mediaTypes, concurrency });
+    scrapeLog.info('Batch scrape started', {
+      rootPath,
+      games: games.length,
+      mediaTypes,
+      concurrency,
+    });
 
     let done = 0;
     const results = await pooledMap(
       games,
       concurrency,
-      async (ref: GameRef): Promise<{ ref: GameRef; outcome?: ScrapeGameOutcome; halted: boolean }> => {
+      async (
+        ref: GameRef,
+      ): Promise<{ ref: GameRef; outcome?: ScrapeGameOutcome; halted: boolean }> => {
         // Once the queue has halted, skip the rest without paying to hash them.
         if (queue.stopped) {
           return { ref, halted: true };
@@ -83,7 +92,9 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
           outcome = await deps.scrapeStore.scrapeGame(rootPath, ref, {
             mediaTypes,
             ...(payload?.mode === undefined ? {} : { mode: payload.mode }),
-            ...(payload?.regionChain === undefined ? {} : { regionChainConfig: payload.regionChain }),
+            ...(payload?.regionChain === undefined
+              ? {}
+              : { regionChainConfig: payload.regionChain }),
             lookup,
             queue,
             signal: context.signal,
@@ -95,7 +106,10 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
           // One game's EPERM or full disk is that game's failure, not the run's
           // (review H3): it used to reject the whole pool, settle the task
           // `failed` with no summary, and leave the other workers writing.
-          scrapeLog.warn('Could not scrape a game', { romPath: ref.romPath, cause: describe(cause) });
+          scrapeLog.warn('Could not scrape a game', {
+            romPath: ref.romPath,
+            cause: describe(cause),
+          });
           outcome = {
             status: 'failed',
             filledFields: [],
@@ -136,7 +150,9 @@ export function createScrapeRunner(deps: ScrapeRunnerDeps): TaskRunner {
         unmatchedGames.push(item.ref);
       } else if (
         status === 'error' &&
-        (error?.kind === 'quota' || error?.kind === 'auth' || (error !== undefined && error === queue.stopError))
+        (error?.kind === 'quota' ||
+          error?.kind === 'auth' ||
+          (error !== undefined && error === queue.stopError))
       ) {
         // Not a per-game failure — a casualty of the halt; the reason is reported.
       } else {

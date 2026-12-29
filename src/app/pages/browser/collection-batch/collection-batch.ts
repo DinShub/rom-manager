@@ -53,7 +53,8 @@ export class CollectionBatch {
   readonly canCreate = computed(() => {
     const name = this.draft().trim();
     return (
-      name !== '' && !this.collections().some((entry) => entry.name.toLowerCase() === name.toLowerCase())
+      name !== '' &&
+      !this.collections().some((entry) => entry.name.toLowerCase() === name.toLowerCase())
     );
   });
 

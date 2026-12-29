@@ -8,8 +8,8 @@
       <hlm-dialog-header>
         <h2 hlmDialogTitle>Collections</h2>
         <p hlmDialogDescription>
-          {{ selectionCount() }} {{ selectionCount() === 1 ? 'game' : 'games' }} selected. A game may
-          be in any number of collections.
+          {{ selectionCount() }} {{ selectionCount() === 1 ? 'game' : 'games' }} selected. A game
+          may be in any number of collections.
         </p>
       </hlm-dialog-header>
 
@@ -19,9 +19,7 @@
             <span class="collections__name" [title]="row.collection.name">
               {{ row.collection.name }}
             </span>
-            <span hlmBadge variant="secondary">
-              {{ row.inSet }} of {{ selectionCount() }}
-            </span>
+            <span hlmBadge variant="secondary"> {{ row.inSet }} of {{ selectionCount() }} </span>
             <span class="collections__actions">
               <button
                 hlmBtn

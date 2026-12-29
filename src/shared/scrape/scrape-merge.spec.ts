@@ -57,7 +57,12 @@ describe('planScrape — fill gaps only (§7.5, task 7.14)', () => {
   };
 
   it('fills only empty, non-manual fields and never overwrites', () => {
-    const plan = planScrape(existing, CANDIDATE, { covers: media('covers'), screenshots: media('screenshots') }, CHAINS);
+    const plan = planScrape(
+      existing,
+      CANDIDATE,
+      { covers: media('covers'), screenshots: media('screenshots') },
+      CHAINS,
+    );
     // developer/publisher/players/rating/releasedate were empty → filled.
     expect(plan.metadata.developer).toBe('Camelot');
     expect(plan.metadata.rating).toBe(0.9);
@@ -71,7 +76,12 @@ describe('planScrape — fill gaps only (§7.5, task 7.14)', () => {
   });
 
   it('downloads only the missing media, skipping slots already on disk', () => {
-    const plan = planScrape(existing, CANDIDATE, { covers: media('covers'), screenshots: media('screenshots') }, CHAINS);
+    const plan = planScrape(
+      existing,
+      CANDIDATE,
+      { covers: media('covers'), screenshots: media('screenshots') },
+      CHAINS,
+    );
     expect(Object.keys(plan.mediaToDownload)).toEqual(['screenshots']);
     expect(plan.skippedMedia).toEqual(['covers']);
   });
@@ -90,12 +100,22 @@ describe('planScrape — explicit overrides (task 7.15)', () => {
   });
 
   it('overwrite mode re-downloads media already present', () => {
-    const plan = planScrape(existing, CANDIDATE, { covers: media('covers') }, { ...CHAINS, mode: 'overwrite' });
+    const plan = planScrape(
+      existing,
+      CANDIDATE,
+      { covers: media('covers') },
+      { ...CHAINS, mode: 'overwrite' },
+    );
     expect(Object.keys(plan.mediaToDownload)).toEqual(['covers']);
   });
 
   it('a per-slot replace re-downloads just that slot under fill-gaps', () => {
-    const plan = planScrape(existing, CANDIDATE, { covers: media('covers') }, { ...CHAINS, replaceMediaTypes: ['covers'] });
+    const plan = planScrape(
+      existing,
+      CANDIDATE,
+      { covers: media('covers') },
+      { ...CHAINS, replaceMediaTypes: ['covers'] },
+    );
     expect(Object.keys(plan.mediaToDownload)).toEqual(['covers']);
   });
 

@@ -72,7 +72,9 @@ function hasExited(child: ChildProcess): boolean {
 function runCloseRequest(file: string, args: readonly string[]): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      execFile(file, [...args], { windowsHide: true, timeout: 5_000 }, (error) => resolve(error === null));
+      execFile(file, [...args], { windowsHide: true, timeout: 5_000 }, (error) =>
+        resolve(error === null),
+      );
     } catch {
       resolve(false);
     }

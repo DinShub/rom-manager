@@ -15,7 +15,8 @@ import { SAVE_STATE_DIRECTORY } from './save-layout';
  * never silently change what an existing folder already ignores.
  */
 
-export const IGNORE_BLOCK_START = '// ROM Manager — generated block, do not edit between the markers';
+export const IGNORE_BLOCK_START =
+  '// ROM Manager — generated block, do not edit between the markers';
 export const IGNORE_BLOCK_END = '// ROM Manager — end generated block';
 
 /**
@@ -67,10 +68,7 @@ export interface IgnoreOptions {
  * `.stignore` can exclude them, and writing one anyway is how the opt-out came
  * to look like it worked.
  */
-export function savestateIgnorePattern(
-  folderPath: string,
-  stateDir: string,
-): string | undefined {
+export function savestateIgnorePattern(folderPath: string, stateDir: string): string | undefined {
   const root = normalisePath(folderPath);
   const state = normalisePath(stateDir);
   if (root === '' || state === '') {
@@ -152,9 +150,7 @@ export function mergeIgnoreFile(
     };
   }
 
-  const endOffset = existing
-    .slice(start + 1)
-    .findIndex((line) => line.trim() === IGNORE_BLOCK_END);
+  const endOffset = existing.slice(start + 1).findIndex((line) => line.trim() === IGNORE_BLOCK_END);
   const end = endOffset === -1 ? existing.length - 1 : start + 1 + endOffset;
   const before = existing.slice(0, start);
   const after = existing.slice(end + 1);

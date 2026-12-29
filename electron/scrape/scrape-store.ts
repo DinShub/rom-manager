@@ -177,9 +177,8 @@ export class ScrapeStore {
 
     const { game, systemId } = context;
     const { crc } = await this.#ensureHashed(request.rootPath, game);
-    const outcome = await matchGame(
-      this.#matchRequest(game, systemId, crc),
-      (query) => this.#deps.client.gameInfo(credentials, query),
+    const outcome = await matchGame(this.#matchRequest(game, systemId, crc), (query) =>
+      this.#deps.client.gameInfo(credentials, query),
     );
     if (outcome.kind === 'error') {
       return { outcome: 'error', message: outcome.error.message };
@@ -194,10 +193,14 @@ export class ScrapeStore {
     return {
       outcome: 'matched',
       matchedVia: outcome.via,
-      gameName: pickByPreference(outcome.game.names, region, (n) => n.region)?.text ?? game.basename,
+      gameName:
+        pickByPreference(outcome.game.names, region, (n) => n.region)?.text ?? game.basename,
       offered: selection.offered,
       existingMedia: Object.keys(game.media) as MediaType[],
-      metadataPreview: scrapedMetadata(outcome.game, { regionChain: region, languageChain: languageChain() }),
+      metadataPreview: scrapedMetadata(outcome.game, {
+        regionChain: region,
+        languageChain: languageChain(),
+      }),
     };
   }
 
@@ -228,7 +231,9 @@ export class ScrapeStore {
       {
         mediaTypes: request.mediaTypes,
         ...(request.mode === undefined ? {} : { mode: request.mode }),
-        ...(request.replaceMediaTypes === undefined ? {} : { replaceMediaTypes: request.replaceMediaTypes }),
+        ...(request.replaceMediaTypes === undefined
+          ? {}
+          : { replaceMediaTypes: request.replaceMediaTypes }),
         lookup: (query) => this.#deps.client.gameInfo(credentials, query),
       },
     );
@@ -243,9 +248,16 @@ export class ScrapeStore {
     }
     const context = await this.#context(request.rootPath, request.system, request.romPath);
     const systemId = 'error' in context ? undefined : context.systemId;
-    const { games, error } = await this.#deps.client.searchGames(credentials, request.term, systemId);
+    const { games, error } = await this.#deps.client.searchGames(
+      credentials,
+      request.term,
+      systemId,
+    );
     if (error !== undefined && games.length === 0) {
-      return { candidates: [], message: error.kind === 'not-found' ? 'No matches found.' : error.message };
+      return {
+        candidates: [],
+        message: error.kind === 'not-found' ? 'No matches found.' : error.message,
+      };
     }
     const region =
       'error' in context
@@ -256,7 +268,9 @@ export class ScrapeStore {
         .filter((candidate) => Number.isFinite(Number(candidate.gameId)))
         .map((candidate) => ({
           gameId: Number(candidate.gameId),
-          name: pickByPreference(candidate.names, region, (n) => n.region)?.text ?? `Game ${candidate.gameId}`,
+          name:
+            pickByPreference(candidate.names, region, (n) => n.region)?.text ??
+            `Game ${candidate.gameId}`,
         })),
     };
   }
@@ -300,7 +314,11 @@ export class ScrapeStore {
         return { status: 'unmatched', ...empty, message: outcome.reason };
       }
       // Already scraped — usually fixed by hand — so a miss changes nothing.
-      return { status: 'skipped', ...empty, message: `${outcome.reason} Its existing scrape was kept.` };
+      return {
+        status: 'skipped',
+        ...empty,
+        message: `${outcome.reason} Its existing scrape was kept.`,
+      };
     }
 
     const { gone, ...summary } = await this.#executeScrape(
@@ -343,7 +361,9 @@ export class ScrapeStore {
     candidate: ScrapedGame,
     credentials: Parameters<ScreenScraperClient['userInfo']>[0],
     options: Omit<ScrapeGameOptions, 'lookup'> & { lookup?: GameLookup },
-  ): Promise<Omit<ScrapeGameOutcome, 'status' | 'matchedVia' | 'error'> & { readonly gone: boolean }> {
+  ): Promise<
+    Omit<ScrapeGameOutcome, 'status' | 'matchedVia' | 'error'> & { readonly gone: boolean }
+  > {
     const region = regionChain(
       fileNameOf(game.romPath),
       options.regionChainConfig ?? (await this.#configuredRegionChain()),
@@ -372,19 +392,34 @@ export class ScrapeStore {
         regionChain: region,
         languageChain: languageChain(),
         ...(options.mode === undefined ? {} : { mode: options.mode }),
-        ...(options.replaceMediaTypes === undefined ? {} : { replaceMediaTypes: options.replaceMediaTypes }),
+        ...(options.replaceMediaTypes === undefined
+          ? {}
+          : { replaceMediaTypes: options.replaceMediaTypes }),
       },
       {
         currentGame: () => this.#currentGame(rootPath, game.system, game.romPath),
         fetchMedia: async (_type, media) => {
           const url = mediaDownloadUrl(media.url, credentials);
           const fetched = await queue.run(async () => {
-            const outcome = await fetchMediaBytes(url, this.#deps.mediaFetch, signal === undefined ? {} : { signal });
+            const outcome = await fetchMediaBytes(
+              url,
+              this.#deps.mediaFetch,
+              signal === undefined ? {} : { signal },
+            );
             return outcome.bytes !== undefined
               ? { value: outcome.bytes }
-              : { error: outcome.error ?? { kind: 'unknown', message: 'The media download failed.', retryable: false } };
+              : {
+                  error: outcome.error ?? {
+                    kind: 'unknown',
+                    message: 'The media download failed.',
+                    retryable: false,
+                  },
+                };
           });
-          return { ...(fetched.value === undefined ? {} : { bytes: fetched.value }), ...(fetched.error === undefined ? {} : { error: fetched.error }) };
+          return {
+            ...(fetched.value === undefined ? {} : { bytes: fetched.value }),
+            ...(fetched.error === undefined ? {} : { error: fetched.error }),
+          };
         },
         installMedia: (current, type, media, bytes) =>
           installMediaBytes({
@@ -434,7 +469,10 @@ export class ScrapeStore {
     credentials: Parameters<ScreenScraperClient['userInfo']>[0],
   ): Promise<ScrapedGame | undefined> {
     if (request.gameId !== undefined) {
-      const result = await this.#deps.client.gameInfo(credentials, { systemId, gameId: request.gameId });
+      const result = await this.#deps.client.gameInfo(credentials, {
+        systemId,
+        gameId: request.gameId,
+      });
       return result.game;
     }
     const cached = this.#matchCache.get(this.#cacheKey(request.rootPath, game.romPath));
@@ -529,7 +567,11 @@ export class ScrapeStore {
     }
   }
 
-  async #currentGame(rootPath: string, system: string, romPath: string): Promise<IndexedGame | undefined> {
+  async #currentGame(
+    rootPath: string,
+    system: string,
+    romPath: string,
+  ): Promise<IndexedGame | undefined> {
     const index = await this.#deps.indexes.load(rootPath);
     return index === undefined ? undefined : findGame(index, system, romPath);
   }

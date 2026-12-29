@@ -23,8 +23,18 @@ function buildZip(files: readonly { name: string; data: Uint8Array }[]): Uint8Ar
   for (const file of files) {
     const size = file.data.length;
     const crc = crc32(file.data);
-    const local = localFileHeader({ name: file.name, dos, uncompressedSize: size, method: ZIP_METHOD_STORE });
-    const descriptor = dataDescriptor({ crc32: crc, compressedSize: size, uncompressedSize: size, zip64: false });
+    const local = localFileHeader({
+      name: file.name,
+      dos,
+      uncompressedSize: size,
+      method: ZIP_METHOD_STORE,
+    });
+    const descriptor = dataDescriptor({
+      crc32: crc,
+      compressedSize: size,
+      uncompressedSize: size,
+      zip64: false,
+    });
     parts.push(local, file.data, descriptor);
     central.push(
       centralDirectoryHeader({
@@ -92,10 +102,14 @@ describe('readZipCentralDirectory / readInnerRomCrc (task 7.8)', () => {
   it('enumerates every entry with its recorded crc', async () => {
     const a = encoder.encode('aaaa');
     const b = encoder.encode('bbbbbb');
-    const entries = await readZipCentralDirectory(reader(buildZip([
-      { name: 'a.bin', data: a },
-      { name: 'b.bin', data: b },
-    ])));
+    const entries = await readZipCentralDirectory(
+      reader(
+        buildZip([
+          { name: 'a.bin', data: a },
+          { name: 'b.bin', data: b },
+        ]),
+      ),
+    );
     expect(entries.map((e) => e.name)).toEqual(['a.bin', 'b.bin']);
     expect(entries[0]?.crc32).toBe(crc32Hex(a));
     expect(entries[1]?.uncompressedSize).toBe(b.length);
@@ -125,7 +139,13 @@ describe('readZipCentralDirectory / readInnerRomCrc (task 7.8)', () => {
 
     it('resolves a local-header offset past 4 GiB when it is the only promoted field', async () => {
       const [entry] = await readZipCentralDirectory(
-        reader(centralOnly({ compressedSize: 1000, uncompressedSize: 2000, localHeaderOffset: 5_000_000_000 })),
+        reader(
+          centralOnly({
+            compressedSize: 1000,
+            uncompressedSize: 2000,
+            localHeaderOffset: 5_000_000_000,
+          }),
+        ),
       );
       expect(entry?.localHeaderOffset).toBe(5_000_000_000);
       expect(entry?.uncompressedSize).toBe(2000);
@@ -134,7 +154,13 @@ describe('readZipCentralDirectory / readInnerRomCrc (task 7.8)', () => {
 
     it('reads a promoted compressed size from the first slot when the uncompressed one was not promoted', async () => {
       const [entry] = await readZipCentralDirectory(
-        reader(centralOnly({ compressedSize: 4_300_000_000, uncompressedSize: 100, localHeaderOffset: 64 })),
+        reader(
+          centralOnly({
+            compressedSize: 4_300_000_000,
+            uncompressedSize: 100,
+            localHeaderOffset: 64,
+          }),
+        ),
       );
       expect(entry?.compressedSize).toBe(4_300_000_000);
       expect(entry?.uncompressedSize).toBe(100);

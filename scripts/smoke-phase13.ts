@@ -228,7 +228,10 @@ async function main(): Promise<void> {
   // E1 — a custom emulator: node runs a marker script and exits 0.
   const marker = path.join(work, 'played.txt');
   const script = path.join(work, 'fake-emulator.js');
-  await writeFile(script, `require('fs').writeFileSync(${JSON.stringify(marker)}, process.argv[2] ?? '');`);
+  await writeFile(
+    script,
+    `require('fs').writeFileSync(${JSON.stringify(marker)}, process.argv[2] ?? '');`,
+  );
   await settings.update((current) => ({
     ...current,
     launch: {
@@ -266,7 +269,10 @@ async function main(): Promise<void> {
   if (existsSync(overrideCfg)) {
     const cfg = await readFile(overrideCfg, 'utf8');
     const expectedBios = path.join(root, 'BIOS').replace(/\\/g, '/');
-    check('override points system_directory at the library BIOS', cfg.includes(`system_directory = "${expectedBios}"`));
+    check(
+      'override points system_directory at the library BIOS',
+      cfg.includes(`system_directory = "${expectedBios}"`),
+    );
   }
   await waitUntil(() => launch.listRunning().length === 0);
 
@@ -275,7 +281,10 @@ async function main(): Promise<void> {
     ...current,
     launch: {
       ...current.launch,
-      emulators: { ...current.launch.emulators, dreamcast: { system: 'dreamcast', kind: 'retroarch' } },
+      emulators: {
+        ...current.launch.emulators,
+        dreamcast: { system: 'dreamcast', kind: 'retroarch' },
+      },
     },
   }));
   const blocked = await launch.play({ rootPath: root, system: 'dreamcast', romPath: dcRom });
@@ -294,7 +303,10 @@ async function main(): Promise<void> {
     romPath: gbaRom,
   });
   check('RetroArch args end with the ROM path', args[args.length - 1] === gbaRom);
-  check('RetroArch args carry -L and --appendconfig', args.includes('-L') && args.includes('--appendconfig'));
+  check(
+    'RetroArch args carry -L and --appendconfig',
+    args.includes('-L') && args.includes('--appendconfig'),
+  );
   check(
     'override config round-trips a path',
     buildOverrideConfig({ systemDir: 'D:\\X\\BIOS' }).includes('system_directory = "D:/X/BIOS"'),

@@ -116,7 +116,9 @@ export class ZipEntryCheck {
     }
     const actual = crc32Final(this.#crc).toString(16).padStart(8, '0');
     if (actual !== crc32.toLowerCase()) {
-      throw new Error(`Corrupt zip: ${name} failed its CRC check (expected ${crc32}, got ${actual}).`);
+      throw new Error(
+        `Corrupt zip: ${name} failed its CRC check (expected ${crc32}, got ${actual}).`,
+      );
     }
   }
 }

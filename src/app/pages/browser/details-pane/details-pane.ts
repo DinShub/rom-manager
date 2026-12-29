@@ -410,7 +410,11 @@ export class DetailsPane {
     this.#lastEdit.set(undefined);
     // Not a hand edit: the patch restores the marks the edit moved, rather
     // than the write re-deriving them from the "change" an undo represents.
-    await this.#library.updateMetadata(game, (current) => applyMetadataPatch(current, edit.undo), {});
+    await this.#library.updateMetadata(
+      game,
+      (current) => applyMetadataPatch(current, edit.undo),
+      {},
+    );
   }
 
   async #save(next: GameMetadata): Promise<void> {

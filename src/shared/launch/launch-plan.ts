@@ -180,11 +180,7 @@ export function findSystemCoverage(
  * - `ok` — the path is healthy; proceed.
  */
 export type EmulatorPathOutcome =
-  | 'ok'
-  | 'custom-missing'
-  | 'custom-script'
-  | 'user-retroarch-missing'
-  | 'needs-preparation';
+  'ok' | 'custom-missing' | 'custom-script' | 'user-retroarch-missing' | 'needs-preparation';
 
 export interface EmulatorPathFacts {
   readonly kind: EmulatorKind;

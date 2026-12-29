@@ -482,7 +482,10 @@ export class RetroArchInstaller {
    * is a different kind of act from writing into one the app owns, and a working
    * core is not the app's to swap out.
    */
-  ensureCore(core: string, options: EnsureCoreOptions = {}): Promise<{ path: string; installed: boolean }> {
+  ensureCore(
+    core: string,
+    options: EnsureCoreOptions = {},
+  ): Promise<{ path: string; installed: boolean }> {
     // Per core (M23): the download `.partial` and the `.dll` are per core.
     return this.#exclusive(`core:${core}`, () => this.#ensureCore(core, options));
   }
@@ -521,7 +524,11 @@ export class RetroArchInstaller {
 
     options.onProgress?.({ message: `Installing ${core}…` });
     try {
-      await extractZip(archivePath, coresDir, options.signal === undefined ? {} : { signal: options.signal });
+      await extractZip(
+        archivePath,
+        coresDir,
+        options.signal === undefined ? {} : { signal: options.signal },
+      );
     } finally {
       await rm(archivePath, { force: true }).catch(() => undefined);
     }
@@ -563,7 +570,11 @@ export class RetroArchInstaller {
         logger: this.#logger,
       });
       try {
-        await extractZip(archivePath, stagingDir, options.signal === undefined ? {} : { signal: options.signal });
+        await extractZip(
+          archivePath,
+          stagingDir,
+          options.signal === undefined ? {} : { signal: options.signal },
+        );
       } finally {
         await rm(archivePath, { force: true }).catch(() => undefined);
       }

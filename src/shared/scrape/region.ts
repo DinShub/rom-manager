@@ -99,11 +99,7 @@ export function normaliseRegionChain(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];
   }
-  return dedupe(
-    value
-      .filter(isSelectableRegion)
-      .map((code) => code.toLowerCase()),
-  );
+  return dedupe(value.filter(isSelectableRegion).map((code) => code.toLowerCase()));
 }
 
 /** Extracts region codes from a ROM filename's `(…)` tags, in order, deduped. */

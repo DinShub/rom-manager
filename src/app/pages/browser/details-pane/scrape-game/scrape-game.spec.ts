@@ -8,7 +8,10 @@ import {
   FIXTURE_ROOT,
   createFixtureLibrary,
 } from '../../../../../shared/library/testing/fixture-library';
-import type { ScrapeMatchResult, ScrapeSearchResult } from '../../../../../shared/scrape/scrape-flow';
+import type {
+  ScrapeMatchResult,
+  ScrapeSearchResult,
+} from '../../../../../shared/scrape/scrape-flow';
 import { LibraryStore } from '../../../../core/library/library-store';
 import { ScraperService } from '../../../../core/scrape/scraper.service';
 import { ScrapeGame } from './scrape-game';

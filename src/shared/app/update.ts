@@ -200,8 +200,7 @@ export type CheckSkipReason = 'automatic-off' | 'not-due' | 'metered';
 
 /** `shouldCheck` with its reasoning kept, so the UI can say what happened. */
 export type CheckDecision =
-  | { readonly check: true }
-  | { readonly check: false; readonly reason: CheckSkipReason };
+  { readonly check: true } | { readonly check: false; readonly reason: CheckSkipReason };
 
 /**
  * Whether an automatic check is due (§20.3), and if not, why (§22.1).
@@ -257,7 +256,8 @@ function isDue(lastCheckedAt: string | undefined, now: Date, schedule: CheckSche
 }
 
 /** `ok`, or the §20.4 refusal sentence — a refusal is a normal outcome here. */
-export type InstallVerdict = { readonly ok: true } | { readonly ok: false; readonly refusal: string };
+export type InstallVerdict =
+  { readonly ok: true } | { readonly ok: false; readonly refusal: string };
 
 export interface InstallGuardInput {
   readonly availability: UpdateAvailability;
@@ -299,8 +299,7 @@ export function canInstallNow(state: UpdateState, input: InstallGuardInput): Ins
   const games = input.gamesRunning.filter((name) => name.trim() !== '');
   if (games.length > 0) {
     const [first, ...rest] = games;
-    const subject =
-      rest.length === 0 ? `${first} is running` : `${games.length} games are running`;
+    const subject = rest.length === 0 ? `${first} is running` : `${games.length} games are running`;
     return {
       ok: false,
       refusal: `${subject} — close ${rest.length === 0 ? 'it' : 'them'} first; the update installs on the next quit either way.`,

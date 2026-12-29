@@ -1,6 +1,9 @@
 import { stat } from 'node:fs/promises';
 
-import { deriveBiosCoverage, unsatisfiedBiosSystemCount } from '../../src/shared/bios/bios-coverage';
+import {
+  deriveBiosCoverage,
+  unsatisfiedBiosSystemCount,
+} from '../../src/shared/bios/bios-coverage';
 import {
   biosFileNeedsHash,
   identifyBiosFile,
@@ -14,7 +17,13 @@ import type { LibraryMutateFs } from '../../src/shared/library/fs';
 import { isFileLike } from '../../src/shared/library/fs';
 import { biosDirectoryFor } from '../../src/shared/library/layout';
 import type { IpcError } from '../../src/shared/ipc/errors';
-import { compareNames, directoryOf, fileNameOf, pathKey, samePath } from '../../src/shared/library/paths';
+import {
+  compareNames,
+  directoryOf,
+  fileNameOf,
+  pathKey,
+  samePath,
+} from '../../src/shared/library/paths';
 import { isSyncArtefactDirectory, isSyncArtefactFile } from '../../src/shared/sync/sync-artefacts';
 import { copyFileAtomic } from '../fs-atomic';
 import { hashFileMd5 } from './bios-hasher';
@@ -97,7 +106,11 @@ export class BiosStore {
 
     const biosPath = await this.#resolveBiosPath(rootPath);
     const built = await this.#build(biosPath, index.bios, options);
-    const inventory: BiosInventory = { biosPath, scannedAt: new Date().toISOString(), files: built.files };
+    const inventory: BiosInventory = {
+      biosPath,
+      scannedAt: new Date().toISOString(),
+      files: built.files,
+    };
 
     await this.#patch(rootPath, inventory);
     const summary = summarise(inventory, built.hashed, built.reused);
@@ -163,7 +176,11 @@ export class BiosStore {
       let md5: string | undefined;
       if (biosFileNeedsHash(fileName, info.size)) {
         const prior = cached.get(pathKey(full));
-        if (prior?.md5 !== undefined && prior.size === info.size && prior.mtimeMs === info.mtimeMs) {
+        if (
+          prior?.md5 !== undefined &&
+          prior.size === info.size &&
+          prior.mtimeMs === info.mtimeMs
+        ) {
           md5 = prior.md5; // unchanged since last scan — reuse the hash (§5.5)
           reused += 1;
         } else {
@@ -193,7 +210,12 @@ export class BiosStore {
         }
       }
 
-      files.push({ path: full, size: info.size, mtimeMs: info.mtimeMs, ...(md5 === undefined ? {} : { md5 }) });
+      files.push({
+        path: full,
+        size: info.size,
+        mtimeMs: info.mtimeMs,
+        ...(md5 === undefined ? {} : { md5 }),
+      });
       done += 1;
       options.onProgress?.({ completed: done, total: names.length, message: fileName });
     }
@@ -274,7 +296,10 @@ export class BiosStore {
     // Only files that are junk or wrong may be deleted — a present or misnamed
     // image is a file the user wants, so deleting it is refused (§10.6).
     if (identified.state !== 'unknown' && identified.state !== 'bad') {
-      throw fail('invalid-request', `${fileNameOf(path)} is a recognised BIOS and will not be deleted.`);
+      throw fail(
+        'invalid-request',
+        `${fileNameOf(path)} is a recognised BIOS and will not be deleted.`,
+      );
     }
 
     await this.#fs.deleteFile(path);
@@ -288,7 +313,11 @@ export class BiosStore {
   async #refresh(rootPath: string, biosPath: string): Promise<BiosInventory> {
     const index = await this.#indexes.load(rootPath);
     const built = await this.#build(biosPath, index?.bios, {});
-    const inventory: BiosInventory = { biosPath, scannedAt: new Date().toISOString(), files: built.files };
+    const inventory: BiosInventory = {
+      biosPath,
+      scannedAt: new Date().toISOString(),
+      files: built.files,
+    };
     await this.#patch(rootPath, inventory);
     return inventory;
   }
@@ -385,8 +414,7 @@ export interface BiosChangeOutcome {
 
 function summarise(inventory: BiosInventory, hashed: number, reused: number): BiosScanSummary {
   const identified = identifyInventory(inventory);
-  const count = (state: string): number =>
-    identified.filter((file) => file.state === state).length;
+  const count = (state: string): number => identified.filter((file) => file.state === state).length;
   return {
     files: inventory.files.length,
     hashed,

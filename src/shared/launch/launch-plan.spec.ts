@@ -43,7 +43,10 @@ describe('launch plan (§11.5, task 13.7)', () => {
 
   describe('defaultEmulatorConfig', () => {
     it('synthesises a bare RetroArch config for a managed system', () => {
-      expect(defaultEmulatorConfig('gba', 'retroarch')).toEqual({ system: 'gba', kind: 'retroarch' });
+      expect(defaultEmulatorConfig('gba', 'retroarch')).toEqual({
+        system: 'gba',
+        kind: 'retroarch',
+      });
     });
     it('returns nothing for RetroArch on a standalone-only system, or for custom', () => {
       expect(defaultEmulatorConfig('ps2', 'retroarch')).toBeUndefined();
@@ -210,13 +213,24 @@ describe('launch plan (§11.5, task 13.7)', () => {
     });
 
     it('flags a custom emulator whose executable is gone', () => {
-      expect(emulatorPathOutcome({ kind: 'custom', customExecutableExists: false })).toBe('custom-missing');
+      expect(emulatorPathOutcome({ kind: 'custom', customExecutableExists: false })).toBe(
+        'custom-missing',
+      );
     });
 
     it('refuses a .bat/.cmd custom emulator — it cannot be spawned without a shell (M22)', () => {
-      for (const script of ['C:\\Emu\\run.bat', 'C:\\Emu\\RUN.CMD', 'C:\\Emu\\run.bat. ', 'C:\\Emu\\go.Cmd']) {
+      for (const script of [
+        'C:\\Emu\\run.bat',
+        'C:\\Emu\\RUN.CMD',
+        'C:\\Emu\\run.bat. ',
+        'C:\\Emu\\go.Cmd',
+      ]) {
         expect(
-          emulatorPathOutcome({ kind: 'custom', customExecutableExists: true, customExecutablePath: script }),
+          emulatorPathOutcome({
+            kind: 'custom',
+            customExecutableExists: true,
+            customExecutablePath: script,
+          }),
           script,
         ).toBe('custom-script');
       }
@@ -224,9 +238,17 @@ describe('launch plan (§11.5, task 13.7)', () => {
     });
 
     it('lets an .exe or a .com through — both spawn directly', () => {
-      for (const program of ['C:\\Emu\\dolphin.exe', 'C:\\Emu\\dosbox.com', 'C:\\Emu\\batch-tools\\emu.exe']) {
+      for (const program of [
+        'C:\\Emu\\dolphin.exe',
+        'C:\\Emu\\dosbox.com',
+        'C:\\Emu\\batch-tools\\emu.exe',
+      ]) {
         expect(
-          emulatorPathOutcome({ kind: 'custom', customExecutableExists: true, customExecutablePath: program }),
+          emulatorPathOutcome({
+            kind: 'custom',
+            customExecutableExists: true,
+            customExecutablePath: program,
+          }),
           program,
         ).toBe('ok');
       }
@@ -235,7 +257,11 @@ describe('launch plan (§11.5, task 13.7)', () => {
 
     it('still says missing first for a script that is not there', () => {
       expect(
-        emulatorPathOutcome({ kind: 'custom', customExecutableExists: false, customExecutablePath: 'C:\\x.bat' }),
+        emulatorPathOutcome({
+          kind: 'custom',
+          customExecutableExists: false,
+          customExecutablePath: 'C:\\x.bat',
+        }),
       ).toBe('custom-missing');
     });
 
@@ -245,13 +271,21 @@ describe('launch plan (§11.5, task 13.7)', () => {
 
     it('flags a user-set RetroArch folder that has no retroarch.exe', () => {
       expect(
-        emulatorPathOutcome({ kind: 'retroarch', retroarchExeFound: false, userRetroarchDirBroken: true }),
+        emulatorPathOutcome({
+          kind: 'retroarch',
+          retroarchExeFound: false,
+          userRetroarchDirBroken: true,
+        }),
       ).toBe('user-retroarch-missing');
     });
 
     it('asks for preparation when managed RetroArch is simply not downloaded', () => {
       expect(
-        emulatorPathOutcome({ kind: 'retroarch', retroarchExeFound: false, userRetroarchDirBroken: false }),
+        emulatorPathOutcome({
+          kind: 'retroarch',
+          retroarchExeFound: false,
+          userRetroarchDirBroken: false,
+        }),
       ).toBe('needs-preparation');
     });
   });

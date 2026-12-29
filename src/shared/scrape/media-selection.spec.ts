@@ -2,8 +2,14 @@ import { mediaTargetExtension, selectMedia } from './media-selection';
 import { regionChain } from './region';
 import type { ScrapedGame, ScrapedMedia } from './screenscraper';
 
-function media(partial: Partial<ScrapedMedia> & Pick<ScrapedMedia, 'ssType' | 'type'>): ScrapedMedia {
-  return { format: 'png', url: `https://x/${partial.ssType}-${partial.region ?? 'x'}.png`, ...partial };
+function media(
+  partial: Partial<ScrapedMedia> & Pick<ScrapedMedia, 'ssType' | 'type'>,
+): ScrapedMedia {
+  return {
+    format: 'png',
+    url: `https://x/${partial.ssType}-${partial.region ?? 'x'}.png`,
+    ...partial,
+  };
 }
 
 const GAME: ScrapedGame = {

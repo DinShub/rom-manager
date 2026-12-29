@@ -49,13 +49,22 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 
 /** Builds a real `.zip` with one or more entries, via the project's ZipWriter. */
-async function buildZip(zipPath: string, entries: { name: string; bytes: Buffer }[]): Promise<void> {
+async function buildZip(
+  zipPath: string,
+  entries: { name: string; bytes: Buffer }[],
+): Promise<void> {
   const out = createWriteStream(zipPath);
   const writer = new ZipWriter(out);
   for (const entry of entries) {
-    await writer.addFile(entry.name, Readable.from(entry.bytes), entry.bytes.length, 1_700_000_000_000, {
-      signal: new AbortController().signal,
-    });
+    await writer.addFile(
+      entry.name,
+      Readable.from(entry.bytes),
+      entry.bytes.length,
+      1_700_000_000_000,
+      {
+        signal: new AbortController().signal,
+      },
+    );
   }
   await writer.finish();
   out.end();
@@ -113,7 +122,10 @@ async function main(): Promise<void> {
   const bareSource = path.join(src, 'Advance Wars (USA).gba');
   await writeFile(bareSource, bytes('advance-wars', 8192));
   const barePlan = await store.plan({ rootPath: root, paths: [bareSource] });
-  check('plan resolves a .gba to gba, ready', barePlan.summary.ready === 1 && barePlan.items[0]?.system === 'gba');
+  check(
+    'plan resolves a .gba to gba, ready',
+    barePlan.summary.ready === 1 && barePlan.items[0]?.system === 'gba',
+  );
   const bareResult = await store.import({ rootPath: root, paths: [bareSource] });
   check('imports one game', bareResult.added === 1, `systems: ${bareResult.systems.join(', ')}`);
   const bareGame = gameAt('gba', 'Advance Wars (USA).gba');
@@ -149,19 +161,28 @@ async function main(): Promise<void> {
     paths: [ff7Zip],
     overrides: [{ path: ff7Zip, system: 'psx' }],
   });
-  check('the set is one game, not two', ff7Plan.items.length === 1 && ff7Plan.items[0]?.files.length === 2);
+  check(
+    'the set is one game, not two',
+    ff7Plan.items.length === 1 && ff7Plan.items[0]?.files.length === 2,
+  );
   const ff7Result = await store.import({
     rootPath: root,
     paths: [ff7Zip],
     overrides: [{ path: ff7Zip, system: 'psx' }],
   });
-  check('imports the set into a new psx system', ff7Result.added === 1 && ff7Result.systems.includes('psx'));
+  check(
+    'imports the set into a new psx system',
+    ff7Result.added === 1 && ff7Result.systems.includes('psx'),
+  );
   check(
     'both cue and bin land in Roms/psx',
     existsSync(path.join(roms, 'psx', 'Final Fantasy VII (USA).cue')) &&
       existsSync(path.join(roms, 'psx', 'Final Fantasy VII (USA).bin')),
   );
-  check('the new psx system is in the index', current().systems.some((s) => s.key === 'psx'));
+  check(
+    'the new psx system is in the index',
+    current().systems.some((s) => s.key === 'psx'),
+  );
   check('the disc set is a single indexed game', (current().games['psx'] ?? []).length === 1);
 
   // ── D. Archive-native system copied verbatim (§8.5.2) ──────────────────────
@@ -191,14 +212,22 @@ async function main(): Promise<void> {
   const dupPlan = await store.plan({ rootPath: root, paths: [dupZip] });
   check('same bytes, different name → duplicate', dupPlan.summary.duplicates === 1);
   const dupResult = await store.import({ rootPath: root, paths: [dupZip] });
-  check('a duplicate re-import adds nothing', dupResult.added === 0 && dupResult.skippedDuplicate === 1);
+  check(
+    'a duplicate re-import adds nothing',
+    dupResult.added === 0 && dupResult.skippedDuplicate === 1,
+  );
 
   // ── F. Name collision — skip, then rename (§8.5.4) ─────────────────────────
   console.log('\nre-import — name collision:');
   const clashZip = path.join(src, 'smw-v2.zip');
-  await buildZip(clashZip, [{ name: 'Super Mario World (USA).sfc', bytes: bytes('smw-v2', 16384) }]); // same name, new bytes
+  await buildZip(clashZip, [
+    { name: 'Super Mario World (USA).sfc', bytes: bytes('smw-v2', 16384) },
+  ]); // same name, new bytes
   const skipResult = await store.import({ rootPath: root, paths: [clashZip] });
-  check('a name clash is skipped by default', skipResult.added === 0 && skipResult.skippedCollision === 1);
+  check(
+    'a name clash is skipped by default',
+    skipResult.added === 0 && skipResult.skippedCollision === 1,
+  );
   const renameResult = await store.import({
     rootPath: root,
     paths: [clashZip],
@@ -215,7 +244,10 @@ async function main(): Promise<void> {
   const evilZip = path.join(src, 'evil.zip');
   await buildZip(evilZip, [{ name: '../escape.gba', bytes: bytes('evil') }]);
   const evilPlan = await store.plan({ rootPath: root, paths: [evilZip] });
-  check('an escaping archive is refused', evilPlan.summary.failed === 1 && evilPlan.items[0]?.status === 'failed');
+  check(
+    'an escaping archive is refused',
+    evilPlan.summary.failed === 1 && evilPlan.items[0]?.status === 'failed',
+  );
   check('nothing was written outside Roms', !existsSync(path.join(work, 'escape.gba')));
 
   // ── H. Bulk folder import, index filled live (§8.5.5) ──────────────────────
@@ -249,9 +281,14 @@ async function main(): Promise<void> {
     cancelled = true;
   }
   check('a pre-aborted import throws and imports nothing', cancelled);
-  check('no Zelda game was added', (current().games['gba'] ?? []).every((g) => !g.basename.startsWith('Zelda')));
+  check(
+    'no Zelda game was added',
+    (current().games['gba'] ?? []).every((g) => !g.basename.startsWith('Zelda')),
+  );
 
-  console.log(`\n${failures === 0 ? '✓ all Phase 14 checks passed' : `✗ ${failures} check(s) failed`}`);
+  console.log(
+    `\n${failures === 0 ? '✓ all Phase 14 checks passed' : `✗ ${failures} check(s) failed`}`,
+  );
   console.log(`  (${patches} index patches broadcast; work dir ${work})`);
   process.exit(failures === 0 ? 0 : 1);
 }

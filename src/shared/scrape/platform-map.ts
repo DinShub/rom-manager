@@ -209,7 +209,10 @@ export function screenScraperPlatformId(
 }
 
 /** True when a system can be scraped at all — used to disable the action (7.3). */
-export function isScrapablePlatform(scrapePlatform: string | undefined, systemKey: string): boolean {
+export function isScrapablePlatform(
+  scrapePlatform: string | undefined,
+  systemKey: string,
+): boolean {
   return screenScraperPlatformId(scrapePlatform, systemKey) !== undefined;
 }
 

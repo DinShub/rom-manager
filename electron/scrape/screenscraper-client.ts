@@ -87,7 +87,11 @@ export class ScreenScraperClient {
     if (account === undefined) {
       // A clean 200 with no user record means the account was not accepted.
       return {
-        error: { kind: 'auth', message: 'ScreenScraper did not accept the credentials.', retryable: false },
+        error: {
+          kind: 'auth',
+          message: 'ScreenScraper did not accept the credentials.',
+          retryable: false,
+        },
       };
     }
     return { account };
@@ -182,7 +186,9 @@ export class ScreenScraperClient {
         request: describeScraperRequest(request, this.#baseUrl),
         cause: describe(cause),
       });
-      return { error: { kind: 'network', message: 'Could not reach ScreenScraper.', retryable: true } };
+      return {
+        error: { kind: 'network', message: 'Could not reach ScreenScraper.', retryable: true },
+      };
     }
 
     const body = await response.text().catch(() => '');

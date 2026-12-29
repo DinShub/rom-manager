@@ -42,7 +42,11 @@ describe('checking a zip entry while it is extracted (review 2026-12, H7)', () =
     });
 
     it('accepts an empty entry whose CRC is zero', () => {
-      const check = new ZipEntryCheck({ name: 'empty.txt', crc32: '00000000', uncompressedSize: 0 });
+      const check = new ZipEntryCheck({
+        name: 'empty.txt',
+        crc32: '00000000',
+        uncompressedSize: 0,
+      });
       expect(() => check.finish()).not.toThrow();
     });
 
@@ -76,14 +80,18 @@ describe('checking a zip entry while it is extracted (review 2026-12, H7)', () =
 
   describe('zipEntryRefusal', () => {
     it('lets STORE and DEFLATE through', () => {
-      expect(zipEntryRefusal({ name: 'a', method: ZIP_METHOD_STORE, encrypted: false })).toBeUndefined();
-      expect(zipEntryRefusal({ name: 'a', method: ZIP_METHOD_DEFLATE, encrypted: false })).toBeUndefined();
+      expect(
+        zipEntryRefusal({ name: 'a', method: ZIP_METHOD_STORE, encrypted: false }),
+      ).toBeUndefined();
+      expect(
+        zipEntryRefusal({ name: 'a', method: ZIP_METHOD_DEFLATE, encrypted: false }),
+      ).toBeUndefined();
     });
 
     it('refuses a password-protected entry rather than writing ciphertext', () => {
-      expect(zipEntryRefusal({ name: 'a.iso', method: ZIP_METHOD_DEFLATE, encrypted: true })).toMatch(
-        /password-protected/,
-      );
+      expect(
+        zipEntryRefusal({ name: 'a.iso', method: ZIP_METHOD_DEFLATE, encrypted: true }),
+      ).toMatch(/password-protected/);
     });
 
     it('refuses a method it cannot read', () => {

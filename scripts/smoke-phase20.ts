@@ -32,7 +32,11 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { FORCE_DEV_UPDATES_ENV, createUpdater, resolveUpdateAvailability } from '../electron/update/updater';
+import {
+  FORCE_DEV_UPDATES_ENV,
+  createUpdater,
+  resolveUpdateAvailability,
+} from '../electron/update/updater';
 import { SettingsStore } from '../electron/settings-store';
 import type { Logger } from '../electron/logger';
 import type { UpdateState } from '../src/shared/app/update';
@@ -118,7 +122,11 @@ async function serveFeed(dir: string, name: string): Promise<Feed> {
   const port = typeof address === 'object' && address !== null ? address.port : 0;
   const url = `http://127.0.0.1:${port}/`;
   const configPath = path.join(dir, `${name}-app-update.yml`);
-  await writeFile(configPath, `provider: generic\nurl: ${url}\nupdaterCacheDirName: rom-manager-smoke\n`, 'utf8');
+  await writeFile(
+    configPath,
+    `provider: generic\nurl: ${url}\nupdaterCacheDirName: rom-manager-smoke\n`,
+    'utf8',
+  );
   return {
     dir,
     url,
@@ -159,7 +167,9 @@ function checkPipelineConfiguration(): void {
   const publish = pkg.build?.publish?.[0];
   check(
     'build.publish names the GitHub repository, which is what writes app-update.yml',
-    publish?.provider === 'github' && publish?.owner === 'DinShub' && publish?.repo === 'rom-manager',
+    publish?.provider === 'github' &&
+      publish?.owner === 'DinShub' &&
+      publish?.repo === 'rom-manager',
     `${publish?.provider}:${publish?.owner}/${publish?.repo}`,
   );
 
@@ -247,8 +257,7 @@ async function main(): Promise<void> {
   await inert.download();
   check(
     'its state is unavailable, carrying the portable reason',
-    inertState.status === 'unavailable' &&
-      inertState.availability.capability === 'notify-only',
+    inertState.status === 'unavailable' && inertState.availability.capability === 'notify-only',
     inertState.status === 'unavailable' ? inertState.availability.reason.slice(0, 48) + '…' : '',
   );
   check('and it made no HTTP request at all', feed.requests() === 0, `${feed.requests()} requests`);
@@ -275,7 +284,10 @@ async function main(): Promise<void> {
   });
 
   const afterCheck = await updater.check(true);
-  check('the check ran through the checking state', states.some((state) => state.status === 'checking'));
+  check(
+    'the check ran through the checking state',
+    states.some((state) => state.status === 'checking'),
+  );
   check(
     'the feed reports 999.0.0 as available',
     afterCheck.status === 'available' && afterCheck.version === '999.0.0',

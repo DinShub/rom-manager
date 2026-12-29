@@ -2,11 +2,7 @@ import { matchGame } from '../match';
 import type { GameLookup } from '../match';
 import { classifyHttpStatus, parseAccountInfo, parseGame } from '../screenscraper-parse';
 import type { ScraperCredentials } from '../screenscraper';
-import {
-  gameInfoRequest,
-  scraperRequestUrl,
-  userInfoRequest,
-} from '../screenscraper-request';
+import { gameInfoRequest, scraperRequestUrl, userInfoRequest } from '../screenscraper-request';
 import {
   DEFAULT_MOCK_GAME,
   defaultMockConfig,
@@ -14,7 +10,12 @@ import {
   mockScreenScraperResponse,
 } from './mock-screenscraper';
 
-const CREDS: ScraperCredentials = { devid: 'testdev', devpassword: 'testpass', ssid: 'me', sspassword: 'pw' };
+const CREDS: ScraperCredentials = {
+  devid: 'testdev',
+  devpassword: 'testpass',
+  ssid: 'me',
+  sspassword: 'pw',
+};
 
 /** Rebuilds the client's lookup out of the pure pieces, over the mock (7.20). */
 function makeLookup(config = defaultMockConfig()): GameLookup {
@@ -42,23 +43,39 @@ describe('mock ScreenScraper server (task 7.20)', () => {
   });
 
   it('reports the lower allowance without a member account', () => {
-    const { body } = mockScreenScraperResponse('ssuserInfos.php', {
-      devid: 'testdev',
-      devpassword: 'testpass',
-    }, defaultMockConfig());
+    const { body } = mockScreenScraperResponse(
+      'ssuserInfos.php',
+      {
+        devid: 'testdev',
+        devpassword: 'testpass',
+      },
+      defaultMockConfig(),
+    );
     expect(parseAccountInfo(JSON.parse(body as string))?.maxThreads).toBe(1);
   });
 
   it('rejects wrong developer credentials with an auth error', async () => {
     const fetch = mockScreenScraperFetch();
-    const bad = gameInfoRequest({ devid: 'nope', devpassword: 'nope' }, { systemId: 12, crc: 'a1b2c3d4' });
+    const bad = gameInfoRequest(
+      { devid: 'nope', devpassword: 'nope' },
+      { systemId: 12, crc: 'a1b2c3d4' },
+    );
     const response = await fetch(scraperRequestUrl(bad));
-    expect(classifyHttpStatus(response.status, await response.text())).toMatchObject({ kind: 'auth' });
+    expect(classifyHttpStatus(response.status, await response.text())).toMatchObject({
+      kind: 'auth',
+    });
   });
 
   it('signals an exhausted quota', () => {
-    const { status, body } = mockScreenScraperResponse('jeuInfos.php', { devid: 'testdev', devpassword: 'testpass' }, defaultMockConfig({ quotaExhausted: true }));
-    expect(classifyHttpStatus(status, body as string)).toMatchObject({ kind: 'quota', retryable: false });
+    const { status, body } = mockScreenScraperResponse(
+      'jeuInfos.php',
+      { devid: 'testdev', devpassword: 'testpass' },
+      defaultMockConfig({ quotaExhausted: true }),
+    );
+    expect(classifyHttpStatus(status, body as string)).toMatchObject({
+      kind: 'quota',
+      retryable: false,
+    });
   });
 });
 

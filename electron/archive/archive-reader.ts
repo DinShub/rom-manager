@@ -32,15 +32,13 @@ async function listZip(archivePath: string): Promise<ArchiveListing> {
     const { size } = await handle.stat();
     const entries = await readZipCentralDirectory(fileByteReader(handle, size));
     return {
-      entries: entries.map(
-        (entry): ArchiveEntry => ({
-          name: entry.name.replace(/\\/g, '/'),
-          size: entry.uncompressedSize,
-          crc32: entry.crc32,
-          isDirectory: entry.name.endsWith('/'),
-          encrypted: entry.encrypted,
-        }),
-      ),
+      entries: entries.map((entry): ArchiveEntry => ({
+        name: entry.name.replace(/\\/g, '/'),
+        size: entry.uncompressedSize,
+        crc32: entry.crc32,
+        isDirectory: entry.name.endsWith('/'),
+        encrypted: entry.encrypted,
+      })),
       encrypted: entries.some((entry) => entry.encrypted),
     };
   } finally {

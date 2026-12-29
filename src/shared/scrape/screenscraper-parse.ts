@@ -1,9 +1,5 @@
 import { isMediaType } from '../library/media';
-import {
-  SCREENSCRAPER_RATING_MAX,
-  SS_MEDIA_TYPE_MAP,
-  normaliseTag,
-} from './screenscraper';
+import { SCREENSCRAPER_RATING_MAX, SS_MEDIA_TYPE_MAP, normaliseTag } from './screenscraper';
 import type {
   LangText,
   RegionText,
@@ -88,10 +84,18 @@ function classifyBody(body: string): Omit<ScraperError, 'status'> | undefined {
     return undefined;
   }
   if (/quota|dépass|depass|exceeded|limite/.test(text) && /jour|day|scrape|requ/.test(text)) {
-    return { kind: 'quota', message: 'Your ScreenScraper request quota for today is used up.', retryable: false };
+    return {
+      kind: 'quota',
+      message: 'Your ScreenScraper request quota for today is used up.',
+      retryable: false,
+    };
   }
   if (/ferm|closed|maintenance|indisponible/.test(text)) {
-    return { kind: 'maintenance', message: 'ScreenScraper is closed or under maintenance.', retryable: true };
+    return {
+      kind: 'maintenance',
+      message: 'ScreenScraper is closed or under maintenance.',
+      retryable: true,
+    };
   }
   if (/login|identifiant|mot de passe|password|erreur.*(dev|membre)/.test(text)) {
     return { kind: 'auth', message: 'ScreenScraper rejected the credentials.', retryable: false };
@@ -220,7 +224,13 @@ export function parseMediaList(value: unknown): ScrapedMedia[] {
     const mapped = ssType === undefined ? undefined : SS_MEDIA_TYPE_MAP[ssType];
     // A media whose ScreenScraper type maps to no library slot is of no use —
     // there is nowhere to store it — so it is dropped rather than carried.
-    if (record === undefined || url === undefined || url === '' || mapped === undefined || !isMediaType(mapped)) {
+    if (
+      record === undefined ||
+      url === undefined ||
+      url === '' ||
+      mapped === undefined ||
+      !isMediaType(mapped)
+    ) {
       continue;
     }
     media.push({

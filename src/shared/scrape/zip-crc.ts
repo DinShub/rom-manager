@@ -119,7 +119,9 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
 export async function readInnerRomCrc(
   reader: ByteReader,
 ): Promise<{ name: string; crc32: string; size: number } | undefined> {
-  const files = (await readZipCentralDirectory(reader)).filter((entry) => !entry.name.endsWith('/'));
+  const files = (await readZipCentralDirectory(reader)).filter(
+    (entry) => !entry.name.endsWith('/'),
+  );
   if (files.length === 0) {
     return undefined;
   }
@@ -221,7 +223,11 @@ function readZip64Extra(
   view: DataView,
   start: number,
   length: number,
-  promoted: { readonly uncompressed: boolean; readonly compressed: boolean; readonly offset: boolean },
+  promoted: {
+    readonly uncompressed: boolean;
+    readonly compressed: boolean;
+    readonly offset: boolean;
+  },
 ): Zip64Values {
   let cursor = start;
   const end = Math.min(start + length, view.byteLength);

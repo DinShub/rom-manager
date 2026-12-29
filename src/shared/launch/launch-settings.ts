@@ -128,7 +128,10 @@ export function normaliseLaunchSettings(value: unknown): LaunchSettings {
 }
 
 /** Applies a targeted change and re-normalises (task 13.1). */
-export function applyLaunchPatch(settings: LaunchSettings, patch: LaunchSettingsPatch): LaunchSettings {
+export function applyLaunchPatch(
+  settings: LaunchSettings,
+  patch: LaunchSettingsPatch,
+): LaunchSettings {
   let emulators = settings.emulators;
   if (patch.forgetEmulator !== undefined) {
     emulators = withoutSystem(emulators, patch.forgetEmulator);
@@ -175,7 +178,10 @@ export function applyLaunchPatch(settings: LaunchSettings, patch: LaunchSettings
  * install's own name when the user picked a renamed one, else `retroarch.exe`.
  */
 export function retroarchExeName(settings: LaunchSettings): string {
-  return (settings.retroarchSource === 'external' ? settings.retroarchExe : undefined) ?? RETROARCH_EXE_NAME;
+  return (
+    (settings.retroarchSource === 'external' ? settings.retroarchExe : undefined) ??
+    RETROARCH_EXE_NAME
+  );
 }
 
 /** The per-system override for a system, or `undefined` when there is none. */
@@ -209,7 +215,10 @@ function normaliseEmulators(value: unknown): Record<string, EmulatorConfig> {
  * config always survives (the core falls back to the table default); a `custom`
  * one needs an absolute executable path, or it is dropped rather than trusted.
  */
-export function normaliseEmulatorConfig(system: string, value: unknown): EmulatorConfig | undefined {
+export function normaliseEmulatorConfig(
+  system: string,
+  value: unknown,
+): EmulatorConfig | undefined {
   const key = system.trim();
   if (key === '' || typeof value !== 'object' || value === null) {
     return undefined;

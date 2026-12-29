@@ -837,7 +837,11 @@ export class LibraryService {
   /** Cancels the running scan unless it walks `keep` — any scan, with nothing to keep (M1). */
   #cancelScanUnless(keep: string | undefined): void {
     const scanned = this.#scanRoot;
-    if (this.scanning() && scanned !== undefined && (keep === undefined || !samePath(scanned, keep))) {
+    if (
+      this.scanning() &&
+      scanned !== undefined &&
+      (keep === undefined || !samePath(scanned, keep))
+    ) {
       void this.scan()?.cancel();
     }
   }

@@ -198,12 +198,20 @@ export interface PlayTotal {
 
 /** Totals per game, longest-played first. */
 export function totalsByGame(sessions: readonly PlaySession[]): PlayTotal[] {
-  return totalsBy(sessions, (session) => session.romPath.toLowerCase(), (session) => session.basename);
+  return totalsBy(
+    sessions,
+    (session) => session.romPath.toLowerCase(),
+    (session) => session.basename,
+  );
 }
 
 /** Totals per system, longest-played first. */
 export function totalsBySystem(sessions: readonly PlaySession[]): PlayTotal[] {
-  return totalsBy(sessions, (session) => session.system, (session) => session.system);
+  return totalsBy(
+    sessions,
+    (session) => session.system,
+    (session) => session.system,
+  );
 }
 
 /**
@@ -211,8 +219,10 @@ export function totalsBySystem(sessions: readonly PlaySession[]): PlayTotal[] {
  * computed from the session's own timestamp — no locale, no timezone database.
  */
 export function totalsByWeek(sessions: readonly PlaySession[]): PlayTotal[] {
-  return totalsBy(sessions, (session) => isoWeekOf(session.startedAt), (session) =>
-    isoWeekOf(session.startedAt),
+  return totalsBy(
+    sessions,
+    (session) => isoWeekOf(session.startedAt),
+    (session) => isoWeekOf(session.startedAt),
   );
 }
 
@@ -221,7 +231,10 @@ function totalsBy(
   keyOf: (session: PlaySession) => string,
   labelOf: (session: PlaySession) => string,
 ): PlayTotal[] {
-  const groups = new Map<string, { sessions: number; totalMs: number; last: string; label: string }>();
+  const groups = new Map<
+    string,
+    { sessions: number; totalMs: number; last: string; label: string }
+  >();
   for (const session of sessions) {
     const key = keyOf(session);
     const existing = groups.get(key);

@@ -62,6 +62,9 @@ export function afterCloseRequest(accepted: boolean): 'wait' | 'force' {
  * whatever exit code it ended with, since the game was being played until the
  * moment they chose to stop it. A crash nobody asked for still does not count.
  */
-export function countsAsPlayed(exit: { readonly code: number | null; readonly stopRequested: boolean }): boolean {
+export function countsAsPlayed(exit: {
+  readonly code: number | null;
+  readonly stopRequested: boolean;
+}): boolean {
   return exit.code === 0 || exit.stopRequested;
 }

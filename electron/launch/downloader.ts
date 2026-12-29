@@ -5,7 +5,11 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
-import { hostOf, isDownloadableUrl, redirectRefusal } from '../../src/shared/launch/download-policy';
+import {
+  hostOf,
+  isDownloadableUrl,
+  redirectRefusal,
+} from '../../src/shared/launch/download-policy';
 import type { Logger } from '../logger';
 
 /**

@@ -30,9 +30,9 @@ describe('classifyHttpStatus (§7.6)', () => {
 
   it('trusts a French error sentence over the status code', () => {
     // ScreenScraper sometimes flattens a quota error to a 200 or 500 body.
-    expect(classifyHttpStatus(200, 'Votre quota de scrape est dépassé pour aujourd’hui !')).toMatchObject(
-      { kind: 'quota', retryable: false },
-    );
+    expect(
+      classifyHttpStatus(200, 'Votre quota de scrape est dépassé pour aujourd’hui !'),
+    ).toMatchObject({ kind: 'quota', retryable: false });
     expect(classifyHttpStatus(500, 'API totalement fermée !')).toMatchObject({
       kind: 'maintenance',
       retryable: true,
@@ -76,7 +76,9 @@ describe('parseAccountInfo (7.1)', () => {
   });
 
   it('floors the thread allowance at 1 even when the field is missing or zero', () => {
-    expect(parseAccountInfo({ response: { ssuser: { id: 'x', maxthreads: '0' } } })?.maxThreads).toBe(1);
+    expect(
+      parseAccountInfo({ response: { ssuser: { id: 'x', maxthreads: '0' } } })?.maxThreads,
+    ).toBe(1);
     expect(parseAccountInfo({ response: { ssuser: { id: 'x' } } })?.maxThreads).toBe(1);
   });
 
@@ -162,7 +164,9 @@ describe('parseGame (§7.2)', () => {
   });
 
   it('reads the object-map name form older records use', () => {
-    const game = parseGame({ response: { jeu: { id: '7', nom: { nom_us: 'Sonic', nom_eu: 'Sonic EU' } } } })!;
+    const game = parseGame({
+      response: { jeu: { id: '7', nom: { nom_us: 'Sonic', nom_eu: 'Sonic EU' } } },
+    })!;
     expect(game.names).toContainEqual({ region: 'us', text: 'Sonic' });
     expect(game.names).toContainEqual({ region: 'eu', text: 'Sonic EU' });
   });
@@ -192,7 +196,9 @@ describe('parseMediaList', () => {
 describe('parseSystemList (7.19)', () => {
   it('pulls id and names for the platform-id table', () => {
     const systems = parseSystemList({
-      response: { systemes: [{ id: 12, noms: { nom_eu: 'Game Boy Advance', nom_us: 'Game Boy Advance' } }] },
+      response: {
+        systemes: [{ id: 12, noms: { nom_eu: 'Game Boy Advance', nom_us: 'Game Boy Advance' } }],
+      },
     });
     expect(systems[0]).toEqual({ id: 12, names: ['Game Boy Advance', 'Game Boy Advance'] });
   });

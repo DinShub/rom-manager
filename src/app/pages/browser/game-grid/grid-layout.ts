@@ -47,7 +47,10 @@ export function gridGeometry(
   const usable = Math.max(0, viewportWidth);
   // n tiles need n−1 gaps between them, so the pitch of a tile is width+gap and
   // the row is one gap shorter than n pitches.
-  const columns = Math.max(1, Math.floor((usable + metrics.gap) / (metrics.minTileWidth + metrics.gap)));
+  const columns = Math.max(
+    1,
+    Math.floor((usable + metrics.gap) / (metrics.minTileWidth + metrics.gap)),
+  );
   const rowHeight = metrics.tileHeight + metrics.gap;
   const rowCount = Math.ceil(Math.max(0, itemCount) / columns);
 

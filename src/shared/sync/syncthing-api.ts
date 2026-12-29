@@ -272,14 +272,16 @@ export function shareFolderRequest(
  * Kept as raw values on purpose, and never on `SyncthingFolderConfig`: that type
  * crosses IPC to the renderer, and these entries can hold encryption passwords.
  */
-export function liveShareEntries(config: unknown, folderId: string): readonly unknown[] | undefined {
+export function liveShareEntries(
+  config: unknown,
+  folderId: string,
+): readonly unknown[] | undefined {
   const folders = (config as { folders?: unknown } | null)?.folders;
   if (!Array.isArray(folders)) {
     return undefined;
   }
-  const folder = folders.find(
-    (entry) => (entry as { id?: unknown } | null)?.id === folderId,
-  ) as { devices?: unknown } | undefined;
+  const folder = folders.find((entry) => (entry as { id?: unknown } | null)?.id === folderId) as
+    { devices?: unknown } | undefined;
   return Array.isArray(folder?.devices) ? folder.devices : undefined;
 }
 

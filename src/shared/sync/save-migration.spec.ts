@@ -22,7 +22,10 @@ describe('migrating the saves made before §23.3 (Q31, task 27.3)', () => {
     // The old folders may be flat or already sorted per core, depending on what
     // the user's own retroarch.cfg said at the time. Re-deriving would put a
     // save where RetroArch will not look for it.
-    const plan = planSaveMigration({ ...base, files: [file({}), file({ relativePath: 'Flat.srm' })] });
+    const plan = planSaveMigration({
+      ...base,
+      files: [file({}), file({ relativePath: 'Flat.srm' })],
+    });
     expect(plan.moves.map((move) => move.to)).toEqual([
       'D:/Emulators Stuff/Saves/file/Flat.srm',
       'D:/Emulators Stuff/Saves/file/mGBA/Advance Wars (USA).srm',
@@ -77,7 +80,11 @@ describe('migrating the saves made before §23.3 (Q31, task 27.3)', () => {
   it('counts both kinds in the offer, and names what it will leave alone', () => {
     const plan = planSaveMigration({
       ...base,
-      files: [file({}), file({ kind: 'state', relativePath: 'mGBA/A.state' }), file({ relativePath: 'mGBA/B.srm' })],
+      files: [
+        file({}),
+        file({ kind: 'state', relativePath: 'mGBA/A.state' }),
+        file({ relativePath: 'mGBA/B.srm' }),
+      ],
       existing: ['D:/Emulators Stuff/Saves/file/mGBA/B.srm'],
     });
     const sentence = describeSaveMigration(plan, base.saveDir);

@@ -50,7 +50,9 @@ describe('verifying an existing RetroArch install (§21.2, task 21.1)', () => {
 
   it('refuses a batch file \u2014 it could never be spawned, so storing it is a trap (M22)', () => {
     for (const fileName of ['retroarch.bat', 'START.CMD']) {
-      const verdict = verifyRetroArch(facts({ fileName, exePath: `C:\\Games\\RetroArch\\${fileName}` }));
+      const verdict = verifyRetroArch(
+        facts({ fileName, exePath: `C:\\Games\\RetroArch\\${fileName}` }),
+      );
       expect(verdict.code, fileName).toBe('script');
       expect(verdict.accepted).toBe(false);
       expect(verdict.reason).toMatch(/batch file/i);

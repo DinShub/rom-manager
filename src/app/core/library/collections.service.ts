@@ -115,7 +115,10 @@ export class CollectionsService {
       if (following) {
         this.select(target);
       }
-      this.#notify.success(`Renamed to “${target}”`, `${written} ${written === 1 ? 'game' : 'games'}`);
+      this.#notify.success(
+        `Renamed to “${target}”`,
+        `${written} ${written === 1 ? 'game' : 'games'}`,
+      );
     }
     return written;
   }
@@ -131,7 +134,10 @@ export class CollectionsService {
   async #apply(
     games: readonly IndexedGame[],
     name: string,
-    edit: (metadata: GameMetadata | undefined, name: string) => { collections: string[] } | undefined,
+    edit: (
+      metadata: GameMetadata | undefined,
+      name: string,
+    ) => { collections: string[] } | undefined,
     verb: string,
   ): Promise<number> {
     const target = normaliseCollectionName(name);
@@ -149,10 +155,7 @@ export class CollectionsService {
     );
     const written = await this.#write(edits);
     if (written > 0) {
-      this.#notify.success(
-        `${verb} “${target}”`,
-        `${written} ${written === 1 ? 'game' : 'games'}`,
-      );
+      this.#notify.success(`${verb} “${target}”`, `${written} ${written === 1 ? 'game' : 'games'}`);
     }
     return written;
   }

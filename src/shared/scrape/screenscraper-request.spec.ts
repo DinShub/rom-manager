@@ -67,8 +67,12 @@ describe('gameInfoRequest (§7.2)', () => {
   });
 
   it('drops a negative or non-finite size rather than sending nonsense', () => {
-    expect(gameInfoRequest(DEV, { systemId: 1, romSize: -1 }).params).not.toHaveProperty('romtaille');
-    expect(gameInfoRequest(DEV, { systemId: 1, romSize: NaN }).params).not.toHaveProperty('romtaille');
+    expect(gameInfoRequest(DEV, { systemId: 1, romSize: -1 }).params).not.toHaveProperty(
+      'romtaille',
+    );
+    expect(gameInfoRequest(DEV, { systemId: 1, romSize: NaN }).params).not.toHaveProperty(
+      'romtaille',
+    );
   });
 });
 

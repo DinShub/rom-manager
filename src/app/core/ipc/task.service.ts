@@ -44,9 +44,7 @@ class TaskRunController implements TaskRun {
    */
   readonly finished = computed(
     () =>
-      this.status() !== 'starting' &&
-      this.status() !== 'running' &&
-      this.status() !== 'cancelling',
+      this.status() !== 'starting' && this.status() !== 'running' && this.status() !== 'cancelling',
   );
   readonly percent = computed(() => {
     const progress = this.progress();

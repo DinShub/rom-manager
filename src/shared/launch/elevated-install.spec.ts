@@ -157,7 +157,9 @@ describe('installing cores as administrator (§22.3, task 23.4)', () => {
         `$s.UseShellExecute = $true`,
         `$s.WindowStyle = 'Hidden'`,
         `$s.Arguments = '-NoProfile -NonInteractive -EncodedCommand QQBCAEMA'`,
-        expect.stringMatching(/^try \{ \$p = \[System\.Diagnostics\.Process\]::Start\(\$s\) \} catch \{.*\}$/),
+        expect.stringMatching(
+          /^try \{ \$p = \[System\.Diagnostics\.Process\]::Start\(\$s\) \} catch \{.*\}$/,
+        ),
         '$p.WaitForExit()',
         'exit $p.ExitCode',
       ]);

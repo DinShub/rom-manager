@@ -36,7 +36,10 @@ describe('matchGame (§7.2, task 7.10)', () => {
   it('reports unmatched only after both the hash and the filename miss', async () => {
     const lookup: GameLookup = async () => ({ error: NOT_FOUND });
     const outcome = await matchGame({ systemId: 12, romName: 'g.gba', crc: 'abcd1234' }, lookup);
-    expect(outcome).toEqual({ kind: 'unmatched', reason: 'No ScreenScraper match by hash or filename.' });
+    expect(outcome).toEqual({
+      kind: 'unmatched',
+      reason: 'No ScreenScraper match by hash or filename.',
+    });
   });
 
   it('goes straight to the filename when there is no hash', async () => {

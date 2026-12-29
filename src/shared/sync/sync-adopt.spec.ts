@@ -90,7 +90,9 @@ describe('adopting the Syncthing setup a user already has (task 27.12)', () => {
 
   it("recognises the app's own one-folder shape and adopts it back", () => {
     const proposal = proposeAdoption({
-      folders: [folder({ id: 'rommanager-saves', label: 'ROM Manager saves', path: 'D:\\Games\\Saves' })],
+      folders: [
+        folder({ id: 'rommanager-saves', label: 'ROM Manager saves', path: 'D:\\Games\\Saves' }),
+      ],
       retroarchSaveDir: 'D:/Games/Saves/file',
       retroarchStateDir: 'D:/Games/Saves/state',
     });

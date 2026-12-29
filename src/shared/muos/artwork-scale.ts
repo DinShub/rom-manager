@@ -38,28 +38,29 @@ export const MUOS_PANELS: readonly { readonly key: MuosPanel; readonly label: st
  * oversized scan overflow the panel, so each target is capped by the screen's
  * own longest edge and cut further for the kinds drawn small.
  */
-export const MUOS_PANEL_TARGETS: Readonly<Record<MuosPanel, Readonly<Record<MuosArtwork, number>>>> =
-  {
-    sd: {
-      // Box art is drawn in a panel beside the list, never full-screen.
-      box: 320,
-      // A preview fills more of the screen, so it keeps a little more.
-      preview: 480,
-      // A splash is drawn full-screen — the panel's own longest edge.
-      splash: 640,
-      // Grid tiles are small by definition.
-      grid: 240,
-      // Video is never re-encoded here; the entry exists so the record is total.
-      video: 0,
-    },
-    hd: {
-      box: 480,
-      preview: 720,
-      splash: 1280,
-      grid: 360,
-      video: 0,
-    },
-  };
+export const MUOS_PANEL_TARGETS: Readonly<
+  Record<MuosPanel, Readonly<Record<MuosArtwork, number>>>
+> = {
+  sd: {
+    // Box art is drawn in a panel beside the list, never full-screen.
+    box: 320,
+    // A preview fills more of the screen, so it keeps a little more.
+    preview: 480,
+    // A splash is drawn full-screen — the panel's own longest edge.
+    splash: 640,
+    // Grid tiles are small by definition.
+    grid: 240,
+    // Video is never re-encoded here; the entry exists so the record is total.
+    video: 0,
+  },
+  hd: {
+    box: 480,
+    preview: 720,
+    splash: 1280,
+    grid: 360,
+    video: 0,
+  },
+};
 
 /** The per-kind targets for a panel, defaulting to the smaller one. */
 export function artworkTargetsFor(panel: MuosPanel = 'sd'): Readonly<Record<MuosArtwork, number>> {
@@ -118,7 +119,8 @@ export function describeArtworkSaving(images: number, bytesSaved: number): strin
     return undefined;
   }
   const megabytes = bytesSaved / (1024 * 1024);
-  const size = megabytes >= 1 ? `${megabytes.toFixed(1)} MB` : `${Math.round(bytesSaved / 1024)} KB`;
+  const size =
+    megabytes >= 1 ? `${megabytes.toFixed(1)} MB` : `${Math.round(bytesSaved / 1024)} KB`;
   return `${size} smaller across ${images} ${images === 1 ? 'image' : 'images'}`;
 }
 

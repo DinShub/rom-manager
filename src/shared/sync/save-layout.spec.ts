@@ -112,8 +112,18 @@ describe('the save layout join (§23.2, task 27.3)', () => {
 
 describe('joining saves to the library (§23.9, task 27.3)', () => {
   const games: readonly SaveJoinGame[] = [
-    { system: 'gba', basename: 'Advance Wars (USA)', romPath: 'D:/L/Roms/gba/aw.gba', core: 'mgba' },
-    { system: 'snes', basename: 'Super Metroid (Japan, USA)', romPath: 'D:/L/Roms/snes/sm.sfc', core: 'snes9x' },
+    {
+      system: 'gba',
+      basename: 'Advance Wars (USA)',
+      romPath: 'D:/L/Roms/gba/aw.gba',
+      core: 'mgba',
+    },
+    {
+      system: 'snes',
+      basename: 'Super Metroid (Japan, USA)',
+      romPath: 'D:/L/Roms/snes/sm.sfc',
+      core: 'snes9x',
+    },
   ];
 
   const entry = (over: Partial<SaveListingEntry>): SaveListingEntry => ({
@@ -131,7 +141,12 @@ describe('joining saves to the library (§23.9, task 27.3)', () => {
       games,
       [
         entry({}),
-        entry({ kind: 'state', coreFolder: 'mGBA', fileName: 'Advance Wars (USA).state', mtimeMs: 1_700_000_500_000 }),
+        entry({
+          kind: 'state',
+          coreFolder: 'mGBA',
+          fileName: 'Advance Wars (USA).state',
+          mtimeMs: 1_700_000_500_000,
+        }),
         entry({ kind: 'state', coreFolder: 'mGBA', fileName: 'Advance Wars (USA).state.auto' }),
       ],
       { info: INFO },

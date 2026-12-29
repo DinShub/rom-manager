@@ -9,9 +9,10 @@
       </p>
     } @else {
       <p class="sync__hint">
-        Save syncing isn't set up, so the app <strong>leaves your save folders exactly as
-        RetroArch has them</strong> — it isn't moving anything. These are where launches land
-        today; setting it up below makes them match muOS's layout so the two devices line up.
+        Save syncing isn't set up, so the app
+        <strong>leaves your save folders exactly as RetroArch has them</strong> — it isn't moving
+        anything. These are where launches land today; setting it up below makes them match muOS's
+        layout so the two devices line up.
       </p>
     }
     <!-- Two directories, always: saves and savestates are never one folder, and
@@ -75,7 +76,13 @@
         <span>{{ migration.summary }}</span>
       </p>
       <div class="sync__row">
-        <button hlmBtn size="sm" variant="outline" [disabled]="sync.busy()" (click)="sync.migrate()">
+        <button
+          hlmBtn
+          size="sm"
+          variant="outline"
+          [disabled]="sync.busy()"
+          (click)="sync.migrate()"
+        >
           <ng-icon name="lucideFolderInput" />Move them
         </button>
       </div>
@@ -93,15 +100,17 @@
     @if (sync.notInstalled()) {
       <p class="sync__hint">
         Nothing here needs it — the app works exactly the same without Syncthing, and the guide in
-        the README explains the whole setup by hand. If you do install it, this panel can create
-        the shared folder and pair the handheld for you.
+        the README explains the whole setup by hand. If you do install it, this panel can create the
+        shared folder and pair the handheld for you.
       </p>
       @if (sync.searchedPaths().length > 0) {
         <details class="sync__details">
           <summary>Where the app looked</summary>
           <ul class="sync__list">
             @for (path of sync.searchedPaths(); track path) {
-              <li><code>{{ path }}</code></li>
+              <li>
+                <code>{{ path }}</code>
+              </li>
             }
           </ul>
         </details>
@@ -182,14 +191,17 @@
         @for (problem of sync.folderProblems(); track problem) {
           <p class="sync__warn">
             <ng-icon name="lucideTriangleAlert" />
-            <span>This folder was already in Syncthing, so it was left as you set it up: {{ problem }}.</span>
+            <span
+              >This folder was already in Syncthing, so it was left as you set it up:
+              {{ problem }}.</span
+            >
           </p>
         }
       } @else if (!sync.adoption()) {
         <p class="sync__hint">
           Syncthing isn't syncing your saves yet. Setting it up creates one folder that syncs
-          <strong>both ways</strong>, keeping <strong>ten old copies</strong> — the safety net
-          that matters when the same game was played in two places.
+          <strong>both ways</strong>, keeping <strong>ten old copies</strong> — the safety net that
+          matters when the same game was played in two places.
         </p>
         <div class="sync__row">
           <button
@@ -240,8 +252,19 @@
           <code>/run/muos/storage/save</code>.
         </p>
         <div class="sync__row sync__row--wrap">
-          <input hlmInput class="sync__input" [(ngModel)]="deviceName" placeholder="Name for this device" />
-          <button hlmBtn size="sm" variant="outline" [disabled]="sync.busy()" (click)="pairFromCard()">
+          <input
+            hlmInput
+            class="sync__input"
+            [(ngModel)]="deviceName"
+            placeholder="Name for this device"
+          />
+          <button
+            hlmBtn
+            size="sm"
+            variant="outline"
+            [disabled]="sync.busy()"
+            (click)="pairFromCard()"
+          >
             <ng-icon name="lucideCardSim" />Read from a card…
           </button>
         </div>
@@ -254,7 +277,13 @@
             placeholder="XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX"
             spellcheck="false"
           />
-          <button hlmBtn size="sm" variant="outline" [disabled]="sync.busy()" (click)="pairFromId()">
+          <button
+            hlmBtn
+            size="sm"
+            variant="outline"
+            [disabled]="sync.busy()"
+            (click)="pairFromId()"
+          >
             <ng-icon name="lucideLink" />Add
           </button>
         </div>
@@ -296,7 +325,13 @@
     </label>
     @if (sync.ready() && sync.folder()) {
       <div class="sync__row">
-        <button hlmBtn size="sm" variant="ghost" [disabled]="sync.busy()" (click)="sync.writeIgnores()">
+        <button
+          hlmBtn
+          size="sm"
+          variant="ghost"
+          [disabled]="sync.busy()"
+          (click)="sync.writeIgnores()"
+        >
           <ng-icon name="lucideFileCog" />Rewrite ignore patterns
         </button>
       </div>
@@ -317,8 +352,8 @@
         @if (sync.conflicts().length) {
           <h4 class="sync__subheading">Played in two places</h4>
           <p class="sync__hint">
-            Normal, and never resolved automatically — compare the two and delete the one you do
-            not want. Both are kept until you choose.
+            Normal, and never resolved automatically — compare the two and delete the one you do not
+            want. Both are kept until you choose.
           </p>
           @for (conflict of sync.conflicts(); track conflict.theirs.path) {
             <p class="sync__item">{{ sync.describeConflict(conflict) }}</p>
@@ -332,9 +367,7 @@
         }
         @if (sync.orphanSaves().length) {
           <h4 class="sync__subheading">Saves with no game in this library</h4>
-          <p class="sync__hint">
-            Usually a renamed ROM. Reported, never deleted.
-          </p>
+          <p class="sync__hint">Usually a renamed ROM. Reported, never deleted.</p>
           @for (orphan of sync.orphanSaves(); track orphan.fileName) {
             <p class="sync__item">
               <code>{{ orphan.fileName }}</code>

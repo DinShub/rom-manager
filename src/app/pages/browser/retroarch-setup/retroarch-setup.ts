@@ -101,7 +101,8 @@ export class RetroArchSetup {
   readonly notes = computed(() => this.verdict()?.notes ?? []);
   /** True once an install is verified and waiting for the user's confirmation. */
   readonly awaitingConfirm = computed(
-    () => this.probe() !== undefined && this.verdict()?.accepted === true && this.audit() === undefined,
+    () =>
+      this.probe() !== undefined && this.verdict()?.accepted === true && this.audit() === undefined,
   );
 
   readonly rows = computed<readonly PickerRow[]>(() => {
@@ -114,7 +115,8 @@ export class RetroArchSetup {
     return audit.audit.rows
       .filter((row) => row.coverage !== 'standalone')
       .map((row) => {
-        const core = chosen[row.system] ?? row.installed[0] ?? row.download ?? row.recommended ?? '';
+        const core =
+          chosen[row.system] ?? row.installed[0] ?? row.download ?? row.recommended ?? '';
         const present = row.installed.includes(core);
         return {
           row,
@@ -127,8 +129,12 @@ export class RetroArchSetup {
       });
   });
 
-  readonly uncoveredRows = computed(() => this.rows().filter((row) => row.row.coverage === 'uncovered'));
-  readonly coveredRows = computed(() => this.rows().filter((row) => row.row.coverage === 'covered'));
+  readonly uncoveredRows = computed(() =>
+    this.rows().filter((row) => row.row.coverage === 'uncovered'),
+  );
+  readonly coveredRows = computed(() =>
+    this.rows().filter((row) => row.row.coverage === 'covered'),
+  );
   readonly standaloneRows = computed(
     () => this.audit()?.audit.rows.filter((row) => row.coverage === 'standalone') ?? [],
   );
@@ -137,14 +143,12 @@ export class RetroArchSetup {
   /** The §21.4 arithmetic, stated before anything runs. */
   readonly plan = computed(() =>
     plannedCoreDownloads(
-      this.rows().map(
-        (row): CoreDownloadRow => ({
-          system: row.row.system,
-          core: row.core,
-          include: row.include,
-          present: row.present && this.#replace()[row.row.system] !== true,
-        }),
-      ),
+      this.rows().map((row): CoreDownloadRow => ({
+        system: row.row.system,
+        core: row.core,
+        include: row.include,
+        present: row.present && this.#replace()[row.row.system] !== true,
+      })),
     ),
   );
 

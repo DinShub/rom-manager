@@ -62,7 +62,9 @@ export function formatReleaseDate(releasedate: string | undefined): string | und
 }
 
 /** A 0..1 rating as whole and half stars out of five — how ES-DE means it. */
-export function ratingStars(rating: number | undefined): { full: number; half: boolean } | undefined {
+export function ratingStars(
+  rating: number | undefined,
+): { full: number; half: boolean } | undefined {
   if (rating === undefined || !Number.isFinite(rating) || rating <= 0) {
     return undefined;
   }

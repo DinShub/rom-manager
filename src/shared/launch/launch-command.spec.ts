@@ -67,7 +67,9 @@ describe('launch command (§11.5, task 13.6)', () => {
   describe('substituteRom', () => {
     it('replaces every occurrence of %ROM%', () => {
       expect(substituteRom('%ROM%', 'game.iso')).toBe('game.iso');
-      expect(substituteRom('--in=%ROM% --log=%ROM%.log', 'g.iso')).toBe('--in=g.iso --log=g.iso.log');
+      expect(substituteRom('--in=%ROM% --log=%ROM%.log', 'g.iso')).toBe(
+        '--in=g.iso --log=g.iso.log',
+      );
     });
     it('detects the placeholder', () => {
       expect(hasRomPlaceholder('a %ROM% b')).toBe(true);

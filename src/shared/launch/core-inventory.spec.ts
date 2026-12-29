@@ -18,7 +18,15 @@ describe('the core → systems index (§21.3)', () => {
   it('is many-to-many: one core serves several systems', () => {
     const systems = systemsForCore('genesis_plus_gx');
     expect(systems).toEqual(
-      expect.arrayContaining(['mastersystem', 'gamegear', 'sg-1000', 'genesis', 'megadrive', 'segacd', 'megacd']),
+      expect.arrayContaining([
+        'mastersystem',
+        'gamegear',
+        'sg-1000',
+        'genesis',
+        'megadrive',
+        'segacd',
+        'megacd',
+      ]),
     );
     expect(systems.length).toBeGreaterThanOrEqual(7);
   });

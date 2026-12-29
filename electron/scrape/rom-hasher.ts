@@ -66,7 +66,11 @@ async function readZipInnerCrc(filePath: string, size: number): Promise<HashResu
 }
 
 /** Streams the whole file through the incremental CRC (task 7.7). */
-function hashFileBytes(filePath: string, totalBytes: number, options: HashOptions): Promise<HashResult> {
+function hashFileBytes(
+  filePath: string,
+  totalBytes: number,
+  options: HashOptions,
+): Promise<HashResult> {
   return new Promise<HashResult>((resolve, reject) => {
     let crc = CRC32_INITIAL;
     let bytesRead = 0;

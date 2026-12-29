@@ -91,8 +91,12 @@ export function parseSyncthingConfig(text: string): SyncthingConfig {
     ...(address === undefined ? {} : { guiAddress: address }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
     ...(apiKey === undefined ? {} : { apiKey }),
-    folders: childElements(root, 'folder').map(readFolder).filter((folder) => folder.id !== ''),
-    devices: childElements(root, 'device').map(readDevice).filter((device) => device.id !== ''),
+    folders: childElements(root, 'folder')
+      .map(readFolder)
+      .filter((folder) => folder.id !== ''),
+    devices: childElements(root, 'device')
+      .map(readDevice)
+      .filter((device) => device.id !== ''),
     malformed: document.malformed === true,
   };
 }
@@ -259,7 +263,10 @@ export function foldersCarryingSaves(
   const byId = findFolderById(config, wanted.folderId);
   // By id only when it covers one of the directories — a same-id folder
   // somewhere else is the M18 conflict, not a folder to share.
-  if (byId !== undefined && wanted.directories.some((directory) => coversPath(byId.path, directory))) {
+  if (
+    byId !== undefined &&
+    wanted.directories.some((directory) => coversPath(byId.path, directory))
+  ) {
     add(byId);
   }
   return found;
@@ -400,9 +407,7 @@ function readDevice(element: XmlElement): SyncthingDeviceConfig {
 
 /** A child element's value, via a throwaway empty element so `textOf` is safe. */
 function elementOf(parent: XmlElement, name: string): XmlElement {
-  return (
-    firstChildElement(parent, name) ?? { kind: 'element', name, attributes: [], children: [] }
-  );
+  return firstChildElement(parent, name) ?? { kind: 'element', name, attributes: [], children: [] };
 }
 
 function booleanChild(element: XmlElement, name: string): boolean {

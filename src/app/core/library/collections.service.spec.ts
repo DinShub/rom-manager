@@ -467,10 +467,7 @@ describe('CollectionsService — quick successive edits to one game (M3)', () =>
     await flush();
 
     // The `library:patched` event lands before the invoke's answer.
-    store.patch(
-      { upsertGames: [{ ...golden, metadata: { collections: ['Beat these'] } }] },
-      'r2',
-    );
+    store.patch({ upsertGames: [{ ...golden, metadata: { collections: ['Beat these'] } }] }, 'r2');
     answers[0]?.({ written: 1 });
     await flush();
 

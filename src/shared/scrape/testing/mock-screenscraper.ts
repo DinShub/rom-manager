@@ -144,8 +144,10 @@ function userInfoBody(params: Record<string, string>): unknown {
 
 function gameInfo(params: Record<string, string>, config: MockConfig): MockResponse {
   const byCrc = params['crc'] !== undefined ? findByCrc(config.games, params['crc']) : undefined;
-  const byId = params['gameid'] !== undefined ? findById(config.games, params['gameid']) : undefined;
-  const byName = params['romnom'] !== undefined ? findByName(config.games, params['romnom']) : undefined;
+  const byId =
+    params['gameid'] !== undefined ? findById(config.games, params['gameid']) : undefined;
+  const byName =
+    params['romnom'] !== undefined ? findByName(config.games, params['romnom']) : undefined;
   const game = byId ?? byCrc ?? byName;
   return game === undefined
     ? { status: 404, body: JSON.stringify({ response: {} }) }

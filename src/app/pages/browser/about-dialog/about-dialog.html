@@ -62,7 +62,13 @@
 
           <div class="about__update-actions">
             @if (action(); as action) {
-              <button hlmBtn size="sm" variant="outline" [disabled]="update.busy()" (click)="runAction()">
+              <button
+                hlmBtn
+                size="sm"
+                variant="outline"
+                [disabled]="update.busy()"
+                (click)="runAction()"
+              >
                 <ng-icon
                   [name]="
                     action === 'download'

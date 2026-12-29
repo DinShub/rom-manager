@@ -163,7 +163,7 @@ describe('the GUI address (§23.10, §23.12)', () => {
   });
 });
 
-describe('a config that cannot be understood (§6 applied to someone else\'s file)', () => {
+describe("a config that cannot be understood (§6 applied to someone else's file)", () => {
   it('recovers what parsed from a file truncated mid-write', () => {
     const truncated = REAL_CONFIG.slice(0, REAL_CONFIG.indexOf('<gui'));
     const config = parseSyncthingConfig(truncated);
@@ -228,11 +228,15 @@ describe('which folder carries the saves (review M18)', () => {
       paths: ['D:/Games/Saves'],
     });
     expect(match).toEqual({ kind: 'elsewhere', folder: elsewhere, expected: 'D:/Games/Saves' });
-    expect(describeFolderElsewhere(elsewhere, 'D:/Games/Saves')).toContain('E:\\Old Library\\Saves');
+    expect(describeFolderElsewhere(elsewhere, 'D:/Games/Saves')).toContain(
+      'E:\\Old Library\\Saves',
+    );
   });
 
   it('finds nothing when there is nothing to adopt', () => {
-    expect(resolveSavesFolder(configWith(), { folderId: 'x', paths: ['D:/a'] })).toEqual({ kind: 'none' });
+    expect(resolveSavesFolder(configWith(), { folderId: 'x', paths: ['D:/a'] })).toEqual({
+      kind: 'none',
+    });
   });
 });
 
@@ -249,10 +253,13 @@ describe('the folders a paired handheld must be given (review, Low)', () => {
   });
 
   it('shares the app’s own folder once for its file/ and state/ halves', () => {
-    const found = foldersCarryingSaves(configWith(folderAt('rommanager-saves', 'D:\\Games\\Saves')), {
-      folderId: 'rommanager-saves',
-      directories: ['D:/Games/Saves/file', 'D:/Games/Saves/state'],
-    });
+    const found = foldersCarryingSaves(
+      configWith(folderAt('rommanager-saves', 'D:\\Games\\Saves')),
+      {
+        folderId: 'rommanager-saves',
+        directories: ['D:/Games/Saves/file', 'D:/Games/Saves/state'],
+      },
+    );
     expect(found.map((folder) => folder.id)).toEqual(['rommanager-saves']);
   });
 
@@ -279,15 +286,21 @@ describe('what a Syncthing endpoint is trusted with (review M19, Low)', () => {
 
   it('pins the home’s own certificate for its HTTPS GUI, and nothing else', () => {
     expect(guiTransportFor('http://127.0.0.1:8384', 'http://127.0.0.1:8384')).toBe('http');
-    expect(guiTransportFor('https://127.0.0.1:8384', 'https://127.0.0.1:8384')).toBe('pinned-https');
-    expect(guiTransportFor('https://192.168.1.20:8384', 'https://127.0.0.1:8384')).toBe('system-https');
+    expect(guiTransportFor('https://127.0.0.1:8384', 'https://127.0.0.1:8384')).toBe(
+      'pinned-https',
+    );
+    expect(guiTransportFor('https://192.168.1.20:8384', 'https://127.0.0.1:8384')).toBe(
+      'system-https',
+    );
   });
 
   it('tells a refused certificate apart from nothing listening', () => {
-    expect(describeTlsFailure('fetch failed: self-signed certificate (DEPTH_ZERO_SELF_SIGNED_CERT)')).toContain(
-      'HTTPS',
-    );
+    expect(
+      describeTlsFailure('fetch failed: self-signed certificate (DEPTH_ZERO_SELF_SIGNED_CERT)'),
+    ).toContain('HTTPS');
     expect(describeTlsFailure('net::ERR_CERT_AUTHORITY_INVALID')).toBeDefined();
-    expect(describeTlsFailure('fetch failed: connect ECONNREFUSED 127.0.0.1:8384 (ECONNREFUSED)')).toBeUndefined();
+    expect(
+      describeTlsFailure('fetch failed: connect ECONNREFUSED 127.0.0.1:8384 (ECONNREFUSED)'),
+    ).toBeUndefined();
   });
 });

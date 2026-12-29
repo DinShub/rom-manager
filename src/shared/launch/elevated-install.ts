@@ -177,7 +177,9 @@ export function elevatedFailureMessage(moved: number, total: number): string {
 
 /** A bare file name: no separators, no drive, no `..` — never a path. */
 function isPlainFileName(fileName: string): boolean {
-  return !/[\\/]/.test(fileName) && fileName !== '.' && fileName !== '..' && !/^[a-zA-Z]:/.test(fileName);
+  return (
+    !/[\\/]/.test(fileName) && fileName !== '.' && fileName !== '..' && !/^[a-zA-Z]:/.test(fileName)
+  );
 }
 
 function joinInto(dir: string, fileName: string): string {

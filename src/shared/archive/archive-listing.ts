@@ -128,7 +128,8 @@ function toEntry(fields: Record<string, string>): ArchiveEntry | undefined {
   }
   const name = rawPath.replace(/\\/g, '/');
   const attributes = fields['Attributes'] ?? '';
-  const isDirectory = fields['Folder'] === '+' || /(^|\s|_)D(\s|_|$)/.test(attributes) || attributes.startsWith('D');
+  const isDirectory =
+    fields['Folder'] === '+' || /(^|\s|_)D(\s|_|$)/.test(attributes) || attributes.startsWith('D');
   const size = Number.parseInt(fields['Size'] ?? '', 10);
   const crc = fields['CRC'];
 

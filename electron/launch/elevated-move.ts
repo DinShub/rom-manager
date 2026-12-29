@@ -51,7 +51,9 @@ export async function moveCoresElevated(
 
   let result: { code: number | null; stderr: string };
   try {
-    result = await (options.run ?? ((script) => runPowerShell(script, options.timeoutMs)))(launcher);
+    result = await (options.run ?? ((script) => runPowerShell(script, options.timeoutMs)))(
+      launcher,
+    );
   } catch (cause) {
     // PowerShell itself could not be run — no prompt was ever shown, so this
     // is never a decline.
@@ -73,7 +75,10 @@ export async function moveCoresElevated(
     });
     return { status: 'moved', moved: options.countMoved?.() ?? plan.moves.length };
   }
-  const detail = result.stderr.trim() === '' ? `PowerShell exited with ${String(result.code)}` : result.stderr.trim();
+  const detail =
+    result.stderr.trim() === ''
+      ? `PowerShell exited with ${String(result.code)}`
+      : result.stderr.trim();
   options.logger?.warn('The elevated core install failed', { detail });
   return { status: 'failed', moved: options.countMoved?.() ?? 0, detail };
 }

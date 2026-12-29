@@ -3,9 +3,16 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { interpretSevenZipList, isSevenZipPasswordError } from '../../src/shared/archive/archive-listing';
+import {
+  interpretSevenZipList,
+  isSevenZipPasswordError,
+} from '../../src/shared/archive/archive-listing';
 import type { ArchiveListing } from '../../src/shared/archive/archive-listing';
-import { sevenZipExtractArgs, sevenZipListArgs, tarExtractArgs } from '../../src/shared/archive/seven-zip-args';
+import {
+  sevenZipExtractArgs,
+  sevenZipListArgs,
+  tarExtractArgs,
+} from '../../src/shared/archive/seven-zip-args';
 import type { Logger } from '../logger';
 
 /**
@@ -71,7 +78,10 @@ export async function extractArchive(
         throw cause;
       }
       lastError = cause;
-      options.logger?.warn('An extractor failed', { with: extractor.label, cause: describe(cause) });
+      options.logger?.warn('An extractor failed', {
+        with: extractor.label,
+        cause: describe(cause),
+      });
     }
   }
   throw new Error(
@@ -118,9 +128,17 @@ export function sevenZipConsoles(): SevenZipConsole[] {
     list.push({ label: 'override 7-Zip', exe: override.trim(), requireFile: true });
   }
   if (typeof process.resourcesPath === 'string' && process.resourcesPath !== '') {
-    list.push({ label: 'bundled 7-Zip', exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'), requireFile: true });
+    list.push({
+      label: 'bundled 7-Zip',
+      exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'),
+      requireFile: true,
+    });
   }
-  list.push({ label: 'dev 7-Zip', exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'), requireFile: true });
+  list.push({
+    label: 'dev 7-Zip',
+    exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'),
+    requireFile: true,
+  });
   list.push({ label: '7z (PATH)', exe: '7z' });
   list.push({ label: '7za (PATH)', exe: '7za' });
   return list;
@@ -163,7 +181,10 @@ export async function listWithSevenZip(
         continue;
       }
       lastError = cause;
-      options.logger?.warn('A 7-Zip listing failed', { with: console.label, cause: describe(cause) });
+      options.logger?.warn('A 7-Zip listing failed', {
+        with: console.label,
+        cause: describe(cause),
+      });
     }
   }
   throw new Error(
@@ -240,7 +261,9 @@ function run(
       } else if (isSevenZipPasswordError(stderr)) {
         reject(new ArchivePasswordError());
       } else {
-        reject(new Error(`${extractor.label} exited with code ${code ?? 'null'}: ${stderr.trim()}`));
+        reject(
+          new Error(`${extractor.label} exited with code ${code ?? 'null'}: ${stderr.trim()}`),
+        );
       }
     });
   });

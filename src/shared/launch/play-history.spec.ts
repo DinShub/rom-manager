@@ -40,7 +40,9 @@ describe('session history (§22.8, task 25.4)', () => {
       const before = emptyPlayHistory();
       expect(recordSession(before, session({ durationMs: 1_000 }))).toBe(before);
       expect(recordSession(before, session({ durationMs: PLAY_SESSION_MIN_MS - 1 }))).toBe(before);
-      expect(recordSession(before, session({ durationMs: PLAY_SESSION_MIN_MS })).sessions).toHaveLength(1);
+      expect(
+        recordSession(before, session({ durationMs: PLAY_SESSION_MIN_MS })).sessions,
+      ).toHaveLength(1);
     });
 
     it('ignores a malformed session rather than storing junk', () => {
@@ -67,7 +69,11 @@ describe('session history (§22.8, task 25.4)', () => {
     it('prunes an over-long history in place', () => {
       const history: PlayHistory = {
         version: 1,
-        sessions: [session({ basename: 'A' }), session({ basename: 'B' }), session({ basename: 'C' })],
+        sessions: [
+          session({ basename: 'A' }),
+          session({ basename: 'B' }),
+          session({ basename: 'C' }),
+        ],
       };
       expect(pruneHistory(history, 2).sessions.map((entry) => entry.basename)).toEqual(['B', 'C']);
       expect(pruneHistory(history, 5)).toBe(history);
@@ -134,7 +140,9 @@ describe('session history (§22.8, task 25.4)', () => {
       const mine = sessionsFor(history, 'd:\\emulators stuff');
       expect(mine).toHaveLength(3);
       expect(mine[0]?.startedAt).toBe('2026-07-31T10:00:00.000Z');
-      expect(sessionsFor(history, 'E:\\Other').map((entry) => entry.basename)).toEqual(['Elsewhere']);
+      expect(sessionsFor(history, 'E:\\Other').map((entry) => entry.basename)).toEqual([
+        'Elsewhere',
+      ]);
     });
   });
 
@@ -174,7 +182,10 @@ describe('session history (§22.8, task 25.4)', () => {
     });
 
     it('names the set-aside copy by time, without characters Windows refuses', () => {
-      const name = corruptPlayHistoryName('play-history.json', new Date('2026-12-03T20:30:05.123Z'));
+      const name = corruptPlayHistoryName(
+        'play-history.json',
+        new Date('2026-12-03T20:30:05.123Z'),
+      );
       expect(name).toBe('play-history.json.corrupt-2026-12-03T20-30-05-123Z');
       expect(name).not.toMatch(/[:<>"|?*]/);
     });

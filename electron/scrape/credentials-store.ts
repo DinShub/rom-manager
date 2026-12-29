@@ -57,7 +57,10 @@ export class CredentialsStore {
       return undefined;
     }
     const account = await this.#readAccount();
-    return assembleCredentials({ devid: EMBEDDED_DEV_ID, devpassword: EMBEDDED_DEV_PASSWORD }, account ?? {});
+    return assembleCredentials(
+      { devid: EMBEDDED_DEV_ID, devpassword: EMBEDDED_DEV_PASSWORD },
+      account ?? {},
+    );
   }
 
   /** The non-secret status for the renderer's settings form (§7.2). */
@@ -113,12 +116,17 @@ export class CredentialsStore {
       return undefined;
     }
     if (!safeStorage.isEncryptionAvailable()) {
-      this.#logger.warn('OS encryption is unavailable; cannot read the stored account this session');
+      this.#logger.warn(
+        'OS encryption is unavailable; cannot read the stored account this session',
+      );
       return undefined;
     }
     try {
       const parsed = JSON.parse(safeStorage.decryptString(bytes)) as Record<string, unknown>;
-      return normaliseAccount({ ssid: asString(parsed['ssid']), sspassword: asString(parsed['sspassword']) });
+      return normaliseAccount({
+        ssid: asString(parsed['ssid']),
+        sspassword: asString(parsed['sspassword']),
+      });
     } catch (cause) {
       this.#logger.warn('Stored member account could not be decrypted; ignoring it', {
         cause: describe(cause),

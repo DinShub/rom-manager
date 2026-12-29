@@ -105,21 +105,33 @@ async function main(): Promise<void> {
 
   console.log('\n1. Finding Syncthing (§23.10)');
   const candidates = candidateHomes();
-  check('probes a candidate list rather than assuming one path', candidates.length >= 2,
-    `${candidates.length} candidates`);
+  check(
+    'probes a candidate list rather than assuming one path',
+    candidates.length >= 2,
+    `${candidates.length} candidates`,
+  );
   const located = await locateSyncthing();
   const home = located.found;
   if (home === undefined) {
     console.log('  – no Syncthing on this machine; the daemon checks will skip.');
-    check('not-installed is a normal answer with the paths it searched', located.searched.length > 0,
-      `${located.searched.length} paths`);
+    check(
+      'not-installed is a normal answer with the paths it searched',
+      located.searched.length > 0,
+      `${located.searched.length} paths`,
+    );
   } else {
     check('found a real config.xml', true, home.configPath);
-    check('read the GUI address as a reachable URL', home.config.baseUrl !== undefined,
-      home.config.baseUrl ?? '(none)');
+    check(
+      'read the GUI address as a reachable URL',
+      home.config.baseUrl !== undefined,
+      home.config.baseUrl ?? '(none)',
+    );
     check('read the API key without storing it anywhere', home.config.apiKey !== undefined);
-    check('parsed at least one device', home.config.devices.length > 0,
-      `${home.config.devices.length} devices, ${home.config.folders.length} folders`);
+    check(
+      'parsed at least one device',
+      home.config.devices.length > 0,
+      `${home.config.devices.length} devices, ${home.config.folders.length} folders`,
+    );
     check(
       'every device id in the real config passes the check characters',
       home.config.devices.every((device) => isValidDeviceId(device.id)),
@@ -146,7 +158,10 @@ async function main(): Promise<void> {
       const derived = deviceIdFromHash(new Uint8Array(createHash('sha256').update(der).digest()));
       check('derives a 63-character dashed id', derived?.length === 63);
       check('and it passes its own Luhn check', derived !== undefined && isValidDeviceId(derived));
-      const verdict = checkDerivedId(derived!, home.config.devices.map((device) => device.id));
+      const verdict = checkDerivedId(
+        derived!,
+        home.config.devices.map((device) => device.id),
+      );
       // The one that matters: the derivation agrees with Syncthing itself.
       check(
         'the derived id matches the one Syncthing records for this machine',
@@ -173,7 +188,11 @@ async function main(): Promise<void> {
         !unkeyed.ok && unkeyed.error.kind === 'unauthorised',
       );
 
-      const client = new SyncthingClient({ fetch: fetch as never, baseUrl, apiKey: home!.config.apiKey! });
+      const client = new SyncthingClient({
+        fetch: fetch as never,
+        baseUrl,
+        apiKey: home!.config.apiKey!,
+      });
       const status = await client.send(statusRequest());
       check('with the key, /rest/system/status answers', status.ok);
       const myId = status.ok ? parseSystemStatus(status.value).myID : undefined;
@@ -198,8 +217,11 @@ async function main(): Promise<void> {
           );
         }
         const kicked = await client.send(scanRequest(folder.id));
-        check('POST /rest/db/scan is accepted — §23.6’s kick lands', kicked.ok,
-          kicked.ok ? '' : (kicked as { error: { message: string } }).error.message);
+        check(
+          'POST /rest/db/scan is accepted — §23.6’s kick lands',
+          kicked.ok,
+          kicked.ok ? '' : (kicked as { error: { message: string } }).error.message,
+        );
         const after = await client.send(dbStatusRequest(folder.id));
         check('and the folder still answers afterwards', after.ok);
       }
@@ -228,7 +250,10 @@ async function main(): Promise<void> {
   // The real shapes RetroArch and muOS produce.
   await writeFile(path.join(dirs.saveDir, 'mGBA', 'Advance Wars (USA).srm'), 'x'.repeat(65_536));
   await writeFile(path.join(dirs.stateDir, 'mGBA', 'Advance Wars (USA).state'), 'y'.repeat(1_024));
-  await writeFile(path.join(dirs.stateDir, 'mGBA', 'Advance Wars (USA).state.auto'), 'y'.repeat(1_024));
+  await writeFile(
+    path.join(dirs.stateDir, 'mGBA', 'Advance Wars (USA).state.auto'),
+    'y'.repeat(1_024),
+  );
   await writeFile(path.join(dirs.stateDir, 'mGBA', 'Advance Wars (USA).state.auto.png'), 'p');
   await writeFile(path.join(dirs.saveDir, 'mGBA', 'Renamed Game (USA).srm'), 'z'.repeat(512));
   // The handheld played this one on a different core (§23.2's second join).
@@ -257,10 +282,17 @@ async function main(): Promise<void> {
   );
   check('the conflict copy is kept separately, never dropped', listing.conflicts.length === 1);
 
-  const info = { mgba: { core: 'mgba', coreName: 'mGBA', displayName: 'Nintendo - Game Boy Advance (mGBA)' } };
+  const info = {
+    mgba: { core: 'mgba', coreName: 'mGBA', displayName: 'Nintendo - Game Boy Advance (mGBA)' },
+  };
   const join = joinSavesToLibrary(
     [
-      { system: 'gba', basename: 'Advance Wars (USA)', romPath: 'X:/Roms/gba/aw.gba', core: 'mgba' },
+      {
+        system: 'gba',
+        basename: 'Advance Wars (USA)',
+        romPath: 'X:/Roms/gba/aw.gba',
+        core: 'mgba',
+      },
       { system: 'gba', basename: 'Golden Sun (USA)', romPath: 'X:/Roms/gba/gs.gba', core: 'mgba' },
     ],
     listing.entries,
@@ -297,7 +329,10 @@ async function main(): Promise<void> {
   );
   const withStates = mergeIgnoreFile(first.lines, { syncSavestates: false });
   check('turning savestates off adds exactly one rooted line', withStates.lines.includes('/state'));
-  check('and turning them back on removes it', !mergeIgnoreFile(withStates.lines).lines.includes('/state'));
+  check(
+    'and turning them back on removes it',
+    !mergeIgnoreFile(withStates.lines).lines.includes('/state'),
+  );
   check('round-trips through text', ignoreLinesOf('a\r\nb\n').length === 3);
 
   console.log('\n6. The Q31 migration preview');
@@ -314,7 +349,11 @@ async function main(): Promise<void> {
     ...(await listLegacySaves(legacySaves)).map((file) => ({ kind: 'save' as const, ...file })),
     ...(await listLegacySaves(legacyStates)).map((file) => ({ kind: 'state' as const, ...file })),
   ];
-  check('the legacy walk finds nested and flat alike', legacy.length === 3, `${legacy.length} files`);
+  check(
+    'the legacy walk finds nested and flat alike',
+    legacy.length === 3,
+    `${legacy.length} files`,
+  );
   const plan = planSaveMigration({
     legacySaveDir: legacySaves,
     legacyStateDir: legacyStates,
@@ -331,7 +370,10 @@ async function main(): Promise<void> {
     'and refuses to overwrite the save that is already there',
     plan.skipped.length === 1 && plan.skipped[0]?.reason === 'already-there',
   );
-  check('the relative path is preserved exactly', plan.moves.some((move) => move.to.includes('/file/mGBA/Old Game (USA).srm')));
+  check(
+    'the relative path is preserved exactly',
+    plan.moves.some((move) => move.to.includes('/file/mGBA/Old Game (USA).srm')),
+  );
 
   console.log('\n7. The card in a reader (§23.12)');
   const card = path.join(work, 'card');
@@ -401,7 +443,10 @@ async function main(): Promise<void> {
     scanAfterPlay: true,
     warnOnOutstanding: true,
   } as const;
-  check('a fresh install overrides no save directory at all', resolveSaveDirs(untouched) === undefined);
+  check(
+    'a fresh install overrides no save directory at all',
+    resolveSaveDirs(untouched) === undefined,
+  );
   check(
     'an adopted pair is used exactly as the user already has it',
     resolveSaveDirs({
@@ -454,7 +499,9 @@ async function main(): Promise<void> {
   const presence = await store.probe();
   check(
     'probe answers with one of §23.10’s states, never an exception',
-    ['not-installed', 'not-running', 'unauthorised', 'unreachable', 'ready'].includes(presence.status),
+    ['not-installed', 'not-running', 'unauthorised', 'unreachable', 'ready'].includes(
+      presence.status,
+    ),
     presence.status,
   );
   const libraryRoot = path.join(work, 'library');
@@ -470,7 +517,9 @@ async function main(): Promise<void> {
   } else {
     check(
       'and still says where saves and savestates go today, separately',
-      panel.saveDir !== undefined && panel.stateDir !== undefined && panel.saveDir !== panel.stateDir,
+      panel.saveDir !== undefined &&
+        panel.stateDir !== undefined &&
+        panel.saveDir !== panel.stateDir,
       `${panel.saveDir ?? 'unknown'} + ${panel.stateDir ?? 'unknown'}`,
     );
     check(
@@ -508,7 +557,8 @@ async function main(): Promise<void> {
   check('once configured, it says so', afterSetup.configured === true);
   check(
     'and reports both directories under the folder it made',
-    afterSetup.saveDir?.endsWith('/file') === true && afterSetup.stateDir?.endsWith('/state') === true,
+    afterSetup.saveDir?.endsWith('/file') === true &&
+      afterSetup.stateDir?.endsWith('/state') === true,
     `${afterSetup.saveDir ?? '?'} + ${afterSetup.stateDir ?? '?'}`,
   );
   // Two move, one is skipped: section 4 already put that save in the shared
@@ -586,7 +636,9 @@ async function main(): Promise<void> {
   const raced = await moveSaveWithoutOverwrite(racedFrom, racedTo);
   check(
     'a destination that appeared after planning is refused at the move',
-    raced === 'exists' && (await readFile(racedTo, 'utf8')) === 'PULLED A MOMENT AGO' && existsSync(racedFrom),
+    raced === 'exists' &&
+      (await readFile(racedTo, 'utf8')) === 'PULLED A MOMENT AGO' &&
+      existsSync(racedFrom),
     raced,
   );
   const plainTo = path.join(h8Dirs.saveDir, 'gpSP', 'Plain (USA).srm');
@@ -634,13 +686,29 @@ async function checkPinnedGui(directory: string): Promise<void> {
     execFileSync(
       'openssl',
       [
-        'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-        '-keyout', key, '-out', cert, '-days', '2',
-        '-subj', '/O=Syncthing/OU=Automatically Generated/CN=some-other-pc',
-        '-addext', 'subjectAltName=DNS:some-other-pc',
-        '-addext', 'basicConstraints=critical,CA:FALSE',
-        '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
-        '-addext', 'extendedKeyUsage=serverAuth,clientAuth',
+        'req',
+        '-x509',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:prime256v1',
+        '-nodes',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+        '-days',
+        '2',
+        '-subj',
+        '/O=Syncthing/OU=Automatically Generated/CN=some-other-pc',
+        '-addext',
+        'subjectAltName=DNS:some-other-pc',
+        '-addext',
+        'basicConstraints=critical,CA:FALSE',
+        '-addext',
+        'keyUsage=critical,digitalSignature,keyEncipherment',
+        '-addext',
+        'extendedKeyUsage=serverAuth,clientAuth',
       ],
       // MSYS builds of openssl would otherwise rewrite `/O=…` as a path.
       { stdio: 'ignore', env: { ...process.env, MSYS_NO_PATHCONV: '1', MSYS2_ARG_CONV_EXCL: '*' } },
@@ -678,7 +746,9 @@ async function checkPinnedGui(directory: string): Promise<void> {
       !wrong.ok && describeTlsFailure(wrong.error.message) !== undefined,
       wrong.ok ? 'accepted!' : wrong.error.message,
     );
-    const system = await new SyncthingClient({ fetch: fetch as never, baseUrl }).send(healthRequest());
+    const system = await new SyncthingClient({ fetch: fetch as never, baseUrl }).send(
+      healthRequest(),
+    );
     check(
       'the system trust store alone refuses it — reported as TLS, not "not running"',
       !system.ok && describeTlsFailure(system.error.message) !== undefined,
@@ -778,7 +848,11 @@ async function checkAdoptWritesNothing(directory: string): Promise<void> {
       process.env['LOCALAPPDATA'] = realLocalAppData;
     }
   }
-  check('the hand-built pair is adopted', adopted.ok && adopted.action === 'adopted', adopted.message);
+  check(
+    'the hand-built pair is adopted',
+    adopted.ok && adopted.action === 'adopted',
+    adopted.message,
+  );
   const writes = sent.filter((line) => !line.startsWith('GET '));
   check(
     'and Syncthing was sent nothing but reads — no share list, no folder, no device',

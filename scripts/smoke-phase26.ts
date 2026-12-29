@@ -105,9 +105,17 @@ async function main(): Promise<void> {
       fileName: path.basename(game.romPath),
     })),
   );
-  check('the two discs group, the single-disc game does not', groups.length === 1, groups[0]?.basename ?? '');
+  check(
+    'the two discs group, the single-disc game does not',
+    groups.length === 1,
+    groups[0]?.basename ?? '',
+  );
 
-  const plan = planMuosExport(index, { kind: 'library' }, { multiDiscPlaylists: true, artwork: ['box'] });
+  const plan = planMuosExport(
+    index,
+    { kind: 'library' },
+    { multiDiscPlaylists: true, artwork: ['box'] },
+  );
   const romPaths = plan.files.filter((file) => file.role === 'rom').map((file) => file.path);
   check(
     'both discs are written into the folder the device does not browse',
@@ -119,11 +127,20 @@ async function main(): Promise<void> {
     romPaths.includes(`ROMS/psx/${single}.cue`),
   );
   const playlist = plan.documents.find((document) => document.path.endsWith('.m3u'));
-  check('a playlist document is planned', playlist?.path === 'ROMS/psx/Final Fantasy VII.m3u', playlist?.path ?? '(none)');
+  check(
+    'a playlist document is planned',
+    playlist?.path === 'ROMS/psx/Final Fantasy VII.m3u',
+    playlist?.path ?? '(none)',
+  );
   check(
     'and the artwork is named for the playlist, not for disc 1',
-    plan.files.some((file) => file.path === 'MUOS/info/catalogue/Sony PlayStation/box/Final Fantasy VII.png'),
-    plan.files.filter((file) => file.role === 'media').map((file) => path.basename(file.path)).join(', '),
+    plan.files.some(
+      (file) => file.path === 'MUOS/info/catalogue/Sony PlayStation/box/Final Fantasy VII.png',
+    ),
+    plan.files
+      .filter((file) => file.role === 'media')
+      .map((file) => path.basename(file.path))
+      .join(', '),
   );
 
   // A collection entry has to follow the same rule as the artwork above: the
@@ -154,7 +171,8 @@ async function main(): Promise<void> {
   );
   check(
     'the collection entry points at the playlist, not at a disc',
-    discEntry?.kind === 'static' && discEntry.content.split('\n')[0]?.endsWith('/Final Fantasy VII.m3u') === true,
+    discEntry?.kind === 'static' &&
+      discEntry.content.split('\n')[0]?.endsWith('/Final Fantasy VII.m3u') === true,
     discEntry?.kind === 'static' ? (discEntry.content.split('\n')[0] ?? '') : '(no entry)',
   );
   check(
@@ -207,7 +225,10 @@ async function main(): Promise<void> {
     signal: new AbortController().signal,
   });
 
-  const bigOut = path.join(scaled, 'MUOS/info/catalogue/Sony PlayStation/box/Final Fantasy VII.png');
+  const bigOut = path.join(
+    scaled,
+    'MUOS/info/catalogue/Sony PlayStation/box/Final Fantasy VII.png',
+  );
   const smallOut = path.join(scaled, `MUOS/info/catalogue/Sony PlayStation/box/${single}.png`);
   check('the big image was written', existsSync(bigOut));
   const resizedImage = nativeImage.createFromPath(bigOut);

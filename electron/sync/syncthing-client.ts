@@ -144,9 +144,7 @@ export class SyncthingClient {
       const response = await this.#fetch(url, {
         method: request.method,
         headers: {
-          ...(request.needsKey && this.#apiKey !== undefined
-            ? { 'X-API-Key': this.#apiKey }
-            : {}),
+          ...(request.needsKey && this.#apiKey !== undefined ? { 'X-API-Key': this.#apiKey } : {}),
           ...(request.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
@@ -261,7 +259,9 @@ export function pinnedHttpsFetch(certificatePem: string): HttpFetch {
           ...(init.signal === undefined ? {} : { signal: init.signal }),
           ca,
           checkServerIdentity: (host, certificate) =>
-            certificate.fingerprint256 === pinned ? undefined : checkServerIdentity(host, certificate),
+            certificate.fingerprint256 === pinned
+              ? undefined
+              : checkServerIdentity(host, certificate),
         },
         (response) => {
           const chunks: Buffer[] = [];

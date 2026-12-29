@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { baseUrlFor, emptySyncthingConfig, parseSyncthingConfig } from '../../src/shared/sync/syncthing-config';
+import {
+  baseUrlFor,
+  emptySyncthingConfig,
+  parseSyncthingConfig,
+} from '../../src/shared/sync/syncthing-config';
 import type { SyncthingConfig } from '../../src/shared/sync/syncthing-config';
 import type { Logger } from '../logger';
 

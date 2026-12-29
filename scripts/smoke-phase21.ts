@@ -32,7 +32,11 @@ import { IndexStore } from '../electron/library/index-store';
 import { nodeLibraryFs } from '../electron/library/node-fs';
 import { SettingsStore } from '../electron/settings-store';
 import { ZipWriter } from '../electron/zip/zip-writer';
-import { auditCores, coreOptionsFor, plannedCoreDownloads } from '../src/shared/launch/core-inventory';
+import {
+  auditCores,
+  coreOptionsFor,
+  plannedCoreDownloads,
+} from '../src/shared/launch/core-inventory';
 import { resolveCore } from '../src/shared/launch/core-table';
 import { coreDllName } from '../src/shared/launch/retroarch';
 import { mergeScan } from '../src/shared/library/library-index';
@@ -146,7 +150,11 @@ async function main(): Promise<void> {
   check('a normal install verifies as ok', good.verdict.code === 'ok', good.verdict.code);
   check('the install root is the exe’s own folder', good.verdict.installDir === install);
   check('cores may be written into it', good.verdict.canInstallCores === true);
-  check('it inventoried the seeded cores', good.cores.length === seeded.length, `${good.cores.length} cores`);
+  check(
+    'it inventoried the seeded cores',
+    good.cores.length === seeded.length,
+    `${good.cores.length} cores`,
+  );
 
   const missing = await installer.probeInstall(path.join(install, 'nope.exe'));
   check('a file that is not there is refused', missing.verdict.code === 'not-found');
@@ -218,7 +226,10 @@ async function main(): Promise<void> {
   const installed = await installer.listInstalledCores();
   check(
     'listInstalledCores finds exactly the seeded set, suffix stripped',
-    installed.map((entry) => entry.core).sort().join(',') === [...seeded].sort().join(','),
+    installed
+      .map((entry) => entry.core)
+      .sort()
+      .join(',') === [...seeded].sort().join(','),
     installed.map((entry) => entry.core).join(', '),
   );
   check(
@@ -277,7 +288,10 @@ async function main(): Promise<void> {
 
   // ── D. The §21.5 defect ───────────────────────────────────────────────────
   console.log('\nan explicit core choice is honoured (§21.5):');
-  check("resolveCore('nes', 'quicknes') returns quicknes", resolveCore('nes', 'quicknes') === 'quicknes');
+  check(
+    "resolveCore('nes', 'quicknes') returns quicknes",
+    resolveCore('nes', 'quicknes') === 'quicknes',
+  );
   check('with no override the recommendation still wins', resolveCore('nes') === 'mesen');
 
   // ── E. Downloading into someone else's install (§21.4, §21.9) ─────────────
@@ -341,7 +355,11 @@ async function main(): Promise<void> {
       { system: 'genesis', core: 'genesis_plus_gx' },
     ],
   });
-  check('exactly one core was downloaded', outcome.coresInstalled === 1, `${outcome.coresInstalled} installed`);
+  check(
+    'exactly one core was downloaded',
+    outcome.coresInstalled === 1,
+    `${outcome.coresInstalled} installed`,
+  );
   check('the other two were already present', outcome.coresPresent === 2);
   check('only one request reached the server', served === 1, `${served} requests`);
   check('the core landed in the install’s cores folder', existsSync(path.join(coresDir, mgbaDll)));
@@ -370,7 +388,11 @@ async function main(): Promise<void> {
 
   // A replace is only ever explicit (§21.9).
   const keptBytes = await readFile(path.join(coresDir, mgbaDll));
-  await launch.prepare({ rootPath: root, systems: ['gba'], cores: [{ system: 'gba', core: 'mgba' }] });
+  await launch.prepare({
+    rootPath: root,
+    systems: ['gba'],
+    cores: [{ system: 'gba', core: 'mgba' }],
+  });
   check(
     'a second run re-downloads nothing',
     served === 1 && (await readFile(path.join(coresDir, mgbaDll))).equals(keptBytes),

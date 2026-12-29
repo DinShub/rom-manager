@@ -211,7 +211,11 @@ describe('auto-update policy (§20, task 20.1)', () => {
     });
 
     it('refuses when nothing has been downloaded yet', () => {
-      const available: UpdateState = { status: 'available', version: '1.3.0', url: releaseUrl('1.3.0') };
+      const available: UpdateState = {
+        status: 'available',
+        version: '1.3.0',
+        url: releaseUrl('1.3.0'),
+      };
       expect(canInstallNow(available, idle)).toEqual({
         ok: false,
         refusal: 'There is no downloaded update to install yet.',
@@ -226,7 +230,11 @@ describe('auto-update policy (§20, task 20.1)', () => {
   });
 
   describe('skipping a version (§20.3)', () => {
-    const available: UpdateState = { status: 'available', version: '1.3.0', url: releaseUrl('1.3.0') };
+    const available: UpdateState = {
+      status: 'available',
+      version: '1.3.0',
+      url: releaseUrl('1.3.0'),
+    };
 
     it('announces an available or ready update, and nothing else', () => {
       expect(shouldAnnounce(available)).toBe(true);
@@ -234,9 +242,9 @@ describe('auto-update policy (§20, task 20.1)', () => {
         true,
       );
       expect(shouldAnnounce({ status: 'checking' })).toBe(false);
-      expect(
-        shouldAnnounce({ status: 'up-to-date', version: '1.3.0', lastCheckedAt: 'now' }),
-      ).toBe(false);
+      expect(shouldAnnounce({ status: 'up-to-date', version: '1.3.0', lastCheckedAt: 'now' })).toBe(
+        false,
+      );
     });
 
     it('suppresses the version that was dismissed', () => {
@@ -310,9 +318,9 @@ describe('auto-update policy (§20, task 20.1)', () => {
     });
 
     it('drops a hand-mangled timestamp and a blank skipped version', () => {
-      expect(
-        normaliseUpdateSettings({ lastCheckedAt: 'yesterday', skippedVersion: '  ' }),
-      ).toEqual({ automatic: true, skipOnMetered: true });
+      expect(normaliseUpdateSettings({ lastCheckedAt: 'yesterday', skippedVersion: '  ' })).toEqual(
+        { automatic: true, skipOnMetered: true },
+      );
     });
 
     it('keeps a usable timestamp and version', () => {
@@ -380,10 +388,12 @@ describe('auto-update policy (§20, task 20.1)', () => {
 
   describe('the small readers the UI leans on', () => {
     it('computes a bounded percentage, and none without a total', () => {
-      expect(updatePercent({ status: 'downloading', version: '1.4.0', received: 5, total: 20 })).toBe(
-        25,
-      );
-      expect(updatePercent({ status: 'downloading', version: '1.4.0', received: 5 })).toBeUndefined();
+      expect(
+        updatePercent({ status: 'downloading', version: '1.4.0', received: 5, total: 20 }),
+      ).toBe(25);
+      expect(
+        updatePercent({ status: 'downloading', version: '1.4.0', received: 5 }),
+      ).toBeUndefined();
       expect(
         updatePercent({ status: 'downloading', version: '1.4.0', received: 30, total: 20 }),
       ).toBe(100);
@@ -406,9 +416,9 @@ describe('auto-update policy (§20, task 20.1)', () => {
       // "latest release" on screen while the download still installed on quit.
       expect(canCheckForUpdates({ status: 'ready', version: '1.4.0', url: '' })).toBe(false);
       expect(canCheckForUpdates({ status: 'checking' })).toBe(false);
-      expect(
-        canCheckForUpdates({ status: 'downloading', version: '1.4.0', received: 1 }),
-      ).toBe(false);
+      expect(canCheckForUpdates({ status: 'downloading', version: '1.4.0', received: 1 })).toBe(
+        false,
+      );
       expect(canCheckForUpdates({ status: 'unavailable', availability: portable })).toBe(false);
     });
 
@@ -426,8 +436,12 @@ describe('auto-update policy (§20, task 20.1)', () => {
     });
 
     it('builds a release-tag URL, falling back to the Releases page', () => {
-      expect(releaseUrl('1.4.0')).toBe('https://github.com/DinShub/rom-manager/releases/tag/v1.4.0');
-      expect(releaseUrl('v1.4.0')).toBe('https://github.com/DinShub/rom-manager/releases/tag/v1.4.0');
+      expect(releaseUrl('1.4.0')).toBe(
+        'https://github.com/DinShub/rom-manager/releases/tag/v1.4.0',
+      );
+      expect(releaseUrl('v1.4.0')).toBe(
+        'https://github.com/DinShub/rom-manager/releases/tag/v1.4.0',
+      );
       expect(releaseUrl('  ')).toBe('https://github.com/DinShub/rom-manager/releases');
     });
   });

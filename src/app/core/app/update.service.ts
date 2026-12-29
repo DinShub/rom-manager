@@ -87,9 +87,7 @@ export class UpdateService {
   readonly notifyOnly = computed(() => this.availability()?.capability === 'notify-only');
 
   /** Whether the header should announce this update — dismissals respected (§20.3). */
-  readonly announce = computed(() =>
-    shouldAnnounce(this.#state(), this.settings().skippedVersion),
-  );
+  readonly announce = computed(() => shouldAnnounce(this.#state(), this.settings().skippedVersion));
 
   /** Where *Open release notes* / the portable link points. */
   readonly releasePage = computed(() => {

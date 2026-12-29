@@ -19,7 +19,10 @@ const account = (over: Partial<ScraperAccountInput> = {}): ScraperAccountInput =
 
 describe('normaliseAccount / assembleCredentials (§7.1)', () => {
   it('keeps a complete member account and drops an incomplete one', () => {
-    expect(normaliseAccount(account({ ssid: ' member ' }))).toEqual({ ssid: 'member', sspassword: 'membersecret' });
+    expect(normaliseAccount(account({ ssid: ' member ' }))).toEqual({
+      ssid: 'member',
+      sspassword: 'membersecret',
+    });
     expect(normaliseAccount(account({ sspassword: '' }))).toEqual({});
   });
 
@@ -56,7 +59,12 @@ describe('accountFieldErrors (task 7.1)', () => {
 describe('credentialsStatus / mergeAccount (§7.2)', () => {
   it('reports the dev-key gate and member presence without leaking passwords', () => {
     const status = credentialsStatus(true, normaliseAccount(account()));
-    expect(status).toEqual({ hasDevKey: true, ssid: 'member', hasSsPassword: true, configured: true });
+    expect(status).toEqual({
+      hasDevKey: true,
+      ssid: 'member',
+      hasSsPassword: true,
+      configured: true,
+    });
     expect(JSON.stringify(status)).not.toContain('membersecret');
   });
 

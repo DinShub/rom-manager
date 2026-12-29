@@ -150,8 +150,14 @@ async function main(): Promise<void> {
     // ── 5. Small change: add 2 ROMs, modify 1, then rescan ────────────────
     const target = gen.systems[0];
     const targetDir = path.join(root, 'Roms', target.key);
-    await writeFile(path.join(targetDir, `Perf Added Alpha (USA)${target.ext}`), Buffer.alloc(500, 0x2e));
-    await writeFile(path.join(targetDir, `Perf Added Beta (USA)${target.ext}`), Buffer.alloc(600, 0x2e));
+    await writeFile(
+      path.join(targetDir, `Perf Added Alpha (USA)${target.ext}`),
+      Buffer.alloc(500, 0x2e),
+    );
+    await writeFile(
+      path.join(targetDir, `Perf Added Beta (USA)${target.ext}`),
+      Buffer.alloc(600, 0x2e),
+    );
     // Rewrite an existing ROM larger, so size (and mtime) change → an update.
     await writeFile(path.join(targetDir, target.firstRomFileName), Buffer.alloc(8192, 0x23));
 
@@ -183,23 +189,33 @@ async function main(): Promise<void> {
     console.log(`games indexed ................ ${int(index1.gameCount)}`);
     console.log('');
     console.log(`first scan (scratch) ......... ${ms(firstScanMs)}`);
-    console.log(`  ├─ scanLibrary (enumerate) . ${ms(t1 - t0)}  (scanner self-timed ${scan1.durationMs} ms)`);
+    console.log(
+      `  ├─ scanLibrary (enumerate) . ${ms(t1 - t0)}  (scanner self-timed ${scan1.durationMs} ms)`,
+    );
     console.log(`  └─ mergeScan (build index) . ${ms(t2 - t1)}`);
     console.log('');
     console.log(`index size on disk ........... ${int(indexBytes)} bytes  (${mb(indexBytes)})`);
-    console.log(`  ├─ per game ................ ${(indexBytes / index1.gameCount).toFixed(0)} bytes`);
-    console.log(`  └─ compact JSON would be ... ${int(compactBytes)} bytes  (${mb(compactBytes)}) — stored pretty-printed`);
+    console.log(
+      `  ├─ per game ................ ${(indexBytes / index1.gameCount).toFixed(0)} bytes`,
+    );
+    console.log(
+      `  └─ compact JSON would be ... ${int(compactBytes)} bytes  (${mb(compactBytes)}) — stored pretty-printed`,
+    );
     console.log(`index write (IndexStore.save)  ${ms(w1 - w0)}`);
     console.log(`index load (read + parse) .... ${ms(loadMs)}  → ${int(loaded.gameCount)} games`);
     console.log('');
     console.log(`unchanged rescan ............. ${ms(unchangedMs)}`);
-    console.log(`  ├─ scanLibrary ............. ${ms(u1 - u0)}  (self-timed ${scan2.durationMs} ms)`);
+    console.log(
+      `  ├─ scanLibrary ............. ${ms(u1 - u0)}  (self-timed ${scan2.durationMs} ms)`,
+    );
     console.log(`  ├─ merge + diff ............ ${ms(u2 - u1)}`);
     console.log(`  ├─ diff size ............... ${int(diffBytes(diff2))} bytes`);
     console.log(`  └─ changes ................. ${describeChanges(summary2)}`);
     console.log('');
     console.log(`small-change rescan .......... ${ms(changeMs)}`);
-    console.log(`  ├─ scanLibrary ............. ${ms(c1 - c0)}  (self-timed ${scan3.durationMs} ms)`);
+    console.log(
+      `  ├─ scanLibrary ............. ${ms(c1 - c0)}  (self-timed ${scan3.durationMs} ms)`,
+    );
     console.log(`  ├─ merge + diff ............ ${ms(c2 - c1)}`);
     console.log(`  ├─ diff size ............... ${int(diffBytes(diff3))} bytes`);
     console.log(`  └─ changes ................. ${describeChanges(summary3)}`);
@@ -223,7 +239,9 @@ async function main(): Promise<void> {
     // ── Sanity checks, so a silent regression can't masquerade as a result ─
     const problems: string[] = [];
     if (index1.gameCount !== CONFIG.systems * CONFIG.romsPerSystem) {
-      problems.push(`expected ${CONFIG.systems * CONFIG.romsPerSystem} games, indexed ${index1.gameCount}`);
+      problems.push(
+        `expected ${CONFIG.systems * CONFIG.romsPerSystem} games, indexed ${index1.gameCount}`,
+      );
     }
     if (summary2.changed) {
       problems.push(`unchanged rescan reported changes: ${describeChanges(summary2)}`);

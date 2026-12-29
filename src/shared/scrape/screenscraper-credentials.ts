@@ -69,7 +69,10 @@ export function normaliseAccount(input: ScraperAccountInput): MemberAccount {
  * four-field credentials the API calls take. The member half is included only
  * when complete, so a dev-only build still produces valid credentials.
  */
-export function assembleCredentials(devKey: DeveloperKey, account: MemberAccount): ScraperCredentials {
+export function assembleCredentials(
+  devKey: DeveloperKey,
+  account: MemberAccount,
+): ScraperCredentials {
   const ssid = account.ssid?.trim();
   const sspassword = account.sspassword;
   return {
@@ -108,7 +111,10 @@ export function accountFieldErrors(
 }
 
 /** The non-secret status the main process hands the renderer (§7.2). */
-export function credentialsStatus(hasDevKey: boolean, account: MemberAccount): ScraperCredentialsStatus {
+export function credentialsStatus(
+  hasDevKey: boolean,
+  account: MemberAccount,
+): ScraperCredentialsStatus {
   return {
     hasDevKey,
     ssid: account.ssid ?? '',

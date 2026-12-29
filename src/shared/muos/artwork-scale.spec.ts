@@ -108,8 +108,6 @@ describe('downscaling artwork for a handheld (§22.9, task 26.1)', () => {
     expect(describeArtworkSaving(0, 1000)).toBeUndefined();
     expect(describeArtworkSaving(10, 0)).toBeUndefined();
     expect(describeArtworkSaving(1, 512 * 1024)).toBe('512 KB smaller across 1 image');
-    expect(describeArtworkSaving(318, 4.2 * 1024 * 1024)).toBe(
-      '4.2 MB smaller across 318 images',
-    );
+    expect(describeArtworkSaving(318, 4.2 * 1024 * 1024)).toBe('4.2 MB smaller across 318 images');
   });
 });
