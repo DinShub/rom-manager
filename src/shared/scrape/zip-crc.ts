@@ -48,6 +48,12 @@ const MAX_UINT16 = 0xffff;
 const EOCD_MIN_SIZE = 22;
 /** The comment after the EOCD is a u16 length, so the record is within this window. */
 const EOCD_SEARCH_WINDOW = EOCD_MIN_SIZE + MAX_UINT16;
+/**
+ * The most central directory this will read into memory: about half a million
+ * entries, far past any ROM archive, and far short of the gigabytes a crafted
+ * record can claim.
+ */
+const MAX_CENTRAL_DIR_SIZE = 64 * 1024 * 1024;
 
 /** A file that is too small to hold even an empty archive is not a ZIP. */
 export function looksLikeZip(size: number): boolean {
@@ -164,6 +170,12 @@ async function locateCentralDirectory(reader: ByteReader): Promise<CentralDirect
     }
   }
 
+  if (offset + size > reader.size) {
+    throw new Error('Corrupt zip: its central directory runs past the end of the file.');
+  }
+  if (size > MAX_CENTRAL_DIR_SIZE) {
+    throw new Error(`The zip's central directory is ${size} bytes, which is more than is read.`);
+  }
   return { offset, size };
 }
 

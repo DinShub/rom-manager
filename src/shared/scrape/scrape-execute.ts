@@ -43,10 +43,20 @@ export interface ScrapeExecutionPorts {
     media: ScrapedMedia,
     bytes: Uint8Array,
   ) => Promise<{ readonly path: string; readonly mtimeMs: number }>;
-  /** Writes a game's complete metadata through the one gamelist seam, which patches the index. */
-  readonly writeMetadata: (game: IndexedGame, metadata: GameMetadata) => Promise<void>;
-  /** Upserts one game into the index. */
-  readonly patchGame: (game: IndexedGame) => Promise<void>;
+  /**
+   * Writes a game's metadata through the one gamelist seam, which patches the
+   * index. `plan` is called with the game as it stands once that write has its
+   * turn, so an edit queued ahead of it is seen rather than overwritten.
+   */
+  readonly writeMetadata: (
+    game: IndexedGame,
+    plan: (current: IndexedGame) => GameMetadata,
+  ) => Promise<void>;
+  /** Changes the game's index entry as it is now; `false` when it has left the index. */
+  readonly updateGame: (
+    game: IndexedGame,
+    update: (current: IndexedGame) => IndexedGame,
+  ) => Promise<boolean>;
   readonly signal?: AbortSignal;
 }
 
@@ -84,10 +94,10 @@ export async function executeScrape(
   // `deriveScrapeState` would preserve the verdict and the fix would never show
   // (§7.2). Only games actually flagged pay this extra patch.
   if (start.scrapeState === 'unmatched') {
-    await ports.patchGame({
-      ...start,
-      scrapeState: deriveScrapeState(start.metadata, start.media, undefined),
-    });
+    await ports.updateGame(start, (current) => ({
+      ...current,
+      scrapeState: deriveScrapeState(current.metadata, current.media, undefined),
+    }));
   }
 
   // What is worth fetching. Nothing is written from this plan.
@@ -139,22 +149,29 @@ export async function executeScrape(
   if (beforeWrite === undefined) {
     return { filledFields: [], downloaded, skippedMedia, failedMedia, gone: true };
   }
-  const plan = planScrape(beforeWrite, candidate, {}, options);
+  let plan = planScrape(beforeWrite, candidate, {}, options);
   if (plan.metadataChanged) {
-    await ports.writeMetadata(beforeWrite, plan.metadata);
+    await ports.writeMetadata(beforeWrite, (now) => {
+      plan = planScrape(now, candidate, {}, options);
+      return plan.metadata;
+    });
   }
 
   // Media last, onto whatever the index holds after the metadata write — only
   // the slots this scrape actually filled.
   if (downloaded.length > 0) {
-    const current = (await ports.currentGame()) ?? beforeWrite;
-    const media = { ...current.media, ...newMedia };
-    await ports.patchGame({
-      ...current,
-      media,
-      mediaMtimeMs: { ...current.mediaMtimeMs, ...newMtimes },
-      scrapeState: deriveScrapeState(current.metadata, media, current.scrapeState),
+    const present = await ports.updateGame(beforeWrite, (current) => {
+      const media = { ...current.media, ...newMedia };
+      return {
+        ...current,
+        media,
+        mediaMtimeMs: { ...current.mediaMtimeMs, ...newMtimes },
+        scrapeState: deriveScrapeState(current.metadata, media, current.scrapeState),
+      };
     });
+    if (!present) {
+      return { filledFields: plan.filledFields, downloaded, skippedMedia, failedMedia, gone: true };
+    }
   }
 
   return { filledFields: plan.filledFields, downloaded, skippedMedia, failedMedia, gone: false };

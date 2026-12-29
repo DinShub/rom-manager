@@ -1,4 +1,4 @@
-import { checkMediaBytes } from './media-bytes';
+import { checkMediaBytes, sniffMediaBytes } from './media-bytes';
 import { classifyHttpStatus } from './screenscraper-parse';
 import type { ScraperError } from './screenscraper';
 
@@ -22,6 +22,8 @@ export type BinaryFetch = (
   arrayBuffer(): Promise<ArrayBuffer>;
   /** Corroborates the sniffed bytes; optional so a stub need not provide it. */
   headers?: { get(name: string): string | null };
+  /** Cancelled when the body is not wanted, so its connection is freed. */
+  body?: { cancel(): Promise<void> } | null;
 }>;
 
 /**
@@ -33,6 +35,9 @@ export type BinaryFetch = (
  * megabytes, but finite.
  */
 export const MEDIA_FETCH_TIMEOUT_MS = 120_000;
+
+/** How much of a text answer is read for what went wrong. */
+const MAX_NOTICE_BYTES = 64 * 1024;
 
 export interface MediaFetchOptions {
   /** The caller's cancellation — rethrown as such, never turned into an error. */
@@ -73,6 +78,7 @@ export async function fetchMediaBytes(
   }
   const httpError = classifyHttpStatus(response.status);
   if (httpError !== undefined) {
+    void response.body?.cancel().catch(() => undefined);
     return { error: httpError };
   }
 
@@ -96,6 +102,16 @@ export async function fetchMediaBytes(
   // and never fetched the real cover again.
   const verdict = checkMediaBytes(bytes, response.headers?.get('content-type') ?? undefined);
   if (!verdict.ok) {
+    // The page usually says which of those it is. Read as the data calls read
+    // theirs, a spent quota stops the run instead of being retried game by game.
+    const said =
+      sniffMediaBytes(bytes) === 'text'
+        ? classifyHttpStatus(200, new TextDecoder().decode(bytes.subarray(0, MAX_NOTICE_BYTES)))
+        : undefined;
+    // Not `auth`: any page with a login link reads as that one.
+    if (said !== undefined && said.kind !== 'auth') {
+      return { error: said };
+    }
     return {
       error: {
         kind: 'bad-response',

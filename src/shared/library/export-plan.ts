@@ -482,21 +482,42 @@ export function exportTargetConflict(
   const gamelists = directoryOf(gamelistDirectoryFor(fs, layout, 'system', gamelistLocation));
   // A library opened from an ES-DE export keeps its gamelists here instead.
   const esdeGamelists = fs.join(rootPath, ...ESDE_GAMELISTS_DIRECTORY.split('/'));
-  const destination = pathKey(target.path);
+  // Its media folder too: with the gamelists kept beside the media, that is where
+  // they are.
+  const esdeMedia = fs.join(rootPath, ...ESDE_MEDIA_DIRECTORY.split('/'));
+  const destination = resolvedKey(target.path);
   const under = (path: string, folder: string): boolean =>
     path.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
   const overlaps = (protectedPath: string): boolean => {
-    const guarded = pathKey(protectedPath);
+    const guarded = resolvedKey(protectedPath);
     return destination === guarded || under(destination, guarded) || under(guarded, destination);
   };
-  if (!overlaps(layout.romsPath) && !overlaps(gamelists) && !overlaps(esdeGamelists)) {
+  if (![layout.romsPath, gamelists, layout.dataPath, esdeGamelists, esdeMedia].some(overlaps)) {
     return undefined;
   }
   return (
-    `“${target.path}” overlaps this library’s own ROM or gamelist folders. Exporting there ` +
+    `“${target.path}” overlaps this library’s own ROM, media or gamelist folders. Exporting there ` +
     'would overwrite the library’s gamelists with only the exported games, so choose a ' +
     'folder outside the library.'
   );
+}
+
+/** `pathKey` with `.`, `..` and doubled separators worked out, so no spelling slips past. */
+function resolvedKey(path: string): string {
+  const key = pathKey(path);
+  const root = /^\/{0,2}/.exec(key)![0];
+  const segments: string[] = [];
+  for (const segment of key.slice(root.length).split('/')) {
+    if (segment === '..') {
+      // Never above the drive or the root, as the filesystem has it.
+      if (segments.length > (root === '' ? 1 : 0)) {
+        segments.pop();
+      }
+    } else if (segment !== '' && segment !== '.') {
+      segments.push(segment);
+    }
+  }
+  return root + segments.join('/');
 }
 
 /** Joins segments with `/` — a zip entry name, and the split key for a folder copy. */

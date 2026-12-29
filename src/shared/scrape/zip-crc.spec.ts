@@ -183,6 +183,25 @@ describe('readZipCentralDirectory / readInnerRomCrc (task 7.8)', () => {
     });
   });
 
+  it('rejects a directory that claims more bytes than the file has, before reading it', async () => {
+    const bytes = buildZip([{ name: 'Game.gba', data: encoder.encode('rom') }]);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    view.setUint32(bytes.length - 22 + 12, 0x7fffffff, true);
+    const lengths: number[] = [];
+    const inner = reader(bytes);
+
+    await expect(
+      readZipCentralDirectory({
+        size: inner.size,
+        read: (offset, length) => {
+          lengths.push(length);
+          return inner.read(offset, length);
+        },
+      }),
+    ).rejects.toThrow('past the end');
+    expect(Math.max(...lengths)).toBeLessThanOrEqual(bytes.length);
+  });
+
   it('rejects bytes that are not a ZIP', async () => {
     expect(looksLikeZip(4)).toBe(false);
     await expect(readInnerRomCrc(reader(encoder.encode('not a zip at all')))).rejects.toThrow();

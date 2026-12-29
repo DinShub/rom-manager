@@ -333,6 +333,15 @@ export class ScrapeStore {
       return { status: 'failed', matchedVia: outcome.via, ...summary };
     }
     const changed = summary.filledFields.length > 0 || summary.downloaded.length > 0;
+    if (!changed && summary.failedMedia.length > 0) {
+      // Wanted, and not one arrived: "skipped" would say nothing was missing.
+      return {
+        status: 'failed',
+        matchedVia: outcome.via,
+        ...summary,
+        message: `Could not download ${summary.failedMedia.join(', ')}.`,
+      };
+    }
     return { status: changed ? 'scraped' : 'skipped', matchedVia: outcome.via, ...summary };
   }
 
@@ -429,16 +438,16 @@ export class ScrapeStore {
             extension: mediaTargetExtension(media),
             bytes,
           }),
-        writeMetadata: async (current, metadata) => {
+        writeMetadata: async (current, plan) => {
           await this.#deps.gamelists.writeMetadata({
             rootPath,
             system: current.system,
             romPath: current.romPath,
-            metadata,
+            metadata: plan,
             manual: false,
           });
         },
-        patchGame: (updated) => this.#patch(rootPath, updated),
+        updateGame: (target, update) => this.#updateGame(rootPath, target, update),
         ...(signal === undefined ? {} : { signal }),
       },
     );
@@ -522,21 +531,20 @@ export class ScrapeStore {
     // Only the hash, onto the entry as it is after the (possibly long) read —
     // never the snapshot it started from, which would revert anything written
     // to the game meanwhile (review M16).
-    const index = await this.#deps.indexes.load(rootPath);
-    const [upsert] =
-      index === undefined
-        ? []
-        : hashUpserts(index, [
-            {
-              system: game.system,
-              romPath: game.romPath,
-              romSize: game.romSize,
-              romMtimeMs: game.romMtimeMs,
-              crc32: crc,
-            },
-          ]);
-    if (upsert !== undefined) {
-      await this.#patch(rootPath, upsert);
+    const diff = await this.#deps.indexes.patch(rootPath, (index) => {
+      const upsertGames = hashUpserts(index, [
+        {
+          system: game.system,
+          romPath: game.romPath,
+          romSize: game.romSize,
+          romMtimeMs: game.romMtimeMs,
+          crc32: crc,
+        },
+      ]);
+      return upsertGames.length === 0 ? undefined : { upsertGames };
+    });
+    if (diff !== undefined) {
+      this.#deps.onPatched(rootPath, diff);
     }
     return { crc };
   }
@@ -548,23 +556,44 @@ export class ScrapeStore {
    * the flag goes onto the current entry rather than the scrape's snapshot.
    */
   async #markUnmatched(rootPath: string, game: IndexedGame): Promise<boolean> {
-    const current = await this.#currentGame(rootPath, game.system, game.romPath);
-    if (current?.scrapeState === 'unmatched') {
-      return true;
-    }
-    // A game that left the index meanwhile is not upserted back into it.
-    if (current === undefined || !shouldMarkUnmatched(current)) {
-      return false;
-    }
-    await this.#patch(rootPath, { ...current, scrapeState: 'unmatched' });
-    return true;
+    let flagged = false;
+    await this.#updateGame(rootPath, game, (current) => {
+      if (current.scrapeState === 'unmatched') {
+        flagged = true;
+        return undefined;
+      }
+      if (!shouldMarkUnmatched(current)) {
+        return undefined;
+      }
+      flagged = true;
+      return { ...current, scrapeState: 'unmatched' };
+    });
+    return flagged;
   }
 
-  async #patch(rootPath: string, game: IndexedGame): Promise<void> {
-    const diff = await this.#deps.indexes.patch(rootPath, { upsertGames: [game] });
+  /**
+   * Changes one game as the index holds it at that moment. Returns false when it
+   * has left the index: a game removed meanwhile is never put back.
+   */
+  async #updateGame(
+    rootPath: string,
+    game: IndexedGame,
+    update: (current: IndexedGame) => IndexedGame | undefined,
+  ): Promise<boolean> {
+    let found = false;
+    const diff = await this.#deps.indexes.patch(rootPath, (index) => {
+      const current = findGame(index, game.system, game.romPath);
+      if (current === undefined) {
+        return undefined;
+      }
+      found = true;
+      const next = update(current);
+      return next === undefined ? undefined : { upsertGames: [next] };
+    });
     if (diff !== undefined) {
       this.#deps.onPatched(rootPath, diff);
     }
+    return found;
   }
 
   async #currentGame(

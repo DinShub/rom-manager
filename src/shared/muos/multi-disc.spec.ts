@@ -218,4 +218,55 @@ describe('multi-disc playlists for muOS (§22.10, task 26.2)', () => {
       expect(plan.ungrouped).toHaveLength(1);
     });
   });
+
+  describe('tracks and markers the first version misread (PR 3 review)', () => {
+    it('moves a sheet’s tracks whatever format they are in', () => {
+      const [group] = groupDiscs([
+        disc('Game (Disc 1)'),
+        disc('Game (Disc 1) (Track 1)', '.iso'),
+        disc('Game (Disc 1) (Track 2)', '.mp3'),
+        disc('Game (Disc 2)'),
+      ]);
+      expect(group?.files.map((entry) => entry.fileName)).toEqual([
+        'Game (Disc 1).cue',
+        'Game (Disc 1) (Track 1).iso',
+        'Game (Disc 1) (Track 2).mp3',
+        'Game (Disc 2).cue',
+      ]);
+    });
+
+    it('finds the sheet of a track that carries a tag of its own', () => {
+      const [group] = groupDiscs([
+        disc('Game (USA) (Disc 1)'),
+        disc('Game (USA) (Disc 1) (Track 2) (Audio)', '.bin'),
+        disc('Game (USA) (Disc 2)'),
+      ]);
+      expect(group?.files).toHaveLength(3);
+    });
+
+    it('leaves a set alone when a track could belong to two releases', () => {
+      const plan = planDiscGroups([
+        disc('Game (USA) (Disc 1)'),
+        disc('Game (USA) (Disc 2)'),
+        disc('Game (Europe) (Disc 1)'),
+        disc('Game (Europe) (Disc 2)'),
+        disc('Game (Disc 1) (Track 2) (Audio)', '.bin'),
+      ]);
+      expect(plan.groups).toEqual([]);
+      expect(plan.ungrouped).toHaveLength(2);
+    });
+
+    it('tells Disk 1A from Disk 1B, and a disc from a side', () => {
+      const [lettered] = groupDiscs([
+        disc('Game (Disk 1B)', '.adf'),
+        disc('Game (Disk 1A)', '.adf'),
+      ]);
+      expect(lettered?.discs.map((entry) => entry.basename)).toEqual([
+        'Game (Disk 1A)',
+        'Game (Disk 1B)',
+      ]);
+      const plan = planDiscGroups([disc('Tune (Disc 1)', '.d64'), disc('Tune (Side A)', '.d64')]);
+      expect(plan.ungrouped).toEqual([]);
+    });
+  });
 });

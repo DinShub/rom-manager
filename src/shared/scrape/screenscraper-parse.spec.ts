@@ -20,6 +20,12 @@ describe('classifyHttpStatus (§7.6)', () => {
     expect(classifyHttpStatus(503)).toMatchObject({ kind: 'server', retryable: true });
   });
 
+  it('keeps 431’s own message when its body mentions a quota', () => {
+    expect(classifyHttpStatus(431, 'Votre quota de roms non reconnues du jour')?.message).toContain(
+      'unrecognised',
+    );
+  });
+
   it('reads 431 as the daily unrecognised-ROM quota, which halts the run', () => {
     // Review M14: this spec used to assert `rate-limit`, so every remaining
     // game retried four times against an answer that holds until tomorrow.

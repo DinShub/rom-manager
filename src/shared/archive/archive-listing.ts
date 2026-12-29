@@ -22,6 +22,8 @@ export interface ArchiveEntry {
   readonly isDirectory: boolean;
   /** True when this member is password-protected — reported, never half-imported. */
   readonly encrypted: boolean;
+  /** Present when the member is a symbolic or hard link rather than a file. */
+  readonly isLink?: true;
 }
 
 export interface ArchiveListing {
@@ -121,6 +123,15 @@ export function interpretSevenZipList(
   return undefined;
 }
 
+/** 7-Zip names a link's target, and shows a Unix one's mode as `lrwxrwxrwx`. */
+function isLink(fields: Record<string, string>): boolean {
+  return (
+    (fields['Symbolic Link'] ?? '') !== '' ||
+    (fields['Hard Link'] ?? '') !== '' ||
+    /(?:^|\s)l[r-][w-][xsS-]/.test(fields['Attributes'] ?? '')
+  );
+}
+
 function toEntry(fields: Record<string, string>): ArchiveEntry | undefined {
   const rawPath = fields['Path'];
   if (rawPath === undefined || rawPath.trim() === '') {
@@ -141,5 +152,6 @@ function toEntry(fields: Record<string, string>): ArchiveEntry | undefined {
       : {}),
     isDirectory,
     encrypted: (fields['Encrypted'] ?? '').trim() === '+',
+    ...(isLink(fields) ? { isLink: true as const } : {}),
   };
 }

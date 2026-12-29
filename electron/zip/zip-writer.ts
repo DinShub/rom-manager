@@ -91,7 +91,7 @@ export class ZipWriter {
     const sink = async (compressed: AsyncIterable<Buffer>): Promise<void> => {
       for await (const chunk of compressed) {
         compressedSize += chunk.length;
-        await this.#push(chunk);
+        await this.#push(chunk, options.signal);
       }
     };
 
@@ -138,7 +138,7 @@ export class ZipWriter {
    * Writes bytes to the output, honouring backpressure and tracking the offset.
    * Rejects — never waits — once the output has errored or been destroyed.
    */
-  async #push(data: Uint8Array): Promise<void> {
+  async #push(data: Uint8Array, signal?: AbortSignal): Promise<void> {
     this.#throwIfBroken();
     this.#offset += data.length;
     const buffer = Buffer.isBuffer(data)
@@ -164,7 +164,13 @@ export class ZipWriter {
         cleanup();
         reject(this.#failure ?? closedEarly());
       };
+      // A stalled card may never drain, and Cancel is how the user gets out of that.
+      const onAbort = (): void => {
+        cleanup();
+        reject(signal?.reason as Error);
+      };
       const cleanup = (): void => {
+        signal?.removeEventListener('abort', onAbort);
         this.#out.off('drain', onDrain);
         this.#out.off('error', onError);
         this.#out.off('close', onClose);
@@ -172,10 +178,13 @@ export class ZipWriter {
       this.#out.once('drain', onDrain);
       this.#out.once('error', onError);
       this.#out.once('close', onClose);
+      signal?.addEventListener('abort', onAbort, { once: true });
       // The error may already have fired — before this write, or synchronously
       // inside it — and an event that has fired will not fire again.
       if (this.#failure !== undefined || this.#out.destroyed) {
         onClose();
+      } else if (signal?.aborted === true) {
+        onAbort();
       }
     });
   }

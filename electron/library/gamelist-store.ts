@@ -80,7 +80,8 @@ export class GamelistStore {
     const location = (await this.#settings.read()).gamelistLocation;
     const layout = await resolveLibraryLayout(this.#fs, rootPath);
     const existing = await readSystemGamelist(this.#fs, layout, system, { location });
-    const metadata = withManualFields(game.metadata, request.metadata, request.manual === true);
+    const next = typeof request.metadata === 'function' ? request.metadata(game) : request.metadata;
+    const metadata = withManualFields(game.metadata, next, request.manual === true);
 
     const result = await writeSystemGamelist(
       this.#fs,
@@ -226,7 +227,12 @@ export interface WriteMetadataRequest {
   readonly rootPath: string;
   readonly system: string;
   readonly romPath: string;
-  readonly metadata: GameMetadata;
+  /**
+   * The complete new set — or a function of the game as it stands once the lock
+   * is held, for a writer whose answer depends on it and may have waited behind
+   * someone else's edit.
+   */
+  readonly metadata: GameMetadata | ((current: IndexedGame) => GameMetadata);
   /** True when a person typed this, rather than a scraper filling a gap. */
   readonly manual?: boolean;
 }

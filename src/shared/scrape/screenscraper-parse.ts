@@ -33,7 +33,10 @@ import type {
  * everything to `200` or `500`.
  */
 export function classifyHttpStatus(status: number, body?: string): ScraperError | undefined {
-  const fromBody = body === undefined ? undefined : classifyBody(body);
+  // A 431 says exactly what it is; its body mentions a quota too, and would swap
+  // its own message for the other quota's.
+  const fromBody =
+    body === undefined || status === UNRECOGNISED_QUOTA_STATUS ? undefined : classifyBody(body);
   if (fromBody !== undefined) {
     return { ...fromBody, status };
   }

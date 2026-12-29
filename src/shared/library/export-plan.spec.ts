@@ -154,6 +154,20 @@ describe('exportTargetConflict (review M7)', () => {
     ).toBeDefined();
   });
 
+  it('sees through other spellings of the same folder', () => {
+    for (const path of [
+      `${FIXTURE_ROOT}/./Roms`,
+      `${FIXTURE_ROOT}/tmp/../ES-DE`,
+      `${FIXTURE_ROOT}//Roms//gba`,
+      `${FIXTURE_ROOT}\\tmp\\..\\Roms`,
+      `${FIXTURE_ROOT}/ES-DE/downloaded_media`,
+    ]) {
+      expect(
+        exportTargetConflict(fs, FIXTURE_ROOT, gamelists, { kind: 'folder', path }),
+      ).toBeDefined();
+    }
+  });
+
   it('follows the gamelist folder wherever the setting puts it', () => {
     const custom = { mode: 'custom', path: 'X:/shared-gamelists' } as const;
 

@@ -225,7 +225,7 @@ export function mergeScan(
     mediaOnlySystems: [
       ...(carried ? previous.mediaOnlySystems.filter((entry) => !inScope(entry.key)) : []),
       ...scan.mediaOnlySystems,
-    ],
+    ].filter((entry) => !listed.has(lower(entry.key))),
     orphans: {
       media: [
         ...(carried ? previous.orphans.media.filter((entry) => !inScope(entry.system)) : []),

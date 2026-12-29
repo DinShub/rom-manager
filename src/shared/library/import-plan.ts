@@ -1,7 +1,7 @@
 import type { ArchiveListing } from '../archive/archive-listing';
 import type { LibraryIndex } from './library-index';
 import type { SystemEntry } from './model';
-import { compareNames, directoryOf, extensionOf, fileNameOf, stemOf } from './paths';
+import { compareNames, directoryOf, extensionOf, fileNameOf, pathKey, stemOf } from './paths';
 import { describeSystem, FALLBACK_SYSTEMS } from './system-table';
 
 /**
@@ -170,6 +170,40 @@ const MULTI_SYSTEM_EXTENSIONS: ReadonlySet<string> = new Set([
   '.cdi',
   '.sub',
   '.raw',
+]);
+
+/** What a sheet's tracks come as. Several are ROM extensions of cartridge systems too. */
+const DISC_DATA_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.bin',
+  '.img',
+  '.iso',
+  '.raw',
+  '.sub',
+  '.mdf',
+  '.ecm',
+  '.wav',
+  '.mp3',
+  '.ogg',
+  '.flac',
+  '.ape',
+]);
+
+/** Artwork, manuals and cheats packed beside a disc: nobody's track, whatever they are called. */
+const COMPANION_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.gif',
+  '.webp',
+  '.bmp',
+  '.pdf',
+  '.htm',
+  '.html',
+  '.md',
+  '.rtf',
+  '.doc',
+  '.docx',
+  '.cht',
 ]);
 
 /** Files that ride inside a ROM archive but are never games (§8.5.2). */
@@ -475,9 +509,10 @@ function groupMembers(
 ): GameGroup[] {
   const byDir = new Map<string, Member[]>();
   for (const member of members) {
-    const list = byDir.get(member.dir) ?? [];
+    const key = pathKey(member.dir);
+    const list = byDir.get(key) ?? [];
     list.push(member);
-    byDir.set(member.dir, list);
+    byDir.set(key, list);
   }
 
   const games: GameGroup[] = [];
@@ -500,9 +535,11 @@ function groupMembers(
         (member) =>
           member !== sheet &&
           !claimed.has(member) &&
+          canBelongToDisc(member) &&
           (isTrackOf(member, sheet) ||
             (!JUNK_EXTENSIONS.has(member.ext) &&
-              ((wholeDirectory && !isRecognised(member)) || isNumberedTrackOf(member, sheet)))),
+              ((wholeDirectory && !isRecognised(member)) ||
+                (sheets.length === 1 && isNumberedTrackOf(member, sheet))))),
       );
       tracks.forEach((track) => claimed.add(track));
       games.push(discSetGroup(sheet, tracks, toFile, kind));
@@ -527,13 +564,31 @@ function groupMembers(
 }
 
 /**
+ * Whether a file could be part of a disc set at all: another sheet, disc data, or
+ * something no system uses (a `.sbi`). A cartridge ROM or a scan of the box never
+ * is, however close its name — `Game 2.gba` beside `Game.cue` is another game.
+ */
+function canBelongToDisc(member: Member): boolean {
+  return (
+    !COMPANION_EXTENSIONS.has(member.ext) &&
+    (SHEET_EXTENSIONS.has(member.ext) ||
+      DISC_DATA_EXTENSIONS.has(member.ext) ||
+      !isRecognised(member))
+  );
+}
+
+/**
  * A disc sheet's numbered tracks, named for their number alone — TOSEC's
  * `Game.gdi` beside `track01.bin`, `track02.raw`, `track03.bin` (M10). The
  * listing carries no bytes, so the sheet's own file list cannot be read; a
- * `trackNN` file in the same directory as a `.gdi`/`.cue` is what it points at.
+ * `trackNN` data file beside the directory's only `.gdi`/`.cue` is what it points at.
  */
 function isNumberedTrackOf(member: Member, sheet: Member): boolean {
-  return (sheet.ext === '.gdi' || sheet.ext === '.cue') && /^track\s*\d+$/i.test(member.stem);
+  return (
+    (sheet.ext === '.gdi' || sheet.ext === '.cue') &&
+    DISC_DATA_EXTENSIONS.has(member.ext) &&
+    /^track\s*\d+$/i.test(member.stem)
+  );
 }
 
 /** An archive member no system uses and no disc set claimed — shown, not imported. */

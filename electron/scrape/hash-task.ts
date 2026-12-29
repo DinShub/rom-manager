@@ -117,23 +117,24 @@ export function createHashRunner(
     context.throwIfCancelled();
     // Onto the index as it is *now*, not the snapshot read before the pass: a
     // scrape or edit during it must survive, and a game removed must stay gone.
-    const current = await indexes.load(rootPath);
-    const upserts = current === undefined ? [] : hashUpserts(current, computed);
-    if (upserts.length > 0) {
-      const diff = await indexes.patch(rootPath, { upsertGames: upserts });
-      if (diff !== undefined) {
-        onPatched(rootPath, diff);
-      }
+    let hashedCount = 0;
+    const diff = await indexes.patch(rootPath, (current) => {
+      const upserts = hashUpserts(current, computed);
+      hashedCount = upserts.length;
+      return upserts.length === 0 ? undefined : { upsertGames: upserts };
+    });
+    if (diff !== undefined) {
+      onPatched(rootPath, diff);
     }
 
     hashLog.info('Hashing finished', {
       rootPath,
-      hashed: upserts.length,
+      hashed: hashedCount,
       skipped: candidates.length - targets.length,
       failed,
     });
     return {
-      hashed: upserts.length,
+      hashed: hashedCount,
       skipped: candidates.length - targets.length,
       failed,
     };

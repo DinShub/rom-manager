@@ -58,6 +58,11 @@ function game(over: Partial<IndexedGame> = {}): IndexedGame {
 function harness(
   initial: IndexedGame | undefined,
   duringFetch?: (current: IndexedGame) => IndexedGame | undefined,
+  /** An edit or a removal queued ahead of the scrape's own write. */
+  aroundWrite: {
+    readonly before?: (current: IndexedGame) => IndexedGame;
+    readonly after?: () => undefined;
+  } = {},
 ) {
   let current = initial;
   const written: GameMetadata[] = [];
@@ -75,12 +80,18 @@ function harness(
       installed.push(type);
       return { path: `D:/lib/Data/gba/${type}/Golden Sun (USA).png`, mtimeMs: 5 };
     },
-    writeMetadata: async (target, metadata) => {
+    writeMetadata: async (target, plan) => {
+      const live = aroundWrite.before?.(current ?? target) ?? current ?? target;
+      const metadata = plan(live);
       written.push(metadata);
-      current = { ...target, metadata };
+      current = aroundWrite.after === undefined ? { ...live, metadata } : aroundWrite.after();
     },
-    patchGame: async (patched) => {
-      current = patched;
+    updateGame: async (_target, update) => {
+      if (current === undefined) {
+        return false;
+      }
+      current = update(current);
+      return true;
     },
   };
   return { ports, written, installed, current: () => current };
@@ -117,6 +128,27 @@ describe('executeScrape against a game that changes mid-scrape (M16)', () => {
 
     expect(h.written[0]?.name).toBe('Typed by hand');
     expect(h.written[0]?.manualFields).toEqual(['name']);
+  });
+
+  it('plans against the edit that was queued ahead of its own write', async () => {
+    const h = harness(game(), undefined, {
+      before: (now) => ({ ...now, metadata: { desc: 'Mine.', manualFields: ['desc'] } }),
+    });
+
+    const result = await executeScrape(CANDIDATE, { covers: scraped('covers') }, OPTIONS, h.ports);
+
+    expect(h.written[0]).toMatchObject({ desc: 'Mine.', manualFields: ['desc'] });
+    expect(h.written[0]?.name).toBe('Golden Sun');
+    expect(result.filledFields).not.toContain('desc');
+  });
+
+  it('does not put back a game removed while its metadata was written', async () => {
+    const h = harness(game(), undefined, { after: () => undefined });
+
+    const result = await executeScrape(CANDIDATE, { covers: scraped('covers') }, OPTIONS, h.ports);
+
+    expect(result.gone).toBe(true);
+    expect(h.current()).toBeUndefined();
   });
 
   it('does not place — or clear away — a cover the user set during the download', async () => {

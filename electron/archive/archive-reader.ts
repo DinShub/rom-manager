@@ -36,7 +36,7 @@ async function listZip(archivePath: string): Promise<ArchiveListing> {
         name: entry.name.replace(/\\/g, '/'),
         size: entry.uncompressedSize,
         crc32: entry.crc32,
-        isDirectory: entry.name.endsWith('/'),
+        isDirectory: /[\\/]$/.test(entry.name),
         encrypted: entry.encrypted,
       })),
       encrypted: entries.some((entry) => entry.encrypted),

@@ -1,5 +1,6 @@
 import { EXPORT_DATA_DIRECTORY, EXPORT_GAMELISTS_DIRECTORY } from './export-plan';
 import type { ExportDocument, ExportFile, ExportFormat, ExportPlan } from './export-plan';
+import { MUOS_DISC_DIRECTORY } from '../muos/multi-disc';
 import { normaliseMuosFolderKey, resolveMuosSystem } from '../muos/muos-systems';
 
 /**
@@ -486,7 +487,9 @@ function reconcileFolders(
     if (file.role !== 'rom') {
       continue;
     }
-    const parent = posixDirname(file.path);
+    // A grouped disc sits one level further down, in a folder that is not a system's.
+    const folder = posixDirname(file.path);
+    const parent = posixBasename(folder) === MUOS_DISC_DIRECTORY ? posixDirname(folder) : folder;
     const ours = posixBasename(parent);
     if (seen.has(ours.toLowerCase())) {
       continue;

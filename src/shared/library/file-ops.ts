@@ -184,8 +184,12 @@ function planRename(index: LibraryIndex, request: RenameRomRequest): RomOperatio
   // the very same files. Renaming them would take the sibling's art with it.
   const siblings = basenameSiblings(index, game);
   const shared = siblings.length > 0;
+  // A change of case alone still answers to the shared files, so it keeps them.
+  const sameName = newBasename.toLowerCase() === game.basename.toLowerCase();
   const { media, mediaMtimeMs } = shared
-    ? { media: {}, mediaMtimeMs: {} }
+    ? sameName
+      ? { media: game.media, mediaMtimeMs: game.mediaMtimeMs }
+      : { media: {}, mediaMtimeMs: {} }
     : remapMedia(
         game,
         (oldPath) => {

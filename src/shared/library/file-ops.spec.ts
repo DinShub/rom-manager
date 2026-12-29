@@ -283,6 +283,19 @@ describe('ROM operations next to a same-named sibling (review M5)', () => {
     expect(rendered?.text).toContain('<path>./Golden Sun (USA, Europe).gba</path>');
   });
 
+  it('keeps the shared art when only the case of the name changes', async () => {
+    const { index } = await withSibling();
+    const game = zipOf(index);
+    const plan = planRomOperation(index, {
+      kind: 'rename',
+      system: 'gba',
+      romPath: game.romPath,
+      newName: 'GOLDEN SUN (USA, Europe)',
+    });
+    expect(Object.keys(game.media).length).toBeGreaterThan(0);
+    expect(plan.newGame?.media).toEqual(game.media);
+  });
+
   it('renaming one neither takes the sibling’s art nor rewrites its `<game>`', async () => {
     const { fs, index } = await withSibling();
 

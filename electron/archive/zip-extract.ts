@@ -75,7 +75,7 @@ export async function extractZip(
     const written: ExtractedFile[] = [];
     for (const entry of entries) {
       signal?.throwIfAborted();
-      if (entry.name.endsWith('/')) {
+      if (/[\\/]$/.test(entry.name)) {
         continue; // a directory entry — nothing to write
       }
       const target = safeJoin(resolvedDest, entry.name);
@@ -162,10 +162,23 @@ async function extractEntry(
 function safeJoin(destDir: string, name: string): string {
   const target = path.resolve(destDir, name);
   const relative = path.relative(destDir, target);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (
+    relative === '' ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw new Error(`Refusing to extract "${name}" outside the destination folder.`);
   }
+  if (process.platform === 'win32' && relative.split(path.sep).some(isWindowsSpecialName)) {
+    throw new Error(`Windows cannot hold a file named "${name}".`);
+  }
   return target;
+}
+
+/** A name Windows reads as a device (`NUL.bin`) or as a hidden stream (`a:b`), not a file. */
+function isWindowsSpecialName(segment: string): boolean {
+  return segment.includes(':') || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment);
 }
 
 /** A random-access {@link ByteReader} over an open file handle (see `rom-hasher`). */

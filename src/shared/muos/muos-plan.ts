@@ -8,7 +8,7 @@ import type { MuosPanel } from './artwork-scale';
 import { MUOS_DISC_DIRECTORY, planDiscGroups, titleOf, withoutDiscMarkers } from './multi-disc';
 import type { DiscGroup } from './multi-disc';
 import { normaliseCollections } from '../library/collections';
-import { extensionOf, fileNameOf } from '../library/paths';
+import { extensionOf, fileNameOf, samePath } from '../library/paths';
 import type { MuosBios, MuosSystem } from './muos-systems';
 import { resolveMuosSystem } from './muos-systems';
 
@@ -578,8 +578,9 @@ export function planMuosExport(
             collection,
             `${entry.basename}-${hash}.cfg`,
           );
-          // Two names that sanitise alike are one folder, so one entry.
-          if (!collectionEntries.some((existing) => existing.path === entryPath)) {
+          // Two names that sanitise alike are one folder, so one entry — whatever
+          // their case, since the card's filesystem does not tell them apart.
+          if (!collectionEntries.some((existing) => samePath(existing.path, entryPath))) {
             collectionEntries.push({ path: entryPath, content });
           }
         }

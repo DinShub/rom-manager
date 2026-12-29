@@ -142,7 +142,7 @@ export function planDiscGroups<T extends DiscCandidate>(games: readonly T[]): Di
     if (set.length < 2) {
       continue; // a group of one is left exactly as it is
     }
-    if (!repeatsAPosition(set)) {
+    if (!repeatsAPosition(set) && !set.some((disc) => disc.uncertain)) {
       groups.push(groupOf(set[0]!.title, set));
       continue;
     }
@@ -160,7 +160,7 @@ export function planDiscGroups<T extends DiscCandidate>(games: readonly T[]): Di
         continue;
       }
       const basename = release[0]!.release;
-      if (repeatsAPosition(release)) {
+      if (repeatsAPosition(release) || release.some((disc) => disc.uncertain)) {
         ungrouped.push({
           basename,
           playlistFileName: `${basename}.m3u`,
@@ -216,15 +216,17 @@ interface Disc<T extends DiscCandidate> {
   readonly title: string;
   /** The basename without its marker — what tells two releases of a title apart. */
   readonly release: string;
-  /** Every marker's value, in order — two discs with the same one claim one place. */
+  /** Every marker's kind and value, in order — two discs with the same one claim one place. */
   readonly position: string;
+  /** Set when a track here fits more than one sheet, so moving this one could strand it. */
+  uncertain?: true;
 }
 
 /**
  * The discs among a system's ROMs. A file without a marker is not part of a set,
  * whatever else it is; a sheet is a disc, and takes as its tracks the track data
  * of the same release and the same disc — `Game (Disc 1).bin`, or
- * `Game (Disc 1) (Track 02).bin`; a track whose sheet is not here is no disc
+ * `Game (Disc 1) (Track 02).iso`; a track whose sheet is not here is no disc
  * at all, and is left where it is. Only file names are known here, so the name
  * is the whole link: a sheet whose tracks are called something else entirely
  * keeps them beside it, outside the set.
@@ -252,17 +254,32 @@ function discsOf<T extends DiscCandidate>(games: readonly T[]): Disc<T>[] {
     if (SHEET_EXTENSIONS.has(extensionOf(game.fileName))) {
       continue;
     }
-    const sheet = TRACK_EXTENSIONS.has(extensionOf(game.fileName))
-      ? sheets.get(
-          sheetKey(
-            withoutDiscMarkers(game.basename.replace(TRACKS, ' ')),
-            positionOf(game.basename),
-          ),
-        )
-      : undefined;
+    const isTrack = TRACK.test(game.basename);
+    const sheet =
+      isTrack || TRACK_EXTENSIONS.has(extensionOf(game.fileName))
+        ? sheets.get(
+            sheetKey(
+              withoutDiscMarkers(game.basename.replace(TRACKS, ' ')),
+              positionOf(game.basename),
+            ),
+          )
+        : undefined;
     if (sheet !== undefined) {
       sheet.tracks.push(game);
-    } else if (!TRACK.test(game.basename)) {
+    } else if (isTrack) {
+      // Named with a tag its sheet does not have — `(Track 02) (Audio)`. The title
+      // and the disc still say whose it is, unless two releases share them.
+      const title = titleOf(game.basename.replace(TRACKS, ' ')).toLowerCase();
+      const position = positionOf(game.basename);
+      const owners = [...sheets.values()].filter(
+        (disc) => disc.title.toLowerCase() === title && disc.position === position,
+      );
+      if (owners.length === 1) {
+        owners[0]!.tracks.push(game);
+      } else {
+        owners.forEach((disc) => (disc.uncertain = true));
+      }
+    } else {
       const disc = discFor(game);
       if (disc !== undefined) {
         discs.push(disc);
@@ -286,12 +303,13 @@ function discFor<T extends DiscCandidate>(game: T): Disc<T> | undefined {
   };
 }
 
-/** Every marker's value, in order: `(Disk 1 of 2) (Side B)` → `1/2`. */
+/** Every marker's kind and value, in order: `(Disk 1 of 2) (Side B)` → `disc:1/side:2`. */
 function positionOf(basename: string): string {
   return [...basename.matchAll(MARKERS)]
     .map((marker) => {
       const raw = marker[2] ?? '';
-      return String(numberOf(raw) ?? raw.toLowerCase());
+      const kind = (marker[1] ?? '').toLowerCase().replace('disk', 'disc');
+      return `${kind}:${numberOf(raw) ?? raw.toLowerCase()}`;
     })
     .join('/');
 }
@@ -329,9 +347,8 @@ function repeatsAPosition(set: readonly Disc<DiscCandidate>[]): boolean {
 
 /** A marker's value as a number — `3`, or `Side B` → 2 — else `undefined`. */
 function numberOf(raw: string): number | undefined {
-  const numeric = Number.parseInt(raw, 10);
-  if (Number.isFinite(numeric)) {
-    return numeric;
+  if (/^\d+$/.test(raw)) {
+    return Number.parseInt(raw, 10);
   }
   // `Side A` / `Disc B` order alphabetically, which is the same thing.
   return /^[a-z]$/i.test(raw) ? raw.toLowerCase().charCodeAt(0) - 96 : undefined;

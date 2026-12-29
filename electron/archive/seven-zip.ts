@@ -30,6 +30,9 @@ import type { Logger } from '../logger';
  * test or a user who keeps 7-Zip somewhere unusual.
  */
 
+/** The most listing text kept from 7-Zip: hundreds of thousands of members. */
+const MAX_LISTING_BYTES = 64 * 1024 * 1024;
+
 export interface ExtractArchiveOptions {
   readonly signal?: AbortSignal;
   readonly logger?: Logger;
@@ -71,6 +74,9 @@ export async function extractArchive(
     } catch (cause) {
       if (isMissingExecutable(cause)) {
         continue; // this extractor is not on this machine — try the next
+      }
+      if (options.signal?.aborted === true) {
+        throw cause; // cancelled, not failed — the next extractor must not start over
       }
       if (cause instanceof ArchivePasswordError) {
         // No other extractor has the password either; trying bsdtar next only
@@ -175,8 +181,18 @@ export async function listWithSevenZip(
       continue;
     }
     try {
-      return await runList(console.exe, archivePath, options);
+      const listing = await runList(console.exe, archivePath, options);
+      // A link can point anywhere, and what is moved into the library next would
+      // follow it. No ROM archive needs one.
+      const link = listing.entries.find((entry) => entry.isLink === true);
+      if (link !== undefined) {
+        throw new ArchiveLinkError(link.name);
+      }
+      return listing;
     } catch (cause) {
+      if (options.signal?.aborted === true || cause instanceof ArchiveLinkError) {
+        throw cause;
+      }
       if (isMissingExecutable(cause)) {
         continue;
       }
@@ -210,10 +226,17 @@ function runList(
       stdio: ['ignore', 'pipe', 'pipe'],
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
-    let stdout = '';
+    const stdout: Buffer[] = [];
+    let listed = 0;
     let stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+      listed += chunk.length;
+      if (listed > MAX_LISTING_BYTES) {
+        child.kill();
+        reject(new Error('The archive lists more files than can be read.'));
+        return;
+      }
+      stdout.push(chunk);
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       if (stderr.length < 4096) {
@@ -222,7 +245,7 @@ function runList(
     });
     child.on('error', reject);
     child.on('close', (code) => {
-      const listing = interpretSevenZipList(code, stdout, stderr);
+      const listing = interpretSevenZipList(code, Buffer.concat(stdout).toString('utf8'), stderr);
       if (listing !== undefined) {
         resolve(listing);
       } else {
@@ -267,6 +290,14 @@ function run(
       }
     });
   });
+}
+
+/** The archive holds a link, which is refused whichever console listed it. */
+class ArchiveLinkError extends Error {
+  constructor(name: string) {
+    super(`The archive holds a link (${name}) rather than a file, so it was not read.`);
+    this.name = 'ArchiveLinkError';
+  }
 }
 
 /** 7-Zip said the archive needs a password (M24) — final, whichever extractor is next. */

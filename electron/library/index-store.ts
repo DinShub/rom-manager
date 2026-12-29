@@ -85,6 +85,13 @@ export class IndexStore {
   }
 
   async load(rootPath: string): Promise<LibraryIndex | undefined> {
+    // Reading adopts what it read, so it takes its turn like every other change
+    // to `#cached`; an index already in memory needs neither.
+    return this.current(rootPath) ?? this.#run(() => this.#load(rootPath));
+  }
+
+  /** {@link load}, for callers already inside {@link #run}. */
+  async #load(rootPath: string): Promise<LibraryIndex | undefined> {
     const cached = this.current(rootPath);
     if (cached !== undefined) {
       return cached;
@@ -120,13 +127,6 @@ export class IndexStore {
       games: index.gameCount,
       scannedAt: index.scannedAt,
     });
-    // Reading megabytes of JSON is not instant, and a save or patch can land in
-    // the meantime. What came off the disk is by definition older than that, so
-    // it is adopted only if nothing arrived while this was in flight.
-    const fresher = this.current(rootPath);
-    if (fresher !== undefined) {
-      return fresher;
-    }
     await this.#adopt(index);
     return index;
   }
@@ -228,7 +228,7 @@ export class IndexStore {
     extra: { durationMs: number; appVersion?: string },
   ): Promise<{ index: LibraryIndex; diff: LibraryDiff | undefined }> {
     return this.#run(async () => {
-      const base = this.current(rootPath) ?? (await this.load(rootPath));
+      const base = await this.#load(rootPath);
       const next = merge(base);
       await this.#adopt(next);
       // Written through, like `save` — a scan is a milestone, and the debounce
@@ -264,20 +264,27 @@ export class IndexStore {
    * concurrency of 4 bought nothing, because every worker ended up waiting on
    * the same rewrite.
    *
+   * A patch that depends on what the index says now is passed as a function, so
+   * nothing can change the index between reading it and applying the patch.
+   *
    * The returned diff is unaffected — the renderer still sees each change the
    * moment it happens. Only the file lags, by at most {@link FLUSH_DEBOUNCE_MS},
    * and {@link flush} closes that at the end of a task and on quit.
    */
   async patch(
     rootPath: string,
-    patch: IndexPatch,
+    change: IndexPatch | ((current: LibraryIndex) => IndexPatch | undefined),
     extra: { durationMs?: number; appVersion?: string } = {},
   ): Promise<LibraryDiff | undefined> {
     return this.#run(async () => {
       // The current in-memory index reflects every patch already applied ahead
       // of this one in the queue; only fall back to disk when nothing is cached.
-      const previous = this.current(rootPath) ?? (await this.load(rootPath));
+      const previous = await this.#load(rootPath);
       if (previous === undefined) {
+        return undefined;
+      }
+      const patch = typeof change === 'function' ? change(previous) : change;
+      if (patch === undefined) {
         return undefined;
       }
       const next = patchIndex(previous, patch, this.nextRevision(previous.scannedAt));

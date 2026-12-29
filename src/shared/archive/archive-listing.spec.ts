@@ -72,6 +72,13 @@ describe('parseSevenZipListing (task 14.1)', () => {
     expect(listing.entries[1]).toMatchObject({ name: 'sub/rom.nes', isDirectory: false });
   });
 
+  it('marks a link, from its target or its Unix mode', () => {
+    const { entries } = parseSevenZipListing(
+      `----------\nPath = a.gba\nSize = 9\nAttributes = A_ lrwxrwxrwx\n\nPath = b.gba\nSize = 9\nSymbolic Link = C:/x\n\nPath = c.gba\nSize = 9\nAttributes = A_ -rw-r--r--\n`,
+    );
+    expect(entries.map((entry) => entry.isLink)).toEqual([true, true, undefined]);
+  });
+
   it('flags an encrypted member and the whole listing', () => {
     const listing = parseSevenZipListing(
       `----------\nPath = secret.gba\nSize = 100\nCRC = DEADBEEF\nEncrypted = +\n`,

@@ -53,6 +53,11 @@ describe('encodeTextFile (review M12)', () => {
     expect(encodeTextFile(GAMELIST)).toEqual(original);
   });
 
+  it('writes a file that declares UTF-16BE back big-endian', () => {
+    const original = utf16(GAMELIST.replace('UTF-16', 'UTF-16BE'), false);
+    expect(encodeTextFile(decodeTextFile(original))).toEqual(original);
+  });
+
   it('recognises the usual spellings of the declaration', () => {
     expect(declaresUtf16(`<?xml version='1.0' encoding='utf-16le'?><a/>`)).toBe(true);
     expect(declaresUtf16('﻿<?xml version="1.0" encoding="UTF16"?>')).toBe(true);

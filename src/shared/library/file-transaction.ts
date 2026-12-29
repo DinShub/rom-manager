@@ -2,6 +2,15 @@ import { isFileLike, type LibraryMutateFs } from './fs';
 import { directoryOf, fileNameOf, samePath } from './paths';
 
 /**
+ * Part of every staging name. Unique to this run and to each file, because a
+ * failed rollback leaves a staged original behind on purpose, and a later
+ * transaction reusing its name would overwrite the only copy.
+ */
+const RUN_ID = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+let stagingCounter = 0;
+const nextStagingId = (): string => `${RUN_ID}-${stagingCounter++}`;
+
+/**
  * The transactional file-operation primitive (§8.4, task 8.1).
  *
  * A rename, move, or delete touches several files — the ROM, its media, one or
@@ -30,7 +39,7 @@ import { directoryOf, fileNameOf, samePath } from './paths';
  * error, and it fails the transaction so the caller is told.
  *
  * The whole thing is serialised by its caller (`RomFileStore`'s queue), so two
- * transactions never share a staging name or race the same file.
+ * transactions never race the same file.
  */
 export class FileTransaction {
   readonly #fs: LibraryMutateFs;
@@ -38,7 +47,6 @@ export class FileTransaction {
   readonly #undo: Array<() => Promise<void>> = [];
   /** Deferred removals of staged files, run only once every step succeeds. */
   readonly #cleanup: Array<() => Promise<void>> = [];
-  #tempCounter = 0;
   #moved = 0;
   #deleted = 0;
   #written = 0;
@@ -201,7 +209,7 @@ export class FileTransaction {
 
   #temporaryPath(path: string): string {
     const directory = directoryOf(path);
-    const name = `.${fileNameOf(path)}.romop-${this.#tempCounter++}.tmp`;
+    const name = `.${fileNameOf(path)}.romop-${nextStagingId()}.tmp`;
     if (directory === '') {
       return name;
     }
@@ -236,12 +244,11 @@ export async function placeStagedFiles(
   placements: readonly StagedPlacement[],
 ): Promise<FileTransactionReport> {
   const staged: string[] = [];
-  let counter = 0;
   try {
     return await runFileTransaction(fs, async (tx) => {
       for (const placement of placements) {
         const directory = directoryOf(placement.to);
-        const name = `.${fileNameOf(placement.to)}.romimport-${counter++}.tmp`;
+        const name = `.${fileNameOf(placement.to)}.romimport-${nextStagingId()}.tmp`;
         const separator = placement.to.includes('\\') ? '\\' : '/';
         const temporary = directory === '' ? name : `${directory}${separator}${name}`;
         staged.push(temporary);

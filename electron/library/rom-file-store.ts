@@ -201,15 +201,14 @@ export class RomFileStore {
       .map((key) => knownMedia.get(key))
       .filter((entry): entry is OrphanMedia => entry !== undefined);
 
-    const candidateEntries = (request.gamelistEntries ?? [])
-      .map((ref) =>
-        index.orphans.gamelistEntries.find(
-          (entry) =>
-            entry.system.toLowerCase() === ref.system.toLowerCase() &&
-            entry.basename.toLowerCase() === ref.basename.toLowerCase(),
-        ),
-      )
-      .filter((entry): entry is OrphanGamelistEntry => entry !== undefined);
+    // Every entry of that name: `Zelda.gb` and `Zelda.gbc` can both be orphans, and
+    // the index drops a name whole, so the file must too.
+    const entryKey = (entry: { readonly system: string; readonly basename: string }): string =>
+      `${entry.system}/${entry.basename}`.toLowerCase();
+    const requested = new Set((request.gamelistEntries ?? []).map(entryKey));
+    const candidateEntries = index.orphans.gamelistEntries.filter((entry) =>
+      requested.has(entryKey(entry)),
+    );
 
     if (candidateMedia.length === 0 && candidateEntries.length === 0) {
       return { removedMedia: 0, removedGamelistEntries: 0 };

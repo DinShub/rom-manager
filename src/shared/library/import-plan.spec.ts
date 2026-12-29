@@ -260,6 +260,38 @@ describe('planImport — archives (tasks 14.3–14.4)', () => {
       ]);
     });
 
+    it('leaves cartridge ROMs and artwork out of a disc set, however they are named', () => {
+      const src = archive('Pack.7z', [
+        entry('Game.cue', 100),
+        entry('Game.bin', 1000),
+        entry('Game 2.gba', 2048),
+        entry('track01.gba', 2048),
+        entry('cover.jpg', 50),
+      ]);
+      const plan = planImport({ index: makeIndex([]), sources: [src] });
+
+      expect(plan.items[0]?.files.map((file) => file.destFileName)).toEqual([
+        'Game.cue',
+        'Game.bin',
+      ]);
+      expect(plan.items.find((item) => item.destFileName === 'cover.jpg')?.status).toBe(
+        'unsupported',
+      );
+    });
+
+    it('does not hand numbered tracks to one of two sheets, and ignores folder case', () => {
+      const src = archive('Two.7z', [
+        entry('One.cue', 100),
+        entry('Two.cue', 100),
+        entry('track01.bin', 1000),
+      ]);
+      const plan = planImport({ index: makeIndex([]), sources: [src] });
+      expect(plan.items).toHaveLength(3);
+
+      const cased = archive('Cased.7z', [entry('Disc/Game.cue', 100), entry('disc/Game.bin', 9)]);
+      expect(planImport({ index: makeIndex([]), sources: [cased] }).items).toHaveLength(1);
+    });
+
     it('surfaces an unrecognised member no set claims instead of dropping it', () => {
       const src = archive('Pack.zip', [
         entry('Mario (USA).gba', 2048, '22222222'),

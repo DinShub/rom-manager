@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises';
+import { rm, statfs } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { IpcError } from '../../src/shared/ipc/errors';
@@ -33,6 +33,7 @@ import { extractZip } from '../archive/zip-extract';
 import { copyFileAtomic } from '../fs-atomic';
 import type { Logger } from '../logger';
 import type { SettingsStore } from '../settings-store';
+import { gamelistLock } from './gamelist-lock';
 import type { IndexStore } from './index-store';
 
 /**
@@ -82,6 +83,13 @@ export interface ImportRunResult {
   readonly failed: number;
   /** System keys that gained at least one game — for the renderer's summary. */
   readonly systems: readonly string[];
+}
+
+/** One game now on disk, as the index will hold it. */
+interface PlacedGame {
+  readonly system: string;
+  readonly game: IndexedGame;
+  readonly systemEntry?: SystemEntry;
 }
 
 export class ImportStore {
@@ -175,6 +183,25 @@ export class ImportStore {
       for (const item of ready) {
         options.signal?.throwIfAborted();
         try {
+          // Runs under the gamelist lock, with the entry it is about.
+          const commit = async (placed: PlacedGame): Promise<void> => {
+            // The art and `<game>` the game just claimed (H1) were orphans a
+            // moment ago; the list says so no longer, as a scan's would not.
+            const claimed = (entry: { system: string; basename: string }): boolean =>
+              entry.system.toLowerCase() === placed.system.toLowerCase() &&
+              entry.basename.toLowerCase() === placed.game.basename.toLowerCase();
+            await this.#patch(rootPath, {
+              upsertGames: [placed.game],
+              ...(placed.systemEntry === undefined ? {} : { upsertSystems: [placed.systemEntry] }),
+              removeOrphanMedia: index.orphans.media.filter(claimed).map((entry) => entry.path),
+              removeOrphanGamelistEntries: index.orphans.gamelistEntries
+                .filter(claimed)
+                .map((entry) => ({ system: entry.system, basename: entry.basename })),
+            });
+            if (placed.systemEntry !== undefined) {
+              upsertedSystems.add(placed.system.toLowerCase());
+            }
+          };
           const placed = await this.#placeItem(
             item,
             layout,
@@ -183,28 +210,12 @@ export class ImportStore {
             extractedDirs,
             sourceByPath,
             upsertedSystems,
+            commit,
             options.signal,
           );
           if (placed === 'skipped') {
             skippedCollision++;
           } else {
-            // The art and `<game>` the game just claimed (H1) were orphans a
-            // moment ago; the list says so no longer, as a scan's would not.
-            const claimed = (entry: { system: string; basename: string }): boolean =>
-              entry.system.toLowerCase() === placed.system.toLowerCase() &&
-              entry.basename.toLowerCase() === placed.game.basename.toLowerCase();
-            const patch: IndexPatch = {
-              upsertGames: [placed.game],
-              ...(placed.systemEntry === undefined ? {} : { upsertSystems: [placed.systemEntry] }),
-              removeOrphanMedia: index.orphans.media.filter(claimed).map((entry) => entry.path),
-              removeOrphanGamelistEntries: index.orphans.gamelistEntries
-                .filter(claimed)
-                .map((entry) => ({ system: entry.system, basename: entry.basename })),
-            };
-            if (placed.systemEntry !== undefined) {
-              upsertedSystems.add(placed.system.toLowerCase());
-            }
-            await this.#patch(rootPath, patch);
             added++;
             systemsTouched.add(placed.system);
           }
@@ -247,8 +258,8 @@ export class ImportStore {
    * Places one ready game: copies a bare file / verbatim archive (never touching
    * the source), or moves an archive's extracted entries into `Roms/<system>/`,
    * both all-or-nothing. Returns the resulting index entry (and a `SystemEntry`
-   * when the target system is new), or `'skipped'` if the destination appeared on
-   * disk since planning (§5.6).
+   * when the target system is new) once `commit` has recorded it, or `'skipped'`
+   * if the destination appeared on disk since planning (§5.6).
    */
   async #placeItem(
     item: ImportItem,
@@ -258,8 +269,9 @@ export class ImportStore {
     extractedDirs: Map<string, string>,
     sourceByPath: Map<string, ImportSource>,
     upsertedSystems: Set<string>,
+    commit: (placed: PlacedGame) => Promise<void>,
     signal: AbortSignal | undefined,
-  ): Promise<{ system: string; game: IndexedGame; systemEntry?: SystemEntry } | 'skipped'> {
+  ): Promise<PlacedGame | 'skipped'> {
     const system = item.system!;
     const systemRomDir = this.#fs.join(layout.romsPath, system);
     const primary = item.files.find((file) => file.role === 'rom') ?? item.files[0]!;
@@ -317,50 +329,65 @@ export class ImportStore {
       );
     }
 
-    const placed = await this.#fs.stat(primaryDest);
-    // H1: a `<game>` and art may already exist for this name — a re-import, an
-    // Overwrite. They are read as a scan would read them; an empty entry in the
-    // index would be written back over the real one by the next launch or edit.
-    const onDisk = await this.#fs.readDirectory(systemRomDir);
-    const surroundings = await readGameSurroundings(
-      this.#fs,
-      layout,
-      system,
-      primary.destFileName,
-      onDisk
-        .filter(
-          (entry) => isFileLike(entry.kind) && !NON_ROM_FILE_NAMES.has(entry.name.toLowerCase()),
-        )
-        .map((entry) => entry.name),
-      location,
-    );
-    const metadata = surroundings.metadata ?? {};
-    const game: IndexedGame = {
-      system,
-      basename: stemOf(primary.destFileName),
-      romPath: primaryDest,
-      extension: extensionOf(primary.destFileName),
-      romSize: placed?.size ?? primary.size ?? 0,
-      romMtimeMs: placed?.mtimeMs ?? 0,
-      media: surroundings.media,
-      mediaMtimeMs: surroundings.mediaMtimeMs,
-      metadata,
-      // A new name is an unscraped game, its metadata and art to come (§8.5);
-      // one that already had either is whatever they make it.
-      scrapeState: deriveScrapeState(metadata, surroundings.media),
-      // An extracted ROM's CRC is known from the archive's directory, so store it
-      // — a bare file's is left for the first scrape to compute lazily (§7.9).
-      ...(item.kind === 'extract' && primary.crc32 !== undefined
-        ? { hashes: { crc32: primary.crc32 } }
-        : {}),
-    };
+    // The ROM is in place. Reading what it claims and recording it happen as one
+    // step under the shared gamelist lock, so an orphan cleanup or an edit cannot
+    // change either between the two. The copy above stays outside it: a long
+    // import must not hold up every edit in the app.
+    return gamelistLock.run(layout.rootPath, async () => {
+      const placed = await this.#fs.stat(primaryDest);
+      // H1: a `<game>` and art may already exist for this name — a re-import, an
+      // Overwrite. They are read as a scan would read them; an empty entry in the
+      // index would be written back over the real one by the next launch or edit.
+      const onDisk = await this.#fs.readDirectory(systemRomDir);
+      const surroundings = await readGameSurroundings(
+        this.#fs,
+        layout,
+        system,
+        primary.destFileName,
+        onDisk
+          .filter(
+            (entry) =>
+              isFileLike(entry.kind) &&
+              !NON_ROM_FILE_NAMES.has(entry.name.toLowerCase()) &&
+              !isSyncArtefact(entry.name),
+          )
+          .map((entry) => entry.name),
+        location,
+      );
+      const metadata = surroundings.metadata ?? {};
+      const game: IndexedGame = {
+        system,
+        basename: stemOf(primary.destFileName),
+        romPath: primaryDest,
+        extension: extensionOf(primary.destFileName),
+        romSize: placed?.size ?? primary.size ?? 0,
+        romMtimeMs: placed?.mtimeMs ?? 0,
+        media: surroundings.media,
+        mediaMtimeMs: surroundings.mediaMtimeMs,
+        metadata,
+        // A new name is an unscraped game, its metadata and art to come (§8.5);
+        // one that already had either is whatever they make it.
+        scrapeState: deriveScrapeState(metadata, surroundings.media),
+        // An extracted ROM's CRC is known from the archive's directory, so store it
+        // — a bare file's is left for the first scrape to compute lazily (§7.9).
+        ...(item.kind === 'extract' && primary.crc32 !== undefined
+          ? { hashes: { crc32: primary.crc32 } }
+          : {}),
+      };
 
-    const systemEntry =
-      item.isNewSystem && !upsertedSystems.has(system.toLowerCase())
-        ? this.#buildSystemEntry(layout, location, system)
-        : undefined;
+      const systemEntry =
+        item.isNewSystem && !upsertedSystems.has(system.toLowerCase())
+          ? this.#buildSystemEntry(layout, location, system)
+          : undefined;
 
-    return { system, game, ...(systemEntry === undefined ? {} : { systemEntry }) };
+      const result: PlacedGame = {
+        system,
+        game,
+        ...(systemEntry === undefined ? {} : { systemEntry }),
+      };
+      await commit(result);
+      return result;
+    });
   }
 
   /** Extracts an archive to a temp dir once, reusing it for its other games. */
@@ -376,6 +403,16 @@ export class ImportStore {
     }
     const dir = this.#fs.join(tempRoot, String(extractedDirs.size));
     await this.#fs.ensureDirectory(dir);
+    // What the archive says it unpacks to, against what the drive has left. A
+    // real disc set can be tens of gigabytes, so there is no fixed ceiling that
+    // is right; a full library drive is what a zip bomb would actually cost.
+    const needed = (source.archive?.entries ?? []).reduce((sum, entry) => sum + entry.size, 0);
+    const free = await freeBytes(dir);
+    if (free !== undefined && needed > free) {
+      throw new Error(
+        `${fileNameOf(source.path)} unpacks to ${needed} bytes, but only ${free} are free.`,
+      );
+    }
     if (source.extension === '.zip') {
       await extractZip(source.path, dir, signal === undefined ? {} : { signal });
     } else {
@@ -529,10 +566,25 @@ export function isCollisionMode(value: unknown): value is CollisionMode {
 function safeJoin(base: string, entryName: string): string {
   const target = path.resolve(base, ...entryName.split('/'));
   const relative = path.relative(base, target);
-  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (
+    relative === '' ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     throw new Error(`Refusing an archive entry that escapes the extraction folder: ${entryName}`);
   }
   return target;
+}
+
+/** Free space on the drive holding `directory`, or `undefined` when it will not say. */
+async function freeBytes(directory: string): Promise<number | undefined> {
+  try {
+    const stats = await statfs(directory);
+    return stats.bavail * stats.bsize;
+  } catch {
+    return undefined;
+  }
 }
 
 function describe(cause: unknown): string {

@@ -32,6 +32,20 @@ describe('fetchMediaBytes', () => {
     expect(result.bytes).toEqual(PNG);
   });
 
+  it('stops the run on a quota notice sent as a 200 page', async () => {
+    const page = new TextEncoder().encode(
+      '<html>Votre quota de scrape est dépassé pour aujourd’hui, revenez un autre jour</html>',
+    );
+    const result = await fetchMediaBytes('https://x/media.png', answer(200, page));
+    expect(result.error).toMatchObject({ kind: 'quota', retryable: false });
+  });
+
+  it('does not take a page with a login link for rejected credentials', async () => {
+    const page = new TextEncoder().encode('<html><a href="/login">login</a></html>');
+    const result = await fetchMediaBytes('https://x/media.png', answer(200, page));
+    expect(result.error).toMatchObject({ kind: 'bad-response', retryable: true });
+  });
+
   it('turns a body cut off halfway into a retryable network error, not an exception', async () => {
     const reset = answer(200, () => Promise.reject(new Error('ECONNRESET')));
     const result = await fetchMediaBytes('https://x/media.png', reset);

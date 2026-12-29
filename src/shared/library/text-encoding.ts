@@ -12,12 +12,12 @@
  *   did before, unchanged).
  *
  * The way back mirrors it: text whose XML declaration says UTF-16 is written as
- * UTF-16 LE with its mark, so a file never ends up labelled one encoding and
+ * UTF-16 with its mark — BE when it says `UTF-16BE`, LE otherwise — so a file never ends up labelled one encoding and
  * written in another; everything else is UTF-8. Node-free, so it is tested here
  * and used by the main process's filesystem port.
  */
 
-const BYTE_ORDER_MARK = '﻿';
+const BYTE_ORDER_MARK = '\ufeff';
 
 /** Decodes a text file's bytes, honouring a UTF-16 byte-order mark. */
 export function decodeTextFile(bytes: Uint8Array): string {
@@ -31,24 +31,28 @@ export function decodeTextFile(bytes: Uint8Array): string {
   return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
 }
 
-/** Encodes text for writing: UTF-16 LE when its declaration says UTF-16, else UTF-8. */
+/** Encodes text for writing in the encoding its XML declaration names, else UTF-8. */
 export function encodeTextFile(text: string): Uint8Array {
   if (!declaresUtf16(text)) {
     return new TextEncoder().encode(text);
   }
   const body = text.startsWith(BYTE_ORDER_MARK) ? text : BYTE_ORDER_MARK + text;
+  const bigEndian = UTF16_DECLARATION.exec(text)?.[1]?.toLowerCase() === 'be';
+  const [low, high] = bigEndian ? [1, 0] : [0, 1];
   const bytes = new Uint8Array(body.length * 2);
   for (let index = 0; index < body.length; index++) {
     const unit = body.charCodeAt(index);
-    bytes[index * 2] = unit & 0xff;
-    bytes[index * 2 + 1] = unit >> 8;
+    bytes[index * 2 + low] = unit & 0xff;
+    bytes[index * 2 + high] = unit >> 8;
   }
   return bytes;
 }
 
+const UTF16_DECLARATION = /^\ufeff?\s*<\?xml\b[^>]*\bencoding\s*=\s*["']utf-?16(le|be)?["']/i;
+
 /** True when the text opens with an XML declaration naming UTF-16. */
 export function declaresUtf16(text: string): boolean {
-  return /^﻿?\s*<\?xml\b[^>]*\bencoding\s*=\s*["']utf-?16(?:le|be)?["']/i.test(text);
+  return UTF16_DECLARATION.test(text);
 }
 
 function decodeUtf16(bytes: Uint8Array, littleEndian: boolean): string {
