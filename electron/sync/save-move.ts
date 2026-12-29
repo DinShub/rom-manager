@@ -84,7 +84,9 @@ async function copyWithoutOverwrite(fromPath: string, toPath: string): Promise<S
   const source = await stat(fromPath);
   const temporary = path.join(
     path.dirname(toPath),
-    `.${path.basename(toPath)}.${process.pid}-${counter++}.tmp`,
+    // The name Syncthing gives its own part-copied files, so it neither sends this
+    // one to the other devices nor holds it open.
+    `.syncthing.${path.basename(toPath)}.${process.pid}-${counter++}.tmp`,
   );
   try {
     await copyFile(fromPath, temporary);

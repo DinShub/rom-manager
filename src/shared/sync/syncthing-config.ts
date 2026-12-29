@@ -273,7 +273,7 @@ export function foldersCarryingSaves(
 }
 
 /** True when `target` is `folder` itself or somewhere inside it. */
-function coversPath(folder: string, target: string): boolean {
+export function coversPath(folder: string, target: string): boolean {
   const base = pathKey(folder);
   const child = pathKey(target);
   return base !== '' && (child === base || child.startsWith(`${base}/`));

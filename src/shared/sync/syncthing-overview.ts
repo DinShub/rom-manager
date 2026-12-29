@@ -1,6 +1,7 @@
-import { isAbsolutePath, pathKey } from '../library/paths';
+import { isAbsolutePath } from '../library/paths';
 import { formatDeviceId, isValidDeviceId, sameDeviceId } from './device-id';
 import type { NewFolderType } from './syncthing-api';
+import { coversPath } from './syncthing-config';
 import type { SyncthingRemote } from './syncthing-remote';
 import type { SyncthingPresence } from './sync-status';
 
@@ -280,7 +281,20 @@ export function buildOverview(answers: OverviewAnswers): SyncthingOverview {
   const connections = record(record(answers.connections)['connections']);
   const stats = record(answers.stats);
   const shares = readShares(config, myId);
-  const savesPaths = new Set(answers.saves.directories.map(pathKey));
+  // The deepest folder over each save directory is the one it syncs through. An id
+  // on its own counts only where no directory is known (another machine's folders):
+  // here, the app's id on some other path is a conflict, not where the saves go.
+  const savesIds = new Set(answers.saves.directories.length === 0 ? answers.saves.folderIds : []);
+  for (const directory of answers.saves.directories) {
+    const over = list(config['folders'])
+      .map(record)
+      .map((raw) => ({ id: text(raw['id']), path: text(raw['path']) ?? '' }))
+      .filter((folder) => coversPath(folder.path, directory))
+      .sort((a, b) => b.path.length - a.path.length)[0];
+    if (over?.id !== undefined) {
+      savesIds.add(over.id);
+    }
+  }
 
   const folders = list(config['folders'])
     .map(record)
@@ -315,7 +329,7 @@ export function buildOverview(answers: OverviewAnswers): SyncthingOverview {
           errorCount: Math.max(number(status['pullErrors']), fileErrors.length),
           keepsOldCopies: text(record(raw['versioning'])['type']) !== undefined,
           deviceIds: shares.find((share) => share.id === id)?.deviceIds ?? [],
-          carriesSaves: answers.saves.folderIds.includes(id) || savesPaths.has(pathKey(path)),
+          carriesSaves: savesIds.has(id),
           settings: readFolderSettings(raw, id),
         },
       ];

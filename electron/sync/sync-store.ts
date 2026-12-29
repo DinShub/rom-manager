@@ -54,7 +54,6 @@ import {
   describeFolderElsewhere,
   describeFolderProblems,
   describeTlsFailure,
-  findFolderById,
   foldersCarryingSaves,
   guiTransportFor,
   isHomeEndpoint,
@@ -445,23 +444,41 @@ export class SyncStore {
   async writeIgnores(rootPath: string): Promise<{ ok: boolean; message: string }> {
     const settings = await this.#deps.settings.read();
     const dirs = resolveSaveDirs(settings.sync, rootPath);
-    const folderId = savesFolderId(settings.sync);
     const presence = await this.probe();
 
+    let folderId = '';
     let existing: string[] = [];
     let client: SyncthingClient | undefined;
     let folderPath: string | undefined;
     if (presence.status === 'ready') {
-      client = await this.#clientFor(presence.baseUrl);
-      const current = await client.send(ignoresRequest(folderId));
-      if (current.ok) {
-        existing = parseIgnores(current.value);
-      }
-      // Syncthing is the authority on where its own folder is, and `.stignore`
-      // lives at *that* root — not at `<shared>/file`, which is where this used
-      // to write it, and where Syncthing never looks.
       const config = await this.#config(presence.baseUrl);
-      folderPath = config === undefined ? undefined : findFolderById(config, folderId)?.path;
+      const match = resolveSavesFolder(config, {
+        folderId: savesFolderId(settings.sync),
+        paths: [
+          ...(dirs === undefined ? [] : [dirs.saveDir]),
+          proposedSavesPath(settings.sync, rootPath),
+        ],
+      });
+      if (match.kind === 'elsewhere') {
+        // M18's conflict: the app's id on somebody else's folder. Its ignore list
+        // is not this app's to write.
+        return {
+          ok: false,
+          message: describeFolderElsewhere(match.folder, dirs?.saveDir ?? match.expected),
+        };
+      }
+      if (match.kind === 'match') {
+        client = await this.#clientFor(presence.baseUrl);
+        folderId = match.folder.id;
+        // Syncthing is the authority on where its own folder is, and `.stignore`
+        // lives at *that* root — not at `<shared>/file`, which is where this used
+        // to write it, and where Syncthing never looks.
+        folderPath = match.folder.path;
+        const current = await client.send(ignoresRequest(folderId));
+        if (current.ok) {
+          existing = parseIgnores(current.value);
+        }
+      }
     }
     // Without a reachable daemon, the app's own layout is the only shape it can
     // assume — and for that one the folder root is the shared path itself.
@@ -570,7 +587,11 @@ export class SyncStore {
       saveDirsFor(proposedSavesPath(settings.sync, request.rootPath));
     const folders = foldersCarryingSaves(config, {
       folderId: savesFolderId(settings.sync),
-      directories: [dirs.saveDir, dirs.stateDir],
+      directories: [
+        dirs.saveDir,
+        // Savestates the user chose not to sync are not shared either.
+        ...(settings.sync.syncSavestates === false ? [] : [dirs.stateDir]),
+      ],
     });
     if (folders.length === 0) {
       // Said plainly: this used to report "shared the saves folder" with no
@@ -591,8 +612,7 @@ export class SyncStore {
         shared.push(labelOf(folder));
         continue;
       }
-      const share = [...new Set([...folder.deviceIds, learned.deviceId])];
-      const outcome = await this.#shareFolder(client, folder.id, share);
+      const outcome = await this.#shareFolder(client, folder.id, learned.deviceId);
       if (outcome.ok) {
         shared.push(labelOf(folder));
       } else {
@@ -706,17 +726,37 @@ export class SyncStore {
       return false;
     }
     const client = await this.#clientFor(presence.baseUrl);
-    const folderId = savesFolderId(settings.sync);
-    const outcome = await client.send(scanRequest(folderId));
-    if (!outcome.ok) {
-      this.#deps.logger.info('Syncthing scan kick did not land', {
-        folderId,
-        reason: outcome.error.message,
-      });
-      return false;
+    const folderIds = await this.#savesFolderIds(settings.sync, rootPath, presence.baseUrl);
+    let asked = false;
+    for (const folderId of folderIds) {
+      const outcome = await client.send(scanRequest(folderId));
+      if (outcome.ok) {
+        asked = true;
+        this.#deps.logger.info('Asked Syncthing to rescan the saves folder', { folderId });
+      } else {
+        this.#deps.logger.info('Syncthing scan kick did not land', {
+          folderId,
+          reason: outcome.error.message,
+        });
+      }
     }
-    this.#deps.logger.info('Asked Syncthing to rescan the saves folder', { folderId });
-    return true;
+    return asked;
+  }
+
+  /**
+   * The folders this library's saves really sync through — never the app's id on
+   * a folder somewhere else (M18), whose state says nothing about these saves.
+   */
+  async #savesFolderIds(
+    sync: SyncSettings,
+    rootPath: string,
+    baseUrl: string,
+  ): Promise<readonly string[]> {
+    const dirs = resolveSaveDirs(sync, rootPath) ?? saveDirsFor(proposedSavesPath(sync, rootPath));
+    return foldersCarryingSaves(await this.#config(baseUrl), {
+      folderId: savesFolderId(sync),
+      directories: [dirs.saveDir, ...(sync.syncSavestates === false ? [] : [dirs.stateDir])],
+    }).map((folder) => folder.id);
   }
 
   /**
@@ -735,21 +775,27 @@ export class SyncStore {
       return { status: 'clear' };
     }
     const client = await this.#clientFor(presence.baseUrl);
-    const folderId = savesFolderId(settings.sync);
-    const status = await client.send(dbStatusRequest(folderId));
-    if (!status.ok) {
-      return { status: 'clear' };
+    const folderIds = await this.#savesFolderIds(settings.sync, rootPath, presence.baseUrl);
+    for (const folderId of folderIds) {
+      const status = await client.send(dbStatusRequest(folderId));
+      if (!status.ok) {
+        continue;
+      }
+      const parsed = parseFolderStatus(status.value);
+      if (parsed.needFiles === 0 && parsed.needBytes === 0) {
+        continue;
+      }
+      const need = await client.send(dbNeedRequest(folderId));
+      const verdict = checkOutstandingSaves({
+        basename,
+        needed: need.ok ? parseNeededFiles(need.value) : [],
+        reachable: need.ok,
+      });
+      if (verdict.status !== 'clear') {
+        return verdict;
+      }
     }
-    const parsed = parseFolderStatus(status.value);
-    if (parsed.needFiles === 0 && parsed.needBytes === 0) {
-      return { status: 'clear' };
-    }
-    const need = await client.send(dbNeedRequest(folderId));
-    return checkOutstandingSaves({
-      basename,
-      needed: need.ok ? parseNeededFiles(need.value) : [],
-      reachable: need.ok,
-    });
+    return { status: 'clear' };
   }
 
   /* ---------------------------------------------------------------------- */
@@ -1133,7 +1179,8 @@ export class SyncStore {
   }
 
   /**
-   * Sets a folder's share list without disturbing the entries already on it.
+   * Adds a device to a folder's share list without disturbing the entries already
+   * on it — the list as Syncthing has it now, not as it was when pairing began.
    *
    * The PATCH replaces the `devices` array whole, so the daemon's current
    * entries are read first and sent back as they were — an untrusted device
@@ -1143,7 +1190,7 @@ export class SyncStore {
   async #shareFolder(
     client: SyncthingClient,
     folderId: string,
-    deviceIds: readonly string[],
+    deviceId: string,
   ): Promise<SyncthingOutcome<unknown>> {
     const live = await client.send(configRequest());
     if (!live.ok) {
@@ -1159,7 +1206,11 @@ export class SyncStore {
         },
       };
     }
-    return client.send(shareFolderRequest(folderId, deviceIds, current));
+    const shared = current.flatMap((entry) => {
+      const id = (entry as { deviceID?: unknown } | null)?.deviceID;
+      return typeof id === 'string' ? [id] : [];
+    });
+    return client.send(shareFolderRequest(folderId, [...new Set([...shared, deviceId])], current));
   }
 
   async #config(baseUrl: string): Promise<SyncthingConfig> {
