@@ -1,10 +1,21 @@
-import { mkdir, open } from 'node:fs/promises';
+import { once } from 'node:events';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, open, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { inflateRawSync } from 'node:zlib';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createInflateRaw } from 'node:zlib';
 
 import { readZipCentralDirectory } from '../../src/shared/scrape/zip-crc';
 import type { ByteReader, ZipEntry } from '../../src/shared/scrape/zip-crc';
-import { writeFileAtomic } from '../fs-atomic';
+import {
+  ZIP_LOCAL_HEADER_SIZE,
+  ZipEntryCheck,
+  zipEntryDataOffset,
+  zipEntryRefusal,
+} from '../../src/shared/zip/zip-entry-check';
+import { ZIP_METHOD_STORE } from '../../src/shared/zip/zip-format';
+import { noteSelfWrite } from '../library/self-writes';
 
 /**
  * In-process `.zip` extraction (§8.5.2, task 13.4).
@@ -12,17 +23,17 @@ import { writeFileAtomic } from '../fs-atomic';
  * Cores are small `.zip` archives, so — unlike RetroArch's `.7z`, which needs a
  * real extractor — a core is unpacked here with no subprocess: read the central
  * directory (the same tolerant reader the scraper uses to read a ROM's CRC),
- * seek to each entry's compressed bytes and `inflateRaw` them. A zip-slip guard
- * refuses any entry whose name would escape the destination, and each file lands
- * atomically.
+ * then **stream** each entry: a ranged read of its compressed bytes, through
+ * `inflateRaw` (or straight through for STORE), past a CRC/size check, into a
+ * temp file that is renamed into place only once it verifies. A zip-slip guard
+ * refuses any entry whose name would escape the destination.
  *
  * This is the zlib fast path §8.5.2 describes; Phase 14 reuses it for plain `.zip`
- * ROM archives. The `.7z`/`.rar` formats go through the 7-Zip subprocess instead.
+ * ROM archives — which is why it streams (review 2026-12, H7). Reading a whole
+ * entry and `inflateRawSync`ing it froze the main process for a 1.5 GB ISO, held
+ * ~3 GB of memory, failed outright at 2 GiB, verified nothing, and could not be
+ * cancelled. The `.7z`/`.rar` formats go through the 7-Zip subprocess instead.
  */
-
-const LOCAL_FILE_SIG = 0x04034b50;
-const ZIP_METHOD_STORE = 0;
-const ZIP_METHOD_DEFLATE = 8;
 
 export interface ExtractedFile {
   /** POSIX-style name inside the archive. */
@@ -32,12 +43,27 @@ export interface ExtractedFile {
   readonly size: number;
 }
 
+export interface ExtractZipOptions {
+  /** Cancels between entries and mid-entry; the half-written temp file is removed. */
+  readonly signal?: AbortSignal;
+}
+
+let counter = 0;
+
 /**
  * Extracts every file entry of a `.zip` into `destDir`, returning what was
- * written. Directories and any zip-slip entry are skipped/refused. Only STORE and
- * DEFLATE are supported — the only methods the buildbot's core zips use.
+ * written. Directories are skipped; a zip-slip entry, an encrypted entry or an
+ * unsupported method is refused. Each entry is verified against the central
+ * directory's size and CRC before it is published — a corrupt one throws and
+ * leaves nothing behind under its name.
  */
-export async function extractZip(archivePath: string, destDir: string): Promise<ExtractedFile[]> {
+export async function extractZip(
+  archivePath: string,
+  destDir: string,
+  options: ExtractZipOptions = {},
+): Promise<ExtractedFile[]> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const handle = await open(archivePath, 'r');
   try {
     const { size } = await handle.stat();
@@ -48,14 +74,18 @@ export async function extractZip(archivePath: string, destDir: string): Promise<
 
     const written: ExtractedFile[] = [];
     for (const entry of entries) {
+      signal?.throwIfAborted();
       if (entry.name.endsWith('/')) {
         continue; // a directory entry — nothing to write
       }
       const target = safeJoin(resolvedDest, entry.name);
-      const bytes = await inflateEntry(reader, entry);
+      const refusal = zipEntryRefusal(entry);
+      if (refusal !== undefined) {
+        throw new Error(refusal);
+      }
       await mkdir(path.dirname(target), { recursive: true });
-      await writeFileAtomic(target, bytes);
-      written.push({ name: entry.name, path: target, size: bytes.length });
+      await extractEntry(archivePath, reader, entry, target, signal);
+      written.push({ name: entry.name, path: target, size: entry.uncompressedSize });
     }
     return written;
   } finally {
@@ -63,27 +93,69 @@ export async function extractZip(archivePath: string, destDir: string): Promise<
   }
 }
 
-/** Reads and inflates one entry's bytes, verifying the local header signature. */
-async function inflateEntry(reader: ByteReader, entry: ZipEntry): Promise<Uint8Array> {
-  // The local header's own name/extra lengths decide where the data begins — they
-  // can differ from the central header's, so read them rather than assume.
-  const header = await reader.read(entry.localHeaderOffset, 30);
-  const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
-  if (header.length < 30 || view.getUint32(0, true) !== LOCAL_FILE_SIG) {
-    throw new Error(`Corrupt zip: bad local header for ${entry.name}.`);
-  }
-  const nameLength = view.getUint16(26, true);
-  const extraLength = view.getUint16(28, true);
-  const dataStart = entry.localHeaderOffset + 30 + nameLength + extraLength;
-  const compressed = await reader.read(dataStart, entry.compressedSize);
+/**
+ * Streams one entry to `target` through a sibling temp file: ranged read →
+ * (inflate) → size/CRC check → temp → fsync → rename. Any failure — a short or
+ * oversized entry, a CRC mismatch, a cancel, a full disk — removes the temp
+ * file and rethrows, so `target` is either the verified bytes or untouched.
+ */
+async function extractEntry(
+  archivePath: string,
+  reader: ByteReader,
+  entry: ZipEntry,
+  target: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const header = await reader.read(entry.localHeaderOffset, ZIP_LOCAL_HEADER_SIZE);
+  const dataStart = zipEntryDataOffset(entry.localHeaderOffset, header, entry.name);
+  const check = new ZipEntryCheck(entry);
 
-  if (entry.method === ZIP_METHOD_STORE) {
-    return compressed;
+  // `end` is inclusive; an empty entry has no range to read at all.
+  const source =
+    entry.compressedSize === 0
+      ? Readable.from([])
+      : createReadStream(archivePath, {
+          start: dataStart,
+          end: dataStart + entry.compressedSize - 1,
+        });
+  const tap = new Transform({
+    transform: (chunk: Buffer, _encoding, done) => {
+      try {
+        check.update(chunk);
+      } catch (cause) {
+        done(cause as Error);
+        return;
+      }
+      done(null, chunk);
+    },
+  });
+
+  const temporaryPath = path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.${process.pid}-${counter++}.partial`,
+  );
+  // `flush` fsyncs before the close `pipeline` waits for, so the rename below
+  // never publishes a name whose contents are not yet on disk (see fs-atomic).
+  const sink = createWriteStream(temporaryPath, { flush: true });
+  try {
+    const options = signal === undefined ? {} : { signal };
+    if (entry.method === ZIP_METHOD_STORE) {
+      await pipeline(source, tap, sink, options);
+    } else {
+      await pipeline(source, createInflateRaw(), tap, sink, options);
+    }
+    check.finish();
+    noteSelfWrite(target);
+    await rename(temporaryPath, target);
+  } catch (cause) {
+    // `pipeline` destroys the sink on failure; wait for its handle to close, or
+    // Windows refuses to delete the file it still holds open.
+    if (!sink.closed) {
+      await once(sink, 'close').catch(() => undefined);
+    }
+    await rm(temporaryPath, { force: true }).catch(() => undefined);
+    throw cause;
   }
-  if (entry.method === ZIP_METHOD_DEFLATE) {
-    return inflateRawSync(Buffer.from(compressed.buffer, compressed.byteOffset, compressed.byteLength));
-  }
-  throw new Error(`Unsupported zip compression method ${entry.method} for ${entry.name}.`);
 }
 
 /** Joins an archive name under the destination, refusing anything that escapes it (zip-slip). */

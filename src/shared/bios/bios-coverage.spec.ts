@@ -1,4 +1,4 @@
-import { deriveBiosCoverage, unsatisfiedBiosSystemCount } from './bios-coverage';
+import { deriveBiosCoverage, launchCoverageForSystem, unsatisfiedBiosSystemCount } from './bios-coverage';
 import type { BiosCoverage } from './bios-coverage';
 import type { BiosFile, BiosInventory } from './bios-inventory';
 
@@ -107,6 +107,37 @@ describe('name/hash divergence in the coverage view (§10.4)', () => {
     expect(psx.entries.find((entry) => entry.requirement.filename === 'scph5501.bin')?.status).toBe(
       'bad',
     );
+  });
+});
+
+describe('launchCoverageForSystem — what a core can load (review 2026-12, M26)', () => {
+  it('does not let a misnamed image satisfy the launch, though the collection view counts it', () => {
+    const misnamed = inventoryOf(file('playstation.bin', 524288, '490f666e1afb15b7362b406ed1cea246'));
+    expect(bySystem(deriveBiosCoverage(misnamed), 'psx').satisfied).toBe(true);
+
+    const launch = launchCoverageForSystem('psx', misnamed);
+    expect(launch.satisfied).toBe(false);
+    expect(launch.misnamed.map((entry) => entry.presentAs)).toEqual(['playstation.bin']);
+    expect(launch.missingRequired.map((entry) => entry.system)).toEqual(['psx']);
+  });
+
+  it('prefers a top-level copy over a subfolder one for the same requirement', () => {
+    const launch = launchCoverageForSystem(
+      'psx',
+      inventoryOf(
+        { ...file('scph5501.bin', 524288, '490f666e1afb15b7362b406ed1cea246'), path: 'D:\\Emulators Stuff\\BIOS\\psx\\scph5501.bin' },
+        file('scph5501.bin', 524288, '490f666e1afb15b7362b406ed1cea246'),
+      ),
+    );
+    const entry = launch.entries.find((candidate) => candidate.requirement.filename === 'scph5501.bin');
+    expect(entry?.path).toBe('D:\\Emulators Stuff\\BIOS\\scph5501.bin');
+    expect(launch.unverifiedLocation).toEqual([]);
+  });
+
+  it('never lets a bad image through', () => {
+    const launch = launchCoverageForSystem('psx', inventoryOf(file('scph5501.bin', 524288, 'ffffffffffffffffffffffffffffffff')));
+    expect(launch.satisfied).toBe(false);
+    expect(launch.misnamed).toEqual([]);
   });
 });
 

@@ -4,6 +4,7 @@ import {
   emulatorConfigFor,
   normaliseEmulatorConfig,
   normaliseLaunchSettings,
+  retroarchExeName,
 } from './launch-settings';
 
 describe('launch settings (§11.1, task 13.1)', () => {
@@ -134,6 +135,44 @@ describe('launch settings (§11.1, task 13.1)', () => {
       expect(applyLaunchPatch(external, { retroarchDir: '' }).retroarchSource).toBeUndefined();
       // An unrelated patch leaves it alone.
       expect(applyLaunchPatch(external, { defaultKind: 'custom' }).retroarchSource).toBe('external');
+    });
+
+    describe('a renamed RetroArch is remembered by name (M27)', () => {
+      const renamed = applyLaunchPatch(defaultLaunchSettings(), {
+        retroarchDir: 'C:\\Games\\RetroArch',
+        retroarchSource: 'external',
+        retroarchExe: 'C:\\Games\\RetroArch\\retroarch_nightly.exe',
+      });
+
+      it('keeps the picked file name, so the lookup asks for it and not retroarch.exe', () => {
+        expect(renamed.retroarchExe).toBe('retroarch_nightly.exe');
+        expect(retroarchExeName(renamed)).toBe('retroarch_nightly.exe');
+        // It survives the round trip through settings.json.
+        expect(retroarchExeName(normaliseLaunchSettings(JSON.parse(JSON.stringify(renamed))))).toBe(
+          'retroarch_nightly.exe',
+        );
+      });
+
+      it('looks for retroarch.exe everywhere else', () => {
+        expect(retroarchExeName(defaultLaunchSettings())).toBe('retroarch.exe');
+        // The default name is never written out.
+        const plain = applyLaunchPatch(defaultLaunchSettings(), {
+          retroarchDir: 'C:\\RA',
+          retroarchSource: 'external',
+          retroarchExe: 'C:\\RA\\RetroArch.EXE',
+        });
+        expect(plain.retroarchExe).toBeUndefined();
+        // A managed install is always retroarch.exe, whatever a hand edit says.
+        expect(
+          retroarchExeName(normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchExe: 'x.exe' })),
+        ).toBe('retroarch.exe');
+      });
+
+      it('forgets the name when the folder changes without one', () => {
+        expect(applyLaunchPatch(renamed, { retroarchDir: 'D:\\RA' }).retroarchExe).toBeUndefined();
+        expect(applyLaunchPatch(renamed, { retroarchDir: '' }).retroarchExe).toBeUndefined();
+        expect(applyLaunchPatch(renamed, { defaultKind: 'custom' }).retroarchExe).toBe('retroarch_nightly.exe');
+      });
     });
 
     it('does not store an invalid custom upsert', () => {

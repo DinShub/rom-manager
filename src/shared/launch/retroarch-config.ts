@@ -215,10 +215,20 @@ function joinFrom(base: string, rest: string): string {
   return right === '' ? left : `${left}${separator}${right}`;
 }
 
-/** RetroArch quotes its values; a bare one is taken as written. */
+/**
+ * RetroArch quotes its values; a bare one is taken as written.
+ *
+ * A quoted value is the text up to the **next** `"`, verbatim — RetroArch's own
+ * parser (`config_file_extract_value` in libretro-common) has no escape
+ * sequences at all. Treating `\\` as one would turn the UNC path
+ * `"\\NAS\retro\cores"` into `\NAS\retro\cores`, which Windows resolves against
+ * the current drive: cores installed where RetroArch never looks. An unclosed
+ * quote (a truncated line) keeps the rest of the line, as RetroArch does.
+ */
 function unquote(value: string): string {
-  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-    return value.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  if (!value.startsWith('"')) {
+    return value;
   }
-  return value;
+  const close = value.indexOf('"', 1);
+  return close === -1 ? value.slice(1) : value.slice(1, close);
 }

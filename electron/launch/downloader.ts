@@ -5,6 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
+import { hostOf, isDownloadableUrl, redirectRefusal } from '../../src/shared/launch/download-policy';
 import type { Logger } from '../logger';
 
 /**
@@ -33,30 +34,8 @@ export type DownloadFetch = (
   readonly url?: string;
 }>;
 
-/**
- * Whether a URL may be downloaded from.
- *
- * HTTPS everywhere, with one exception: loopback, so the Phase 13 smoke can
- * serve a fixture over `http://127.0.0.1` without the app having to trust plain
- * HTTP in general. Nothing else is accepted — the buildbot URLs are constructed
- * in code and are all HTTPS, so this only ever refuses something that has gone
- * wrong or been tampered with.
- */
-export function isDownloadableUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol === 'https:') {
-    return true;
-  }
-  return (
-    parsed.protocol === 'http:' &&
-    (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1')
-  );
-}
+// The policy is pure and lives in src/shared; re-exported for existing callers.
+export { isDownloadableUrl };
 
 export interface DownloadOptions {
   readonly url: string;
@@ -88,22 +67,13 @@ export async function downloadToFile(options: DownloadOptions): Promise<{ bytes:
   if (response.body === null) {
     throw new Error(`The server returned no body for ${url}`);
   }
-  // A redirect to another host is how a download of `RetroArch.7z` becomes a
-  // download of something else entirely. `net.fetch` follows redirects itself
-  // and reports where it ended up, so the only check available is the final
-  // one — which is the one that matters.
-  //
-  // Loopback is exempt, for the same reason `isDownloadableUrl` accepts it: it
-  // is where a local proxy lives, and it is where the Phase 13 and 21 smokes
-  // put their fixture server. Those inject their own transport, so a guard
-  // inside this function is in no position to second-guess it anyway.
-  if (
-    response.url !== undefined &&
-    response.url !== '' &&
-    !isLoopback(response.url) &&
-    !sameHost(url, response.url)
-  ) {
-    throw new Error(`Refused a redirect from ${hostOf(url)} to ${hostOf(response.url)}`);
+  // A redirect to another host — or down to plain HTTP — is how a download of
+  // `RetroArch.7z` becomes a download of something else entirely. `net.fetch`
+  // follows redirects itself and reports where it ended up, so the only check
+  // available is the final one, and it is the full one (`redirectRefusal`).
+  const refusal = redirectRefusal(url, response.url);
+  if (refusal !== undefined) {
+    throw new Error(refusal);
   }
 
   const total = contentLength(response.headers.get('content-length'));
@@ -135,27 +105,6 @@ export async function downloadToFile(options: DownloadOptions): Promise<{ bytes:
   } catch (cause) {
     await rm(partial, { force: true }).catch(() => undefined);
     throw cause;
-  }
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
-function sameHost(a: string, b: string): boolean {
-  return hostOf(a).toLowerCase() === hostOf(b).toLowerCase();
-}
-
-function isLoopback(url: string): boolean {
-  try {
-    const { hostname } = new URL(url);
-    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
-  } catch {
-    return false;
   }
 }
 

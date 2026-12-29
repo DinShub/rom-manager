@@ -9,18 +9,29 @@
  */
 
 /**
+ * `-p` with nothing after it: an **empty password**, given up front. Without it
+ * 7-Zip meets an encrypted archive by printing "Enter password" and reading the
+ * console — which, for a child with a stdin pipe nobody writes to, is forever
+ * (review 2026-12, M24). With it, 7-Zip tries the empty password and fails at
+ * once with "Wrong password?", which the caller reports as an encrypted archive.
+ * An archive that is not encrypted ignores it.
+ */
+const EMPTY_PASSWORD = '-p';
+
+/**
  * Extract an archive with full paths into `destDir` (7-Zip console). `-o` takes
  * the folder with **no space** (a 7-Zip quirk); `-y` assumes yes to prompts;
- * `-bso0 -bsp0` silence the stdout stream and the progress bar so the child's
- * output stays parseable.
+ * `-p` answers the password prompt before it can be asked; `-bso0 -bsp0`
+ * silence the stdout stream and the progress bar so the child's output stays
+ * parseable.
  */
 export function sevenZipExtractArgs(archivePath: string, destDir: string): string[] {
-  return ['x', archivePath, `-o${destDir}`, '-y', '-bso0', '-bsp0'];
+  return ['x', archivePath, `-o${destDir}`, '-y', EMPTY_PASSWORD, '-bso0', '-bsp0'];
 }
 
 /** A technical listing of an archive's entries (`-slt`) — parsed by ROM import (14.1). */
 export function sevenZipListArgs(archivePath: string): string[] {
-  return ['l', '-slt', archivePath];
+  return ['l', '-slt', EMPTY_PASSWORD, archivePath];
 }
 
 /**

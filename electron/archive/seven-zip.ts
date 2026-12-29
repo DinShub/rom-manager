@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
+import { interpretSevenZipList, isSevenZipPasswordError } from '../../src/shared/archive/archive-listing';
+import type { ArchiveListing } from '../../src/shared/archive/archive-listing';
 import { sevenZipExtractArgs, sevenZipListArgs, tarExtractArgs } from '../../src/shared/archive/seven-zip-args';
 import type { Logger } from '../logger';
 
@@ -62,6 +64,11 @@ export async function extractArchive(
     } catch (cause) {
       if (isMissingExecutable(cause)) {
         continue; // this extractor is not on this machine — try the next
+      }
+      if (cause instanceof ArchivePasswordError) {
+        // No other extractor has the password either; trying bsdtar next only
+        // buries the real reason under "This does not look like a tar archive".
+        throw cause;
       }
       lastError = cause;
       options.logger?.warn('An extractor failed', { with: extractor.label, cause: describe(cause) });
@@ -133,16 +140,17 @@ function resolveExtractors(): Extractor[] {
 }
 
 /**
- * Lists an archive's members with the 7-Zip console (`l -slt`), for import's
- * peek phase (task 14.1) — the raw stdout for `parseSevenZipListing`. Only
- * `.7z`/`.rar` come here (`.zip` is read in-process from its central directory),
- * and it needs a real 7-Zip console: bsdtar cannot produce the `-slt` format.
- * Throws when none is available, or when the archive cannot be read.
+ * Lists an archive's members with the 7-Zip console (`l -slt -p`), for import's
+ * peek phase (task 14.1). Only `.7z`/`.rar` come here (`.zip` is read in-process
+ * from its central directory), and it needs a real 7-Zip console: bsdtar cannot
+ * produce the `-slt` format. An archive that needs a password comes back as the
+ * `encrypted` listing (M24); throws when no console is available, or when the
+ * archive cannot be read for any other reason.
  */
 export async function listWithSevenZip(
   archivePath: string,
   options: ExtractArchiveOptions = {},
-): Promise<string> {
+): Promise<ArchiveListing> {
   let lastError: unknown;
   for (const console of sevenZipConsoles()) {
     if (console.requireFile === true && !existsSync(console.exe)) {
@@ -165,11 +173,20 @@ export async function listWithSevenZip(
   );
 }
 
-/** Spawns `7z l -slt`, resolving with captured stdout on a clean exit. */
-function runList(exe: string, archivePath: string, options: ExtractArchiveOptions): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+/**
+ * Spawns `7z l -slt -p`, resolving with the interpreted listing. stdin is
+ * `ignore`, not a pipe: belt and braces with `-p`, so no prompt 7-Zip might
+ * still print can wait on input that will never come.
+ */
+function runList(
+  exe: string,
+  archivePath: string,
+  options: ExtractArchiveOptions,
+): Promise<ArchiveListing> {
+  return new Promise<ArchiveListing>((resolve, reject) => {
     const child = spawn(exe, sevenZipListArgs(archivePath), {
       windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     let stdout = '';
@@ -184,8 +201,9 @@ function runList(exe: string, archivePath: string, options: ExtractArchiveOption
     });
     child.on('error', reject);
     child.on('close', (code) => {
-      if (code === 0) {
-        resolve(stdout);
+      const listing = interpretSevenZipList(code, stdout, stderr);
+      if (listing !== undefined) {
+        resolve(listing);
       } else {
         reject(new Error(`7-Zip list exited with code ${code ?? 'null'}: ${stderr.trim()}`));
       }
@@ -204,6 +222,8 @@ function run(
     const { args, cwd } = extractor.plan(archivePath, destDir);
     const child = spawn(extractor.exe, args, {
       windowsHide: true,
+      // Never a pipe nobody writes to: a password prompt would wait on it forever (M24).
+      stdio: ['ignore', 'ignore', 'pipe'],
       ...(cwd === undefined ? {} : { cwd }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -217,11 +237,21 @@ function run(
     child.on('close', (code) => {
       if (code === 0) {
         resolve();
+      } else if (isSevenZipPasswordError(stderr)) {
+        reject(new ArchivePasswordError());
       } else {
         reject(new Error(`${extractor.label} exited with code ${code ?? 'null'}: ${stderr.trim()}`));
       }
     });
   });
+}
+
+/** 7-Zip said the archive needs a password (M24) — final, whichever extractor is next. */
+class ArchivePasswordError extends Error {
+  constructor() {
+    super('The archive is password-protected, so it cannot be extracted.');
+    this.name = 'ArchivePasswordError';
+  }
 }
 
 function isMissingExecutable(cause: unknown): boolean {

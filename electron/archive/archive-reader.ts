@@ -1,7 +1,6 @@
 import { open } from 'node:fs/promises';
 import path from 'node:path';
 
-import { parseSevenZipListing } from '../../src/shared/archive/archive-listing';
 import type { ArchiveEntry, ArchiveListing } from '../../src/shared/archive/archive-listing';
 import { readZipCentralDirectory } from '../../src/shared/scrape/zip-crc';
 import type { Logger } from '../logger';
@@ -23,7 +22,7 @@ export async function listArchive(
 ): Promise<ArchiveListing> {
   return path.extname(archivePath).toLowerCase() === '.zip'
     ? listZip(archivePath)
-    : parseSevenZipListing(await listWithSevenZip(archivePath, options));
+    : listWithSevenZip(archivePath, options);
 }
 
 /** Reads a `.zip`'s members from its central directory, no inflate. */

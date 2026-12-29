@@ -4,8 +4,8 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { coverageForSystem } from '../../src/shared/bios/bios-coverage';
-import { identifyInventory } from '../../src/shared/bios/bios-inventory';
+import { launchCoverageForSystem } from '../../src/shared/bios/bios-coverage';
+import type { LaunchBiosCoverage } from '../../src/shared/bios/bios-coverage';
 import { humaniseErrorMessage } from '../../src/shared/ipc/error-message';
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryFs } from '../../src/shared/library/fs';
@@ -13,7 +13,7 @@ import { biosDirectoryFor } from '../../src/shared/library/layout';
 import { findGame } from '../../src/shared/library/library-index';
 import { fileNameOf, samePath } from '../../src/shared/library/paths';
 import { labelFor } from '../../src/shared/launch/core-info';
-import { planElevatedInstall } from '../../src/shared/launch/elevated-install';
+import { countLandedMoves, planElevatedInstall } from '../../src/shared/launch/elevated-install';
 import type { StagedCore } from '../../src/shared/launch/elevated-install';
 import { auditCores } from '../../src/shared/launch/core-inventory';
 import type { AuditSystem } from '../../src/shared/launch/core-inventory';
@@ -28,6 +28,7 @@ import type {
   RunningGame,
 } from '../../src/shared/launch/launch-ipc';
 import {
+  BATCH_SCRIPT_REFUSAL,
   biosLaunchGate,
   emulatorPathOutcome,
   prepareTargets,
@@ -35,6 +36,7 @@ import {
   distinctCores,
 } from '../../src/shared/launch/launch-plan';
 import type { EmulatorConfig, EmulatorKind } from '../../src/shared/launch/launch-settings';
+import { countsAsPlayed } from '../../src/shared/launch/game-stop';
 import { bumpPlayStats } from '../../src/shared/launch/play-tracking';
 import { OVERRIDE_CONFIG_NAME, RETROARCH_CORES_DIRNAME } from '../../src/shared/launch/retroarch';
 import { buildOverrideConfig } from '../../src/shared/launch/override-config';
@@ -49,6 +51,7 @@ import type { GamelistStore } from '../library/gamelist-store';
 import type { IndexStore } from '../library/index-store';
 import type { Logger } from '../logger';
 import type { RetroArchInstaller } from './retroarch-install';
+import { stopChild } from './stop-child';
 import type { SettingsStore } from '../settings-store';
 
 /**
@@ -121,6 +124,12 @@ export type ElevatedOutcome = ElevatedMoveOutcome;
 interface RunningEntry {
   readonly child: ChildProcess;
   readonly game: RunningGame;
+  /** Settles when the child has exited — created at spawn, so a late waiter never misses it. */
+  readonly exited: Promise<void>;
+  /** Set by Stop or by shutdown: the session then counts as played however it ends (H9). */
+  stopRequested: boolean;
+  /** The one stop in flight, shared by a second Stop click and `terminateAll`. */
+  stopping?: Promise<void>;
 }
 
 /**
@@ -328,7 +337,7 @@ export class LaunchStore {
     report('Waiting for Windows to allow the install…');
     const outcome = await moveCoresElevated(plan, {
       logger: this.#deps.logger,
-      countMoved: () => plan.moves.filter((move) => existsSync(move.to)).length,
+      countMoved: () => countLandedMoves(plan, existsSync),
     });
     if (outcome.status === 'moved') {
       for (const move of plan.moves) {
@@ -437,21 +446,46 @@ export class LaunchStore {
     return [...this.#running.values()].map((entry) => entry.game);
   }
 
-  /** Terminates a running child by its launch id. */
+  /**
+   * Stops a running child by its launch id (H9): asks it to close the way its
+   * own window's ✕ would, so RetroArch writes the game's SRAM on the way out,
+   * and ends it only if it has not gone within `GRACEFUL_STOP_TIMEOUT_MS`.
+   * Returns at once — the running set updates when the child actually exits.
+   */
   terminate(launchId: string): boolean {
     const entry = this.#running.get(launchId);
     if (entry === undefined) {
       return false;
     }
-    entry.child.kill();
+    void this.#stop(entry);
     return true;
   }
 
-  /** Kills every running child — called on shutdown alongside `tasks.cancelAll()`. */
-  terminateAll(): void {
-    for (const entry of this.#running.values()) {
-      entry.child.kill();
-    }
+  /**
+   * Stops every running child, gracefully first, and **resolves once they are
+   * all gone** (H9) — for shutdown to await before the app exits. Without the
+   * wait the children die with the app's process tree, which is the very
+   * `TerminateProcess` this exists to avoid. Worst case it takes
+   * `GRACEFUL_STOP_TIMEOUT_MS + FORCE_STOP_WAIT_MS`; it never rejects.
+   */
+  async terminateAll(): Promise<void> {
+    await Promise.all([...this.#running.values()].map((entry) => this.#stop(entry)));
+  }
+
+  #stop(entry: RunningEntry): Promise<void> {
+    entry.stopRequested = true;
+    entry.stopping ??= stopChild(entry.child, entry.exited, { logger: this.#deps.logger }).then(
+      (outcome) => {
+        this.#deps.logger.info('Stopped the emulator', {
+          launchId: entry.game.launchId,
+          outcome,
+        });
+      },
+      (cause) => {
+        this.#deps.logger.warn('Could not stop the emulator', { cause: String(cause) });
+      },
+    );
+    return entry.stopping;
   }
 
   async #playCustom(
@@ -460,11 +494,21 @@ export class LaunchStore {
     config: EmulatorConfig,
   ): Promise<LaunchResult> {
     const executablePath = config.executablePath;
+    const outcome = emulatorPathOutcome({
+      kind: 'custom',
+      customExecutableExists: executablePath !== undefined && existsSync(executablePath),
+      ...(executablePath === undefined ? {} : { customExecutablePath: executablePath }),
+    });
+    if (outcome === 'custom-script') {
+      // A `.bat`/`.cmd` can never be spawned safely (M22) — said plainly, before
+      // `spawn` would have thrown `EINVAL` at it.
+      return { launched: false, reason: 'launch-failed', detail: BATCH_SCRIPT_REFUSAL };
+    }
     // A configured custom emulator whose `.exe` is gone is recoverable, not a
     // hard error (§17.4): return the refusal (the `custom-missing` verdict of
     // `emulatorPathOutcome`) so the renderer can offer to re-point it or switch
     // to managed RetroArch.
-    if (executablePath === undefined || !existsSync(executablePath)) {
+    if (executablePath === undefined || outcome === 'custom-missing') {
       return {
         launched: false,
         reason: 'emulator-path-invalid',
@@ -652,11 +696,28 @@ export class LaunchStore {
       basename,
       kind,
     });
-    const child = spawn(executablePath, [...args], {
-      cwd: path.dirname(executablePath),
-      stdio: 'ignore',
-      windowsHide: false,
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(executablePath, [...args], {
+        cwd: path.dirname(executablePath),
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+    } catch (cause) {
+      // `spawn` can also throw synchronously — `EINVAL` for a `.bat`/`.cmd`
+      // (Node's CVE-2024-27980 hardening), a malformed path — and that is the
+      // same answer as the `error` event below, not a generic IPC failure (M22).
+      const failure = cause instanceof Error ? cause : new Error(String(cause));
+      this.#deps.logger.error('Emulator could not be spawned', {
+        executablePath,
+        cause: String(failure),
+      });
+      return {
+        launched: false,
+        reason: 'launch-failed',
+        detail: humaniseErrorMessage(failure.message),
+      };
+    }
 
     // Exactly one of these fires, and until one of them does there is nothing
     // truthful to tell the user.
@@ -679,6 +740,10 @@ export class LaunchStore {
       };
     }
 
+    let markExited!: () => void;
+    const exited = new Promise<void>((resolve) => {
+      markExited = resolve;
+    });
     child.on('error', (cause) => {
       // After a successful spawn this is a mid-flight failure, not a start-up
       // one; the child is tracked by now, so it has to be finished properly.
@@ -687,10 +752,14 @@ export class LaunchStore {
         cause: String(cause),
       });
       this.#finish(launchId, null);
+      markExited();
     });
-    child.on('exit', (code) => this.#finish(launchId, code));
+    child.on('exit', (code) => {
+      this.#finish(launchId, code);
+      markExited();
+    });
 
-    this.#running.set(launchId, { child, game });
+    this.#running.set(launchId, { child, game, exited, stopRequested: false });
     this.#deps.onRunningChanged(this.listRunning());
     return { launched: true, running: game };
   }
@@ -703,11 +772,20 @@ export class LaunchStore {
     }
     this.#running.delete(launchId);
     this.#deps.onRunningChanged(this.listRunning());
-    this.#deps.logger.info('Emulator exited', { launchId, code, basename: entry.game.basename });
+    this.#deps.logger.info('Emulator exited', {
+      launchId,
+      code,
+      basename: entry.game.basename,
+      stopRequested: entry.stopRequested,
+    });
 
-    // Play tracking is written only for a clean, managed (RetroArch) exit (§11.6);
-    // custom emulators the app cannot reliably observe are skipped.
-    if (code === 0 && entry.game.kind === 'retroarch') {
+    // Play tracking is written only for a managed (RetroArch) session that
+    // ended cleanly or because the user stopped it (§11.6, H9); custom
+    // emulators the app cannot reliably observe are skipped.
+    if (
+      countsAsPlayed({ code, stopRequested: entry.stopRequested }) &&
+      entry.game.kind === 'retroarch'
+    ) {
       void this.#recordPlay(entry.game).catch((cause) =>
         this.#deps.logger.warn('Could not record play stats', { cause: String(cause) }),
       );
@@ -764,10 +842,10 @@ export class LaunchStore {
     });
   }
 
-  /** §10 coverage for one system, from the stored BIOS inventory (for the gate). */
-  async #coverage(rootPath: string, system: string): Promise<ReturnType<typeof coverageForSystem>> {
+  /** §10 coverage for one system as the launch gate reads it (M26), from the stored inventory. */
+  async #coverage(rootPath: string, system: string): Promise<LaunchBiosCoverage> {
     const index = await this.#deps.indexes.load(rootPath);
-    return coverageForSystem(system, identifyInventory(index?.bios));
+    return launchCoverageForSystem(system, index?.bios);
   }
 }
 

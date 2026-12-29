@@ -349,7 +349,7 @@ export class ImportStore {
     const dir = this.#fs.join(tempRoot, String(extractedDirs.size));
     await this.#fs.ensureDirectory(dir);
     if (source.extension === '.zip') {
-      await extractZip(source.path, dir);
+      await extractZip(source.path, dir, signal === undefined ? {} : { signal });
     } else {
       await extractArchive(source.path, dir, {
         ...(signal === undefined ? {} : { signal }),

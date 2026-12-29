@@ -188,8 +188,11 @@ async function main(): Promise<void> {
   console.log('\nA moved libretro_directory (§22.4) — the live bug');
   const movedCores = path.join(work, 'elsewhere', 'my cores');
   await mkdir(movedCores, { recursive: true });
+  // Written the way RetroArch writes them: the path verbatim between quotes.
+  // This used to double every backslash, which only "worked" because the
+  // parser wrongly unescaped them (review 2026-12, M21).
   const moved = await makeInstall(work, 'moved-install', {
-    config: `video_driver = "vulkan"\nlibretro_directory = "${movedCores.replace(/\\/g, '\\\\')}"\nsystem_directory = "${path.join(work, 'my-bios').replace(/\\/g, '\\\\')}"\n`,
+    config: `video_driver = "vulkan"\nlibretro_directory = "${movedCores}"\nsystem_directory = "${path.join(work, 'my-bios')}"\n`,
     coresIn: movedCores,
     cores: ['mgba', 'snes9x'],
   });
@@ -333,7 +336,9 @@ async function main(): Promise<void> {
 
   // A declined UAC prompt: nothing written, downloads kept.
   const declined = await moveCoresElevated(plan, {
-    run: async () => ({ code: 1, stderr: 'Start-Process : The operation was canceled by the user.' }),
+    // The launcher exits 1223 (ERROR_CANCELLED) on a declined prompt, read from
+    // the Win32 error number rather than the localised message (review 2026-12).
+    run: async () => ({ code: 1223, stderr: '' }),
   });
   check('a declined prompt is reported as declined, not failed', declined.status === 'declined');
   check(

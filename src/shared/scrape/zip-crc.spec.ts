@@ -101,6 +101,62 @@ describe('readZipCentralDirectory / readInnerRomCrc (task 7.8)', () => {
     expect(entries[1]?.uncompressedSize).toBe(b.length);
   });
 
+  describe('ZIP64 extra fields are conditional, in order (APPNOTE 4.5.3)', () => {
+    /** A one-entry central directory + EOCD — the reader never needs the data. */
+    function centralOnly(entry: {
+      compressedSize: number;
+      uncompressedSize: number;
+      localHeaderOffset: number;
+    }): Uint8Array {
+      const header = centralDirectoryHeader({
+        name: 'Big Disc.iso',
+        crc32: 0x12345678,
+        dos,
+        method: ZIP_METHOD_STORE,
+        ...entry,
+      });
+      const eocd = endOfCentralDirectory({
+        entryCount: 1,
+        centralDirectorySize: header.length,
+        centralDirectoryOffset: 0,
+      });
+      return concat([header, eocd]);
+    }
+
+    it('resolves a local-header offset past 4 GiB when it is the only promoted field', async () => {
+      const [entry] = await readZipCentralDirectory(
+        reader(centralOnly({ compressedSize: 1000, uncompressedSize: 2000, localHeaderOffset: 5_000_000_000 })),
+      );
+      expect(entry?.localHeaderOffset).toBe(5_000_000_000);
+      expect(entry?.uncompressedSize).toBe(2000);
+      expect(entry?.compressedSize).toBe(1000);
+    });
+
+    it('reads a promoted compressed size from the first slot when the uncompressed one was not promoted', async () => {
+      const [entry] = await readZipCentralDirectory(
+        reader(centralOnly({ compressedSize: 4_300_000_000, uncompressedSize: 100, localHeaderOffset: 64 })),
+      );
+      expect(entry?.compressedSize).toBe(4_300_000_000);
+      expect(entry?.uncompressedSize).toBe(100);
+      expect(entry?.localHeaderOffset).toBe(64);
+    });
+
+    it('reads all three when all three are promoted', async () => {
+      const [entry] = await readZipCentralDirectory(
+        reader(
+          centralOnly({
+            compressedSize: 4_400_000_000,
+            uncompressedSize: 4_500_000_000,
+            localHeaderOffset: 6_000_000_000,
+          }),
+        ),
+      );
+      expect(entry?.uncompressedSize).toBe(4_500_000_000);
+      expect(entry?.compressedSize).toBe(4_400_000_000);
+      expect(entry?.localHeaderOffset).toBe(6_000_000_000);
+    });
+  });
+
   it('rejects bytes that are not a ZIP', async () => {
     expect(looksLikeZip(4)).toBe(false);
     await expect(readInnerRomCrc(reader(encoder.encode('not a zip at all')))).rejects.toThrow();
