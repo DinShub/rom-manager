@@ -19,6 +19,7 @@ import type { TaskRun } from '../../../core/ipc/task.service';
 import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { MediaService } from '../../../core/media/media.service';
+import { HoldOpenWhile } from '../../../core/ui/hold-open';
 import { NotificationService } from '../../../core/ui/notification.service';
 
 interface SystemOption {
@@ -49,6 +50,7 @@ interface SystemOption {
     HlmDialogImports,
     HlmProgressImports,
     HlmSelectImports,
+    HoldOpenWhile,
   ],
   templateUrl: './add-games.html',
   styleUrl: './add-games.scss',
@@ -125,24 +127,43 @@ export class AddGames {
 
   /** Opens the dialog from the header button (no preset system). */
   show(): void {
+    if (this.#reattach()) {
+      return;
+    }
     this.#reset(undefined);
     this.open.set(true);
   }
 
   /** Opens pre-resolved to one system — the per-system "Add to this system" shortcut. */
   showForSystem(system: string): void {
+    if (this.#reattach()) {
+      return;
+    }
     this.#reset(system);
     this.open.set(true);
   }
 
   /** Opens with files already dropped onto the grid (task 14.7). */
   openWith(paths: readonly string[]): void {
-    if (paths.length === 0) {
+    if (paths.length === 0 || this.#reattach()) {
       return;
     }
     this.#reset(undefined);
     this.open.set(true);
     this.#addPaths(paths);
+  }
+
+  /**
+   * A running import owns the dialog (M33): opening it again shows that
+   * import's progress instead of resetting the form underneath it — a reset
+   * would forget the run, and with it every guard against a second import.
+   */
+  #reattach(): boolean {
+    if (!this.running()) {
+      return false;
+    }
+    this.open.set(true);
+    return true;
   }
 
   hide(): void {
@@ -152,9 +173,14 @@ export class AddGames {
     }
   }
 
+  /**
+   * The dialog has actually closed. It is held open while an import runs
+   * (`holdOpenWhile` — a `disableClose` bound to `running()` is read once, at
+   * open, and so never held anything), so `open` simply follows it.
+   */
   onVisible(visible: boolean): void {
     if (!visible) {
-      this.hide();
+      this.open.set(false);
     }
   }
 
@@ -238,11 +264,15 @@ export class AddGames {
   }
 
   clear(): void {
+    if (this.running()) {
+      return;
+    }
     this.paths.set([]);
     this.#systemOverrides.set({});
     this.plan.set(undefined);
     this.run.set(undefined);
     this.#presetApplied = false;
+    this.#dropPendingPlan();
   }
 
   start(): void {
@@ -305,7 +335,9 @@ export class AddGames {
   }
 
   #addPaths(incoming: readonly string[]): void {
-    if (incoming.length === 0) {
+    // While an import runs the sources are fixed: adding one would clear the
+    // run (and its progress) and re-plan beside the import still writing (M33).
+    if (incoming.length === 0 || this.running()) {
       return;
     }
     const merged = new Set(this.paths());
@@ -388,5 +420,16 @@ export class AddGames {
     this.#presetSystem.set(presetSystem);
     this.#presetApplied = false;
     this.dragging.set(false);
+    this.#dropPendingPlan();
+  }
+
+  /**
+   * Forgets a preview still on its way. Without this, the plan for the
+   * sources just cleared lands after the reset and fills the emptied form —
+   * with Import enabled for files the user no longer has listed (M33).
+   */
+  #dropPendingPlan(): void {
+    this.#planToken++;
+    this.planning.set(false);
   }
 }

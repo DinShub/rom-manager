@@ -11,10 +11,11 @@
 
   <hlm-dialog
     [state]="open() ? 'open' : 'closed'"
-    (closed)="onVisible(false)"
+    (closed)="onClosed()"
     closeOnOutsidePointerEvents
+    [holdOpenWhile]="busy()"
   >
-    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[42rem]">
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[42rem]" [showCloseButton]="!busy()">
       <hlm-dialog-header>
         <h2 hlmDialogTitle>Clean up orphans</h2>
       </hlm-dialog-header>

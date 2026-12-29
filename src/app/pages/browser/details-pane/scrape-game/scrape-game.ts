@@ -9,14 +9,17 @@ import { HlmInputImports } from '@spartan-ng/helm/input';
 import { HlmToggleGroupImports } from '@spartan-ng/helm/toggle-group';
 import { HlmTooltipImports } from '@spartan-ng/helm/tooltip';
 
+import { gameKey } from '../../../../../shared/library/library-index';
 import type { IndexedGame } from '../../../../../shared/library/library-index';
 import { MEDIA_TYPES } from '../../../../../shared/library/media';
 import type { MediaType } from '../../../../../shared/library/media';
 import { stemOf } from '../../../../../shared/library/paths';
 import type { ScrapeMode } from '../../../../../shared/scrape/scrape-merge';
-import type { ScrapeCandidate, ScrapeMatchResult } from '../../../../../shared/scrape/scrape-flow';
+import type { ScrapeMatchResult } from '../../../../../shared/scrape/scrape-flow';
 import { LibraryStore } from '../../../../core/library/library-store';
+import { ManualSearch } from '../../../../core/scrape/manual-search';
 import { ScraperService } from '../../../../core/scrape/scraper.service';
+import { HoldOpenWhile } from '../../../../core/ui/hold-open';
 import { ViewPreferencesService } from '../../../../core/ui/view-preferences';
 
 type Phase = 'loading' | 'matched' | 'unmatched' | 'unsupported' | 'error' | 'applying' | 'done';
@@ -43,6 +46,7 @@ type Phase = 'loading' | 'matched' | 'unmatched' | 'unsupported' | 'error' | 'ap
     HlmInputImports,
     HlmToggleGroupImports,
     HlmTooltipImports,
+    HoldOpenWhile,
   ],
   templateUrl: './scrape-game.html',
   styleUrl: './scrape-game.scss',
@@ -71,8 +75,19 @@ export class ScrapeGame {
   readonly message = signal<string>('');
 
   readonly searchTerm = signal('');
-  readonly searching = signal(false);
-  readonly candidates = signal<readonly ScrapeCandidate[]>([]);
+
+  /**
+   * The game this dialog was opened for. Every answer — the match, a search —
+   * is checked against it before it is shown or written: one that arrives
+   * after a close and reopen on another game is that other game's no longer
+   * (H4).
+   */
+  readonly #subject = signal<string | undefined>(undefined);
+  /** Bumped by every open and close, so a match still in flight knows it is stale. */
+  #lookup = 0;
+  readonly #search = new ManualSearch();
+  readonly searching = this.#search.searching;
+  readonly candidates = computed(() => this.#search.candidatesFor(this.#subject()));
 
   readonly result = signal<
     { filled: readonly string[]; downloaded: readonly MediaType[] } | undefined
@@ -96,14 +111,24 @@ export class ScrapeGame {
     if (game === undefined) {
       return;
     }
+    if (this.phase() === 'applying') {
+      // A scrape still writing owns the dialog; reopening shows it.
+      this.open.set(true);
+      return;
+    }
+    const lookup = ++this.#lookup;
+    this.#subject.set(gameKey(game));
+    this.#search.reset();
     this.open.set(true);
     this.phase.set('loading');
     this.match.set(undefined);
     this.result.set(undefined);
-    this.candidates.set([]);
     this.searchTerm.set(cleanName(game.basename));
 
     const outcome = await this.#scraper.match(game);
+    if (lookup !== this.#lookup) {
+      return; // closed, or reopened on another game, while this was asked
+    }
     if (outcome === undefined) {
       this.phase.set('error');
       this.message.set('The lookup failed.');
@@ -115,9 +140,17 @@ export class ScrapeGame {
     this.phase.set(outcome.outcome === 'matched' ? 'matched' : outcome.outcome);
   }
 
+  /**
+   * Closed — or asked to. While a scrape writes, the dialog is held open
+   * (`holdOpenWhile`; a `disableClose` bound to the phase is read once, at
+   * open, and so held nothing) and this refuses; otherwise whatever is still
+   * in flight for this game is dropped with it.
+   */
   onVisible(visible: boolean): void {
     if (!visible && this.phase() !== 'applying') {
       this.open.set(false);
+      this.#lookup++;
+      this.#search.reset();
     }
   }
 
@@ -133,8 +166,19 @@ export class ScrapeGame {
 
   async apply(gameId?: number): Promise<void> {
     const game = this.game();
-    if (game === undefined) {
+    if (game === undefined || this.phase() === 'applying') {
       return;
+    }
+    const key = gameKey(game);
+    if (key !== this.#subject()) {
+      // The selection moved under the open dialog: what it shows is for
+      // another game, so nothing here may be written to this one.
+      this.phase.set('error');
+      this.message.set('The selected game changed. Open Scrape again for this one.');
+      return;
+    }
+    if (gameId !== undefined && !this.#search.offers(key, gameId)) {
+      return; // an id that was not offered for this game (H4)
     }
     this.phase.set('applying');
     // Remember the selection for this system and as the new default (7.12).
@@ -156,13 +200,13 @@ export class ScrapeGame {
 
   async runSearch(): Promise<void> {
     const game = this.game();
-    if (game === undefined || this.searchTerm().trim() === '') {
+    const term = this.searchTerm().trim();
+    if (game === undefined || term === '' || gameKey(game) !== this.#subject()) {
       return;
     }
-    this.searching.set(true);
-    const outcome = await this.#scraper.search(game, this.searchTerm().trim());
-    this.searching.set(false);
-    this.candidates.set(outcome?.candidates ?? []);
+    // Refused while one is in flight (Enter is not stopped by the disabled
+    // button), and dropped if the dialog closes before it answers.
+    const outcome = await this.#search.run(gameKey(game), () => this.#scraper.search(game, term));
     if (outcome?.message !== undefined) {
       this.message.set(outcome.message);
     }

@@ -11,6 +11,7 @@ import { stemOf } from '../../../../shared/library/paths';
 import type { ScrapeCandidate } from '../../../../shared/scrape/scrape-flow';
 import { IpcService } from '../../../core/ipc/ipc.service';
 import { LibraryStore } from '../../../core/library/library-store';
+import { ManualSearch } from '../../../core/scrape/manual-search';
 import { ScraperService } from '../../../core/scrape/scraper.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
 
@@ -49,52 +50,78 @@ export class NeedsAttention {
   readonly open = signal(false);
   readonly activeKey = signal<string | undefined>(undefined);
   readonly term = signal('');
-  readonly searching = signal(false);
-  readonly applyingKey = signal<string | undefined>(undefined);
-  readonly candidates = signal<readonly ScrapeCandidate[]>([]);
+  /** Games whose pick is being written, so each row's **Use** knows its own state. */
+  readonly #applying = signal<ReadonlySet<string>>(new Set());
+
+  /** Answers land under the row they were asked for, or nowhere (H4). */
+  readonly #search = new ManualSearch();
+  readonly searching = this.#search.searching;
+  readonly candidates = computed(() => this.#search.candidatesFor(this.activeKey()));
 
   keyOf(game: IndexedGame): string {
     return gameKey(game);
   }
 
+  isApplying(game: IndexedGame): boolean {
+    return this.#applying().has(gameKey(game));
+  }
+
   show(): void {
     this.activeKey.set(undefined);
-    this.candidates.set([]);
+    this.#search.reset();
     this.open.set(true);
   }
 
   onVisible(visible: boolean): void {
     if (!visible) {
       this.open.set(false);
+      this.activeKey.set(undefined);
+      this.#search.reset();
     }
   }
 
   openRow(game: IndexedGame): void {
     this.activeKey.set(gameKey(game));
     this.term.set(cleanName(game.basename));
-    this.candidates.set([]);
+    // The last row's search, answered or not, belongs to the last row.
+    this.#search.reset();
   }
 
   async search(game: IndexedGame): Promise<void> {
-    if (this.term().trim() === '') {
+    const key = gameKey(game);
+    const term = this.term().trim();
+    if (term === '' || key !== this.activeKey()) {
       return;
     }
-    this.searching.set(true);
-    const outcome = await this.#scraper.search(game, this.term().trim());
-    this.searching.set(false);
-    this.candidates.set(outcome?.candidates ?? []);
+    await this.#search.run(key, () => this.#scraper.search(game, term));
   }
 
   async use(game: IndexedGame, candidate: ScrapeCandidate): Promise<void> {
-    this.applyingKey.set(gameKey(game));
-    await this.#scraper.apply(game, {
-      mediaTypes: this.#preferences.scrapeMediaTypesFor(game.system),
-      gameId: candidate.gameId,
-    });
-    this.applyingKey.set(undefined);
-    // The apply patches the index; the game leaves the `unmatched` list on its own.
-    this.activeKey.set(undefined);
-    this.candidates.set([]);
+    const key = gameKey(game);
+    // Only an id this game's own search offered — never one found for another
+    // row (H4) — and only once: a double click would scrape it twice.
+    if (this.#applying().has(key) || !this.#search.offers(key, candidate.gameId)) {
+      return;
+    }
+    this.#applying.update((keys) => new Set(keys).add(key));
+    try {
+      await this.#scraper.apply(game, {
+        mediaTypes: this.#preferences.scrapeMediaTypesFor(game.system),
+        gameId: candidate.gameId,
+      });
+    } finally {
+      this.#applying.update((keys) => {
+        const next = new Set(keys);
+        next.delete(key);
+        return next;
+      });
+    }
+    // The apply patches the index; the game leaves the `unmatched` list on its
+    // own. The user may have opened another row meanwhile — that one stays.
+    if (this.activeKey() === key) {
+      this.activeKey.set(undefined);
+      this.#search.reset();
+    }
   }
 }
 

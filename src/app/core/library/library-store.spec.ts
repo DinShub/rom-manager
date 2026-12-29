@@ -147,6 +147,53 @@ describe('LibraryStore', () => {
     expect(store.selectedSystemKey()).toBeUndefined();
   });
 
+  describe('the collection filter (§22.7)', () => {
+    function inCollection(name: string): LibraryIndex {
+      const games = Object.fromEntries(
+        Object.entries(index.games).map(([system, list]) => [
+          system,
+          list.map((entry) =>
+            entry.basename === 'Golden Sun (USA, Europe)'
+              ? { ...entry, metadata: { ...entry.metadata, collections: [name] } }
+              : entry,
+          ),
+        ]),
+      );
+      return { ...index, games };
+    }
+
+    it('is forgotten with the library, not carried into the next one', () => {
+      store.setIndex(inCollection('Beat these'));
+      store.selectCollection('Beat these');
+
+      store.clear();
+      // The next library happens to have a collection of the same name.
+      store.setIndex(inCollection('Beat these'));
+
+      expect(store.activeCollection()).toBeUndefined();
+    });
+
+    it('is dropped when the collection it names no longer exists', () => {
+      store.setIndex(inCollection('Beat these'));
+      store.selectCollection('Beat these');
+      expect(store.games()).toHaveLength(1);
+
+      // The last game left it: there is no such collection any more.
+      store.setIndex(index);
+
+      expect(store.activeCollection()).toBeUndefined();
+    });
+
+    it('survives a patch that leaves the collection in place', () => {
+      store.setIndex(inCollection('Beat these'));
+      store.selectCollection('Beat these');
+
+      store.setIndex({ ...inCollection('Beat these'), revision: 'r2' });
+
+      expect(store.activeCollection()).toBe('Beat these');
+    });
+  });
+
   describe('multi-selection (task 5.11)', () => {
     beforeEach(() => store.selectSystem('snes'));
 

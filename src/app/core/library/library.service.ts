@@ -36,6 +36,7 @@ import type {
 import { planRomOperation } from '../../../shared/library/file-ops';
 import type { RomOperationPlan, RomOperationRequest } from '../../../shared/library/file-ops';
 import type { GamelistLocation } from '../../../shared/library/layout';
+import { gameKey } from '../../../shared/library/library-index';
 import type { GameRef, IndexedGame } from '../../../shared/library/library-index';
 import type { MediaType } from '../../../shared/library/media';
 import type { GameMetadata, LibraryRoot } from '../../../shared/library/model';
@@ -48,6 +49,33 @@ import { IpcService } from '../ipc/ipc.service';
 import { TaskService } from '../ipc/task.service';
 import type { TaskRun } from '../ipc/task.service';
 import { LibraryStore } from './library-store';
+import { applyMetadataPatch, diffMetadata } from './metadata-patch';
+
+/**
+ * A change to one game's metadata, applied to that metadata as it stands when
+ * the write runs (M3). It must be a patch — set these fields, add to that list —
+ * so that applying it to a copy that already has it changes nothing.
+ */
+export type MetadataUpdate = (current: GameMetadata) => GameMetadata;
+
+/** One game's part of a batch write: the new state as the caller saw it, or a change. */
+export type MetadataEdit =
+  | { readonly game: IndexedGame | GameRef; readonly metadata: GameMetadata }
+  | { readonly game: IndexedGame | GameRef; readonly update: MetadataUpdate };
+
+/**
+ * Turns "the new state, as I saw it" into a change: the fields that differ
+ * from the game's metadata as the caller had it. A bare `GameRef` carries no
+ * metadata to compare with, so for one the given state is taken whole, as the
+ * write contract always said.
+ */
+function updateTowards(game: IndexedGame | GameRef, metadata: GameMetadata): MetadataUpdate {
+  if (!('metadata' in game)) {
+    return () => metadata;
+  }
+  const patch = diffMetadata(game.metadata, metadata);
+  return (current) => applyMetadataPatch(current, patch);
+}
 
 /** The full set of choices for starting an export — the ES-DE and muOS options together. */
 export interface StartExportOptions extends ExportOptions {
@@ -105,9 +133,18 @@ export class LibraryService {
 
   /** The scope of the running scan, so its completion can settle the right rows. */
   #scanScope: readonly string[] | undefined;
+  /** The library the running scan walks — a result for any other is not ours to apply. */
+  #scanRoot: string | undefined;
   /** A rescan asked for while one was running; always incremental. */
   #pendingRescan: readonly string[] | undefined;
   #watching = false;
+
+  /** The tail of the metadata write queue (M3): one write in flight at a time. */
+  #metadataQueue: Promise<unknown> = Promise.resolve();
+  /** Writes queued or running; the sent log below is dropped when this reaches 0. */
+  #metadataWrites = 0;
+  /** Updates written since the queue last went idle, per game, re-applied to each later write. */
+  readonly #metadataSent = new Map<string, MetadataUpdate[]>();
 
   /** Reads settings, renders the stored index, then rescans (§5.4). */
   async load(): Promise<void> {
@@ -155,10 +192,14 @@ export class LibraryService {
 
   async forgetRoot(path: string): Promise<void> {
     try {
+      const open = this.currentRoot();
       const settings = await this.#ipc.invoke('library:forget-root', { path });
       this.settings.set(settings);
-      const open = this.currentRoot();
       if (open !== undefined && samePath(open, path)) {
+        // A scan of a library the app no longer has open would only land its
+        // result on whatever is opened next (M1).
+        this.#cancelScanUnless(undefined);
+        this.#pendingRescan = undefined;
         this.root.set(undefined);
         this.store.clear();
         this.lastRescan.set(undefined);
@@ -191,14 +232,38 @@ export class LibraryService {
    * Writes one game's metadata to `gamelist.xml` (§6, tasks 4.3 and 4.6) —
    * the seam Phase 6's inline editing and Phase 7's scraper both write through.
    *
-   * `metadata` is the game's complete new state: a field left out is cleared.
-   * Set `manual` when a person typed it, so a later scrape leaves it alone.
-   * The store updates itself from the `library:patched` event the write
-   * triggers, so nothing here has to rescan.
+   * `metadata` is the game's new state as the caller saw it: a field left out
+   * of it that `game.metadata` had is cleared. Only the fields that differ
+   * from `game.metadata` are written, on top of the game's metadata as it
+   * stands when the write runs — see {@link updateMetadata}. Set `manual` when
+   * a person typed it, so a later scrape leaves it alone. The store updates
+   * itself from the `library:patched` event the write triggers, so nothing here
+   * has to rescan.
    */
   async saveMetadata(
     game: IndexedGame | GameRef,
     metadata: GameMetadata,
+    options: { manual?: boolean } = {},
+  ): Promise<IndexedGame | undefined> {
+    return this.updateMetadata(game, updateTowards(game, metadata), options);
+  }
+
+  /**
+   * Writes one game's metadata as a change to whatever it is when the write
+   * runs (review 2026-12, M3).
+   *
+   * The main process replaces a game's metadata wholesale, so a write built
+   * from a stale copy drops every change made since — and two quick clicks
+   * (star, then Kids) are enough to make the copy stale. So metadata writes go
+   * out one at a time, and each is built when its turn comes: from the store's
+   * metadata for the game, with every write already sent since the queue last
+   * went idle applied over it again. That last part covers the store not yet
+   * having caught up with a write it is about to hear about; every update is a
+   * patch (set this, add that), so applying one twice changes nothing.
+   */
+  async updateMetadata(
+    game: IndexedGame | GameRef,
+    update: MetadataUpdate,
     options: { manual?: boolean } = {},
   ): Promise<IndexedGame | undefined> {
     const rootPath = this.currentRoot();
@@ -206,19 +271,23 @@ export class LibraryService {
       return undefined;
     }
 
-    try {
-      const result = await this.#ipc.invoke('library:write-metadata', {
-        rootPath,
-        system: game.system,
-        romPath: game.romPath,
-        metadata,
-        ...(options.manual === true ? { manual: true } : {}),
-      });
-      return result.game;
-    } catch (cause) {
-      this.#report('Could not save those details', cause);
-      return undefined;
-    }
+    return this.#serialiseMetadata(async () => {
+      const key = gameKey(game);
+      try {
+        const result = await this.#ipc.invoke('library:write-metadata', {
+          rootPath,
+          system: game.system,
+          romPath: game.romPath,
+          metadata: update(this.#latestMetadata(game)),
+          ...(options.manual === true ? { manual: true } : {}),
+        });
+        this.#recordSent(key, update);
+        return result.game;
+      } catch (cause) {
+        this.#report('Could not save those details', cause);
+        return undefined;
+      }
+    });
   }
 
   /**
@@ -227,9 +296,14 @@ export class LibraryService {
    * rewrite the index per game. Returns how many were written (games the index
    * still knows), or `undefined` on failure. Like every edit, the store patches
    * the index and the `library:patched` event settles the store, so no rescan.
+   *
+   * Queued and composed exactly like {@link updateMetadata}: an edit is either
+   * the new state as the caller saw it (`metadata`) or a change to apply to the
+   * state as it then is (`update`) — the second is what a list field such as
+   * `collections` needs, where two quick additions must both survive.
    */
   async saveMetadataBatch(
-    edits: readonly { game: IndexedGame | GameRef; metadata: GameMetadata }[],
+    edits: readonly MetadataEdit[],
     options: { manual?: boolean } = {},
   ): Promise<number | undefined> {
     const rootPath = this.currentRoot();
@@ -239,21 +313,31 @@ export class LibraryService {
     if (edits.length === 0) {
       return 0;
     }
-    try {
-      const result = await this.#ipc.invoke('library:write-metadata-batch', {
-        rootPath,
-        edits: edits.map(({ game, metadata }) => ({
-          system: game.system,
-          romPath: game.romPath,
-          metadata,
-          ...(options.manual === true ? { manual: true } : {}),
-        })),
-      });
-      return result.written;
-    } catch (cause) {
-      this.#report('Could not save those names', cause);
-      return undefined;
-    }
+    const updates = edits.map((edit) => ({
+      game: edit.game,
+      update: 'update' in edit ? edit.update : updateTowards(edit.game, edit.metadata),
+    }));
+
+    return this.#serialiseMetadata(async () => {
+      try {
+        const result = await this.#ipc.invoke('library:write-metadata-batch', {
+          rootPath,
+          edits: updates.map(({ game, update }) => ({
+            system: game.system,
+            romPath: game.romPath,
+            metadata: update(this.#latestMetadata(game)),
+            ...(options.manual === true ? { manual: true } : {}),
+          })),
+        });
+        for (const { game, update } of updates) {
+          this.#recordSent(gameKey(game), update);
+        }
+        return result.written;
+      } catch (cause) {
+        this.#report('Could not save those names', cause);
+        return undefined;
+      }
+    });
   }
 
   /**
@@ -727,11 +811,17 @@ export class LibraryService {
     if (held !== undefined && !samePath(held, rootPath)) {
       this.store.clear();
     }
+    // The previous library's scan is still walking its tree; stop it, and the
+    // new library's scan below queues behind it and starts once it has (M1).
+    this.#cancelScanUnless(rootPath);
     this.lastRescan.set(undefined);
     this.loading.set(true);
     try {
       const { index } = await this.#ipc.invoke('library:read-index', { path: rootPath });
-      this.store.setIndex(index);
+      // The user may have moved on to another library while this was read.
+      if (this.#isOpen(rootPath)) {
+        this.store.setIndex(index);
+      }
     } catch (cause) {
       // No index is a normal state, not a failure — the scan below covers it.
       this.#ipc.log('warn', 'Could not read the library index', { cause: String(cause) });
@@ -739,7 +829,17 @@ export class LibraryService {
       this.loading.set(false);
     }
 
-    this.#startScan({ mode: 'incremental' });
+    if (this.#isOpen(rootPath)) {
+      this.#startScan({ mode: 'incremental' });
+    }
+  }
+
+  /** Cancels the running scan unless it walks `keep` — any scan, with nothing to keep (M1). */
+  #cancelScanUnless(keep: string | undefined): void {
+    const scanned = this.#scanRoot;
+    if (this.scanning() && scanned !== undefined && (keep === undefined || !samePath(scanned, keep))) {
+      void this.scan()?.cancel();
+    }
   }
 
   #startScan(options: { mode: LibraryScanMode; systems?: readonly string[] }): void {
@@ -755,6 +855,7 @@ export class LibraryService {
     }
 
     this.#scanScope = options.systems;
+    this.#scanRoot = rootPath;
     const run = this.#tasks.start('library:scan', {
       rootPath,
       mode: options.mode,
@@ -785,6 +886,17 @@ export class LibraryService {
     const scope = this.#scanScope;
     this.#scanScope = undefined;
 
+    if (!this.#isOpen(result.rootPath)) {
+      // A scan of the library the user has since left: its index or diff
+      // describes another tree, and applied here it would put library A's games
+      // under library B's header (M1). The queue still moves on.
+      this.#ipc.log('info', 'Ignoring a scan result for a library that is no longer open', {
+        rootPath: result.rootPath,
+      });
+      this.#runPending();
+      return;
+    }
+
     if (result.index !== undefined) {
       this.store.setIndex(result.index);
     } else if (result.diff === undefined || !this.store.applyDiff(result.diff)) {
@@ -797,23 +909,70 @@ export class LibraryService {
       await this.#reloadIndex(result.rootPath);
     }
 
-    this.store.clearStale(scope);
-    this.lastRescan.set({
-      outcome: result.outcome,
-      summary: result.summary,
-      description: describeChanges(result.summary),
-      durationMs: result.durationMs,
-      scannedAt: result.scannedAt,
-    });
+    // The reload above is a round trip, long enough to have switched libraries in.
+    if (this.#isOpen(result.rootPath)) {
+      this.store.clearStale(scope);
+      this.lastRescan.set({
+        outcome: result.outcome,
+        summary: result.summary,
+        description: describeChanges(result.summary),
+        durationMs: result.durationMs,
+        scannedAt: result.scannedAt,
+      });
+    }
     this.#runPending();
   }
 
   async #reloadIndex(rootPath: string): Promise<void> {
     try {
       const { index } = await this.#ipc.invoke('library:read-index', { path: rootPath });
-      this.store.setIndex(index);
+      // The answer can arrive after the user moved to another library; one
+      // library's index must never be adopted under another's header (M1).
+      if (this.#isOpen(rootPath)) {
+        this.store.setIndex(index);
+      }
     } catch (cause) {
       this.#report('Could not read the library index', cause);
+    }
+  }
+
+  /** Runs one metadata write after every write queued before it has settled (M3). */
+  #serialiseMetadata<T>(write: () => Promise<T>): Promise<T> {
+    this.#metadataWrites++;
+    const run = this.#metadataQueue.then(write);
+    const settled = (): void => {
+      this.#metadataWrites--;
+      if (this.#metadataWrites === 0) {
+        // Idle: everything sent has long since come back as a patch, so the
+        // store is the whole truth again.
+        this.#metadataSent.clear();
+      }
+    };
+    this.#metadataQueue = run.then(settled, settled);
+    return run;
+  }
+
+  /**
+   * A game's metadata as the next write should start from: the store's copy,
+   * with the writes already sent in this burst applied over it again (M3).
+   */
+  #latestMetadata(game: IndexedGame | GameRef): GameMetadata {
+    const key = gameKey(game);
+    const stored =
+      this.store.gamesFor(game.system).find((entry) => gameKey(entry) === key)?.metadata ??
+      ('metadata' in game ? game.metadata : {});
+    return (this.#metadataSent.get(key) ?? []).reduce(
+      (metadata, update) => update(metadata),
+      stored,
+    );
+  }
+
+  #recordSent(key: string, update: MetadataUpdate): void {
+    const sent = this.#metadataSent.get(key);
+    if (sent === undefined) {
+      this.#metadataSent.set(key, [update]);
+    } else {
+      sent.push(update);
     }
   }
 

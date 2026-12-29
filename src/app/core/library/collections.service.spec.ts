@@ -2,11 +2,21 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 
 import { deriveCollections, gamesInCollection } from '../../../shared/library/collections';
-import type { IndexedGame } from '../../../shared/library/library-index';
+import { mergeScan } from '../../../shared/library/library-index';
+import type { IndexedGame, LibraryIndex } from '../../../shared/library/library-index';
 import type { GameMetadata } from '../../../shared/library/model';
+import { scanLibrary } from '../../../shared/library/scanner';
+import {
+  FIXTURE_ROOT,
+  createFixtureLibrary,
+} from '../../../shared/library/testing/fixture-library';
+import { AppErrorService } from '../ipc/app-error.service';
+import { IpcService } from '../ipc/ipc.service';
+import { TaskService } from '../ipc/task.service';
 import { NotificationService } from '../ui/notification.service';
 import { CollectionsService } from './collections.service';
 import { LibraryService } from './library.service';
+import type { MetadataEdit } from './library.service';
 import { LibraryStore } from './library-store';
 
 /**
@@ -46,7 +56,11 @@ class FakeNotify {
   };
 }
 
-/** Records every batch the service asks for, and answers with the count. */
+/**
+ * Records every batch the service asks for, and answers with the count. An
+ * edit sent as an `update` is recorded as the metadata it makes of the game's
+ * own, which is what the real service would write when nothing else is queued.
+ */
 class FakeLibrary {
   readonly batches: {
     edits: readonly { game: IndexedGame; metadata: GameMetadata }[];
@@ -56,10 +70,16 @@ class FakeLibrary {
   answers = true;
 
   saveMetadataBatch(
-    edits: readonly { game: IndexedGame; metadata: GameMetadata }[],
+    edits: readonly MetadataEdit[],
     options: { manual?: boolean } = {},
   ): Promise<number | undefined> {
-    this.batches.push({ edits, options });
+    this.batches.push({
+      edits: edits.map((edit) => {
+        const game = edit.game as IndexedGame;
+        return { game, metadata: 'update' in edit ? edit.update(game.metadata) : edit.metadata };
+      }),
+      options,
+    });
     return Promise.resolve(this.answers ? edits.length : undefined);
   }
 }
@@ -352,5 +372,126 @@ describe('CollectionsService', () => {
       expect(await collections.add([game('Golden Sun')], 'Beat these')).toBe(0);
       expect(notify.shown).toHaveLength(0);
     });
+  });
+});
+
+/**
+ * Two collection edits to one game in quick succession (review 2026-12, M3),
+ * through the real `LibraryService` write queue.
+ *
+ * The main process replaces a game's metadata wholesale. The second click is
+ * made against the game the pane is still showing — the first write's patch
+ * has not come back — so a write built from that copy carries a collections
+ * list without the first collection, and the first click is silently undone.
+ */
+describe('CollectionsService — quick successive edits to one game (M3)', () => {
+  let writes: { edits: { romPath: string; metadata: GameMetadata }[] }[];
+  let answers: ((value: unknown) => void)[];
+  let index: LibraryIndex;
+  let store: LibraryStore;
+  let collections: CollectionsService;
+  let golden: IndexedGame;
+
+  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+  /** The fixture library's index, with Golden Sun's metadata replaced. */
+  function withGolden(metadata: GameMetadata): LibraryIndex {
+    return {
+      ...index,
+      games: {
+        ...index.games,
+        gba: (index.games['gba'] ?? []).map((entry) =>
+          entry.basename === golden.basename ? { ...entry, metadata } : entry,
+        ),
+      },
+    };
+  }
+
+  beforeEach(async () => {
+    writes = [];
+    answers = [];
+    const scan = await scanLibrary(createFixtureLibrary(), {
+      rootPath: FIXTURE_ROOT,
+      now: () => new Date('2026-12-03T10:00:00.000Z'),
+    });
+    index = mergeScan(undefined, scan, { revision: 'r1' });
+    golden = (index.games['gba'] ?? []).find((entry) => entry.basename.startsWith('Golden Sun'))!;
+    golden = { ...golden, metadata: {} };
+    const ipc = {
+      available: () => true,
+      listen: () => undefined,
+      log: () => undefined,
+      invoke: (channel: string, payload: any): Promise<unknown> => {
+        if (channel !== 'library:write-metadata-batch') {
+          return Promise.reject(new Error(`no fake for ${channel}`));
+        }
+        writes.push(payload);
+        // Held open, so the test decides when the main process answers.
+        return new Promise((resolve) => answers.push(resolve));
+      },
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: IpcService, useValue: ipc },
+        { provide: TaskService, useValue: {} },
+        { provide: AppErrorService, useValue: { report: () => undefined } },
+        { provide: NotificationService, useValue: new FakeNotify() },
+      ],
+    });
+    store = TestBed.inject(LibraryStore);
+    store.setIndex(withGolden({}));
+    collections = TestBed.inject(CollectionsService);
+  });
+
+  it('keeps the first collection when the second is added before the first write lands', async () => {
+    const first = collections.add([golden], 'Beat these');
+    // Same game object: the pane has not heard back yet.
+    const second = collections.add([golden], 'Co-op night');
+    await flush();
+
+    // One write at a time — the second is not even built until the first is done.
+    expect(writes).toHaveLength(1);
+    answers[0]?.({ written: 1 });
+    await first;
+    await flush();
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1]?.edits[0]?.metadata.collections).toEqual(['Beat these', 'Co-op night']);
+    answers[1]?.({ written: 1 });
+    await second;
+  });
+
+  it('builds on the store when the first write’s patch has already arrived', async () => {
+    void collections.add([golden], 'Beat these');
+    const second = collections.add([golden], 'Co-op night');
+    await flush();
+
+    // The `library:patched` event lands before the invoke's answer.
+    store.patch(
+      { upsertGames: [{ ...golden, metadata: { collections: ['Beat these'] } }] },
+      'r2',
+    );
+    answers[0]?.({ written: 1 });
+    await flush();
+
+    expect(writes[1]?.edits[0]?.metadata.collections).toEqual(['Beat these', 'Co-op night']);
+    answers[1]?.({ written: 1 });
+    await second;
+  });
+
+  it('keeps a removal and an addition made back to back', async () => {
+    const tagged: IndexedGame = { ...golden, metadata: { collections: ['Beat these'] } };
+    store.setIndex(withGolden(tagged.metadata));
+
+    void collections.remove([tagged], 'Beat these');
+    const second = collections.add([tagged], 'Co-op night');
+    await flush();
+    answers[0]?.({ written: 1 });
+    await flush();
+
+    // Built from the stale copy, the second write would put "Beat these" back.
+    expect(writes[1]?.edits[0]?.metadata.collections).toEqual(['Co-op night']);
+    answers[1]?.({ written: 1 });
+    await second;
   });
 });

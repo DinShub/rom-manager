@@ -2,8 +2,13 @@
   [state]="open() ? 'open' : 'closed'"
   (closed)="onVisible(false)"
   closeOnOutsidePointerEvents
+  [holdOpenWhile]="running()"
 >
-  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[44rem] max-h-[85vh] overflow-y-auto">
+  <hlm-dialog-content
+    *hlmDialogPortal
+    class="sm:!max-w-[44rem] max-h-[85vh] overflow-y-auto"
+    [showCloseButton]="!running()"
+  >
     <hlm-dialog-header>
       <h2 hlmDialogTitle>RetroArch cores</h2>
       <p hlmDialogDescription>

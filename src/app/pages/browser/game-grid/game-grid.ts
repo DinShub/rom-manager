@@ -17,6 +17,7 @@ import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmInputGroupImports } from '@spartan-ng/helm/input-group';
 import { HlmSelectImports } from '@spartan-ng/helm/select';
 
+import { gameKey } from '../../../../shared/library/library-index';
 import type { IndexedGame } from '../../../../shared/library/library-index';
 import { TILE_MEDIA_TYPES } from '../../../../shared/library/media';
 import type { TileMediaType } from '../../../../shared/library/media';
@@ -86,13 +87,24 @@ export class GameGrid {
   readonly searchRef = viewChild<ElementRef<HTMLInputElement>>('searchInput');
 
   readonly search = signal('');
-  readonly focusedIndex = signal(-1);
+  /**
+   * The game under the keyboard cursor, by key rather than by position: a
+   * search, filter, sort or library patch reorders the list, and an index kept
+   * across that pointed at whichever game moved into its slot — so Space
+   * toggled, and Enter opened, a game the user never moved to. A focused game
+   * the list no longer shows has no position (-1) until it comes back.
+   */
+  readonly #focusedKey = signal<string | undefined>(undefined);
+  readonly focusedIndex = computed(() => this.#indexOf(this.#focusedKey()));
 
   readonly #viewportWidth = signal(0);
   readonly #viewportHeight = signal(0);
   readonly #scrollTop = signal(0);
-  /** Where a shift-click measures from. Not a signal: nothing renders from it. */
-  #anchorIndex = -1;
+  /**
+   * Where a shift-click measures from — by key, for the same reason as the
+   * cursor. Not a signal: nothing renders from it.
+   */
+  #anchorKey: string | undefined;
   /** Per system, so switching back to a console returns to where you were (3.6). */
   readonly #scrollBySystem = new Map<string, number>();
 
@@ -186,8 +198,8 @@ export class GameGrid {
     effect(() => {
       const key = this.systemKey();
       this.search.set('');
-      this.focusedIndex.set(-1);
-      this.#anchorIndex = -1;
+      this.#focusedKey.set(undefined);
+      this.#anchorKey = undefined;
       queueMicrotask(() => {
         const element = this.scrollRef().nativeElement;
         const remembered = key === undefined ? 0 : (this.#scrollBySystem.get(key) ?? 0);
@@ -255,16 +267,17 @@ export class GameGrid {
       return;
     }
 
-    if (event.shiftKey && this.#anchorIndex >= 0) {
-      this.#selectRange(this.#anchorIndex, index);
+    const anchor = this.#indexOf(this.#anchorKey);
+    if (event.shiftKey && anchor >= 0) {
+      this.#selectRange(anchor, index);
     } else if (event.ctrlKey || event.metaKey) {
       this.#store.toggleGame(game);
-      this.#anchorIndex = index;
+      this.#anchorKey = gameKey(game);
     } else {
       this.#store.selectGame(game);
-      this.#anchorIndex = index;
+      this.#anchorKey = gameKey(game);
     }
-    this.focusedIndex.set(index);
+    this.#focusedKey.set(gameKey(game));
   }
 
   onKeydown(event: KeyboardEvent): void {
@@ -273,8 +286,9 @@ export class GameGrid {
     if (event.key === 'a' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       this.#store.selectGames(games);
-      this.focusedIndex.set(games.length - 1);
-      this.#anchorIndex = 0;
+      const [first, last] = [games.at(0), games.at(-1)];
+      this.#focusedKey.set(last === undefined ? undefined : gameKey(last));
+      this.#anchorKey = first === undefined ? undefined : gameKey(first);
       return;
     }
 
@@ -323,12 +337,13 @@ export class GameGrid {
       return;
     }
 
-    this.focusedIndex.set(index);
-    if (extend && this.#anchorIndex >= 0) {
-      this.#selectRange(this.#anchorIndex, index);
+    this.#focusedKey.set(gameKey(game));
+    const anchor = this.#indexOf(this.#anchorKey);
+    if (extend && anchor >= 0) {
+      this.#selectRange(anchor, index);
     } else {
       this.#store.selectGame(game);
-      this.#anchorIndex = index;
+      this.#anchorKey = gameKey(game);
     }
 
     const element = this.scrollRef().nativeElement;
@@ -337,6 +352,11 @@ export class GameGrid {
       element.scrollTop = target;
       this.#scrollTop.set(target);
     }
+  }
+
+  /** Where `key` sits in the list as it is now; -1 if it is not shown. */
+  #indexOf(key: string | undefined): number {
+    return key === undefined ? -1 : this.games().findIndex((game) => gameKey(game) === key);
   }
 
   #selectRange(from: number, to: number): void {
