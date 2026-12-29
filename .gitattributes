@@ -1,0 +1,2 @@
+# LF everywhere, so a Windows checkout formats and diffs the same as any other.
+* text=auto eol=lf
