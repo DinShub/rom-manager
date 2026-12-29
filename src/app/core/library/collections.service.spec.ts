@@ -243,6 +243,13 @@ describe('CollectionsService', () => {
       ]);
     });
 
+    it('merges into an existing collection without leaving shared games behind', async () => {
+      games.set([game('Golden Sun', ['Beat these', 'Finished'])]);
+
+      expect(await collections.rename('Beat these', 'Finished')).toBe(1);
+      expect(library.batches[0]?.edits[0]?.metadata.collections).toEqual(['Finished']);
+    });
+
     it('moves the browser’s filter to the new name', async () => {
       active.set('Beat these');
 

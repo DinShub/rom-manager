@@ -104,8 +104,9 @@ export class NeedsAttention {
       return;
     }
     this.#applying.update((keys) => new Set(keys).add(key));
+    let applied: unknown;
     try {
-      await this.#scraper.apply(game, {
+      applied = await this.#scraper.apply(game, {
         mediaTypes: this.#preferences.scrapeMediaTypesFor(game.system),
         gameId: candidate.gameId,
       });
@@ -118,7 +119,8 @@ export class NeedsAttention {
     }
     // The apply patches the index; the game leaves the `unmatched` list on its
     // own. The user may have opened another row meanwhile — that one stays.
-    if (this.activeKey() === key) {
+    // A failed apply was reported; its results stay, so another can be tried.
+    if (applied !== undefined && this.activeKey() === key) {
       this.activeKey.set(undefined);
       this.#search.reset();
     }

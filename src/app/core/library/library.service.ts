@@ -38,6 +38,7 @@ import type { RomOperationPlan, RomOperationRequest } from '../../../shared/libr
 import type { GamelistLocation } from '../../../shared/library/layout';
 import { gameKey } from '../../../shared/library/library-index';
 import type { GameRef, IndexedGame } from '../../../shared/library/library-index';
+import { markManualFields } from '../../../shared/library/gamelist';
 import type { MediaType } from '../../../shared/library/media';
 import type { GameMetadata, LibraryRoot } from '../../../shared/library/model';
 import { samePath } from '../../../shared/library/paths';
@@ -77,12 +78,48 @@ function updateTowards(game: IndexedGame | GameRef, metadata: GameMetadata): Met
   return (current) => applyMetadataPatch(current, patch);
 }
 
+/**
+ * A hand edit as the main process will store it: with the fields it changed
+ * marked as set by hand. The next write in a burst is built on this, and without
+ * the marks an undo in the same burst would write them away.
+ */
+function withManualMarks(update: MetadataUpdate): MetadataUpdate {
+  return (current) => {
+    const next = { ...update(current) };
+    const marks = markManualFields(current, next);
+    if (marks === undefined) {
+      delete next.manualFields;
+    } else {
+      next.manualFields = marks;
+    }
+    return next;
+  };
+}
+
 /** The full set of choices for starting an export — the ES-DE and muOS options together. */
 export interface StartExportOptions extends ExportOptions {
   /** Which layout to write; defaults to ES-DE (§18.12). */
   readonly format?: ExportFormat;
   /** muOS-only options, carried only when `format` is `muos`. */
   readonly muos?: MuosExportPayloadOptions;
+}
+
+function push<T>(lists: Map<string, T[]>, key: string, value: T): void {
+  const list = lists.get(key);
+  if (list === undefined) {
+    lists.set(key, [value]);
+  } else {
+    list.push(value);
+  }
+}
+
+function drop<T>(lists: Map<string, T[]>, key: string, value: T): void {
+  const rest = (lists.get(key) ?? []).filter((entry) => entry !== value);
+  if (rest.length === 0) {
+    lists.delete(key);
+  } else {
+    lists.set(key, rest);
+  }
 }
 
 /** What a finished rescan reports, for the indicator in the UI (task 3.7). */
@@ -145,6 +182,8 @@ export class LibraryService {
   #metadataWrites = 0;
   /** Updates written since the queue last went idle, per game, re-applied to each later write. */
   readonly #metadataSent = new Map<string, MetadataUpdate[]>();
+  /** Updates still waiting their turn, per game — ahead of the disk, but already made. */
+  readonly #metadataWaiting = new Map<string, MetadataUpdate[]>();
 
   /** Reads settings, renders the stored index, then rescans (§5.4). */
   async load(): Promise<void> {
@@ -271,8 +310,10 @@ export class LibraryService {
       return undefined;
     }
 
+    const key = gameKey(game);
+    const landed = options.manual === true ? withManualMarks(update) : update;
+    push(this.#metadataWaiting, key, landed);
     return this.#serialiseMetadata(async () => {
-      const key = gameKey(game);
       try {
         const result = await this.#ipc.invoke('library:write-metadata', {
           rootPath,
@@ -281,11 +322,13 @@ export class LibraryService {
           metadata: update(this.#latestMetadata(game)),
           ...(options.manual === true ? { manual: true } : {}),
         });
-        this.#recordSent(key, update);
+        push(this.#metadataSent, key, landed);
         return result.game;
       } catch (cause) {
         this.#report('Could not save those details', cause);
         return undefined;
+      } finally {
+        drop(this.#metadataWaiting, key, landed);
       }
     });
   }
@@ -313,10 +356,17 @@ export class LibraryService {
     if (edits.length === 0) {
       return 0;
     }
-    const updates = edits.map((edit) => ({
-      game: edit.game,
-      update: 'update' in edit ? edit.update : updateTowards(edit.game, edit.metadata),
-    }));
+    const updates = edits.map((edit) => {
+      const update = 'update' in edit ? edit.update : updateTowards(edit.game, edit.metadata);
+      return {
+        game: edit.game,
+        update,
+        landed: options.manual === true ? withManualMarks(update) : update,
+      };
+    });
+    for (const { game, landed } of updates) {
+      push(this.#metadataWaiting, gameKey(game), landed);
+    }
 
     return this.#serialiseMetadata(async () => {
       try {
@@ -329,13 +379,17 @@ export class LibraryService {
             ...(options.manual === true ? { manual: true } : {}),
           })),
         });
-        for (const { game, update } of updates) {
-          this.#recordSent(gameKey(game), update);
+        for (const { game, landed } of updates) {
+          push(this.#metadataSent, gameKey(game), landed);
         }
         return result.written;
       } catch (cause) {
         this.#report('Could not save those names', cause);
         return undefined;
+      } finally {
+        for (const { game, landed } of updates) {
+          drop(this.#metadataWaiting, gameKey(game), landed);
+        }
       }
     });
   }
@@ -810,6 +864,8 @@ export class LibraryService {
     const held = this.store.rootPath();
     if (held !== undefined && !samePath(held, rootPath)) {
       this.store.clear();
+      // Its systems are not this library's, which gets a scan of its own below.
+      this.#pendingRescan = undefined;
     }
     // The previous library's scan is still walking its tree; stop it, and the
     // new library's scan below queues behind it and starts once it has (M1).
@@ -971,13 +1027,16 @@ export class LibraryService {
     );
   }
 
-  #recordSent(key: string, update: MetadataUpdate): void {
-    const sent = this.#metadataSent.get(key);
-    if (sent === undefined) {
-      this.#metadataSent.set(key, [update]);
-    } else {
-      sent.push(update);
-    }
+  /**
+   * A game's metadata with every edit made so far, whether or not it has reached
+   * the disk yet. What a new edit should be compared with, since the store only
+   * catches up once each write has been answered.
+   */
+  currentMetadata(game: IndexedGame | GameRef): GameMetadata {
+    return (this.#metadataWaiting.get(gameKey(game)) ?? []).reduce(
+      (metadata, update) => update(metadata),
+      this.#latestMetadata(game),
+    );
   }
 
   /** Task 3.13 — the library changed on disk while the app was open. */

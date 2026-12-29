@@ -544,6 +544,31 @@ describe('LibraryService', () => {
       expect(writes()[1]?.manual).toBe(true);
     });
 
+    it('compares a new edit with the ones still on their way', async () => {
+      void service.saveMetadata(golden, { ...golden.metadata, hidden: true }, { manual: true });
+      const base = service.currentMetadata(golden);
+      expect(base).toMatchObject({ hidden: true, manualFields: ['hidden'] });
+
+      // Switched straight back off, before anything has been answered.
+      const { hidden: _off, ...off } = base;
+      void service.saveMetadata({ ...golden, metadata: base }, off, { manual: true });
+      await flush();
+      answers[0]?.({ game: golden });
+      await flush();
+
+      expect(writes()[1]?.metadata.hidden).toBeUndefined();
+    });
+
+    it('keeps the hand-set marks of a burst in a write that is not one', async () => {
+      void service.saveMetadata(golden, { ...golden.metadata, desc: 'Mine.' }, { manual: true });
+      void service.updateMetadata(golden, (current) => ({ ...current, rating: 0.4 }));
+      await flush();
+      answers[0]?.({ game: golden });
+      await flush();
+
+      expect(writes()[1]?.metadata.manualFields).toContain('desc');
+    });
+
     it('starts from the store, so a change that landed since the pane drew is kept', async () => {
       // A launch counted a play after the details pane last rendered.
       store.patch(

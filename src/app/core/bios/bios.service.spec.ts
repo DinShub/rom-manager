@@ -243,6 +243,23 @@ describe('BiosService', () => {
       expect(tasks.started).toHaveLength(1);
     });
 
+    it('scans again afterwards when asked while one is running', async () => {
+      service.rescan();
+      service.rescan(); // the BIOS folder was changed in Settings meanwhile
+      await tasks.latest.complete();
+      expect(tasks.started).toHaveLength(2);
+    });
+
+    it('drops the scan of a library that is no longer open', () => {
+      service.autoScan();
+      const first = tasks.latest;
+      rootPath.set('E:\\Another Library');
+      service.autoScan();
+
+      expect(first.cancelled).toBe(true);
+      expect(tasks.started).toHaveLength(2);
+    });
+
     it('allows another once the running one has finished', () => {
       service.rescan();
       tasks.latest.finish();

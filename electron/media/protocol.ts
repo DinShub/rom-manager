@@ -1,6 +1,6 @@
 import { net, protocol } from 'electron';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
@@ -66,6 +66,33 @@ export function isInsideMediaRoot(filePath: string): boolean {
 }
 
 /**
+ * True when `filePath` is inside the open library **and** the file it really
+ * names is one of the media types above.
+ *
+ * The first half is about the path; a link inside the library can still lead
+ * anywhere. Junctioned system folders are supported — `Roms/ps2` on another
+ * drive is common — so leaving the library that way is allowed, but only to a
+ * picture, a video or a manual. A link to a program or a document is refused,
+ * which is what keeps "open the manual" from becoming "run this".
+ */
+export async function isServableMedia(filePath: string): Promise<boolean> {
+  if (!isInsideMediaRoot(filePath)) {
+    return false;
+  }
+  let real: string;
+  try {
+    real = await realpath(filePath);
+  } catch {
+    real = filePath; // missing, or a drive that cannot say: reading it decides
+  }
+  return isMediaFile(filePath) && isMediaFile(real);
+}
+
+function isMediaFile(filePath: string): boolean {
+  return MIME_TYPES[path.extname(filePath).toLowerCase()] !== undefined;
+}
+
+/**
  * Declares the scheme before `app.whenReady()` — Electron requires privileged
  * schemes to be registered that early, and an `<img>` in a page served over
  * HTTP will not load from an unprivileged one.
@@ -103,8 +130,8 @@ export function serveMedia({ logger, thumbnails }: MediaProtocolDependencies): v
     if (media === undefined) {
       return plain('Bad media request', 400);
     }
-    if (!isInsideMediaRoot(media.path)) {
-      log.warn('Refused a media request from outside the library', { path: media.path });
+    if (!(await isServableMedia(media.path))) {
+      log.warn('Refused a request for something other than library media', { path: media.path });
       return plain('Forbidden', 403);
     }
 
@@ -166,7 +193,11 @@ async function serveRange(
   header: string,
   versioned: boolean,
 ): Promise<Response | undefined> {
-  const size = (await stat(filePath)).size;
+  const stats = await stat(filePath);
+  if (!stats.isFile()) {
+    return undefined;
+  }
+  const size = stats.size;
   const verdict = parseRangeHeader(header, size);
   if (verdict.kind === 'none') {
     return undefined;

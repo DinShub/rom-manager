@@ -29,6 +29,7 @@ import type { TaskRun } from '../../../core/ipc/task.service';
 import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { MediaService } from '../../../core/media/media.service';
+import { HoldOpenWhile } from '../../../core/ui/hold-open';
 import { NotificationService } from '../../../core/ui/notification.service';
 
 /** The label an option list gives a value, falling back to the value itself. */
@@ -68,6 +69,7 @@ type TargetKind = 'sync' | 'folder' | 'zip';
     HlmProgressImports,
     HlmSelectImports,
     NgIcon,
+    HoldOpenWhile,
   ],
   templateUrl: './export-wizard.html',
   styleUrl: './export-wizard.scss',

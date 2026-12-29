@@ -22,12 +22,19 @@ describe('RendererRecovery', () => {
     expect(recovery.onGone('crashed', 3_000)).toBe('give-up');
   });
 
+  it('stays given up, so the page that says so cannot start it over', () => {
+    const recovery = new RendererRecovery(1, 60_000);
+    recovery.onGone('crashed', 0);
+    expect(recovery.onGone('crashed', 1)).toBe('give-up');
+    expect(recovery.onGone('crashed', 2)).toBe('ignore');
+    expect(recovery.onGone('crashed', 999_999)).toBe('ignore');
+  });
+
   it('forgives old crashes once they fall out of the window', () => {
     const recovery = new RendererRecovery(3, 60_000);
     for (const at of [0, 1_000, 2_000]) {
       recovery.onGone('crashed', at);
     }
-    expect(recovery.onGone('crashed', 30_000)).toBe('give-up');
     expect(recovery.onGone('crashed', 61_000)).toBe('reload');
   });
 

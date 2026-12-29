@@ -29,6 +29,8 @@ export class RendererRecovery {
   readonly #windowMs: number;
   /** When each recent reload happened, oldest first. */
   #reloads: number[] = [];
+  /** Set by the first `give-up`: the page that says so is a renderer too. */
+  #gaveUp = false;
 
   constructor(max = MAX_RENDERER_RELOADS, windowMs = RENDERER_RELOAD_WINDOW_MS) {
     this.#max = max;
@@ -37,11 +39,12 @@ export class RendererRecovery {
 
   /** Decides, and counts the reload when it says `reload`. */
   onGone(reason: RendererGoneReason, now: number): RendererGoneAction {
-    if (reason === 'clean-exit') {
+    if (reason === 'clean-exit' || this.#gaveUp) {
       return 'ignore';
     }
     this.#reloads = this.#reloads.filter((at) => now - at < this.#windowMs);
     if (this.#reloads.length >= this.#max) {
+      this.#gaveUp = true;
       return 'give-up';
     }
     this.#reloads.push(now);

@@ -121,7 +121,7 @@
                 hlmBtn
                 size="sm"
                 variant="outline"
-                [disabled]="busy()"
+                [disabled]="busy() || running()"
                 (click)="useManagedInstead()"
               >
                 <ng-icon name="lucideCloudDownload" />Use the app-managed install instead

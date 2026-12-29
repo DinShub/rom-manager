@@ -13,8 +13,8 @@
   <hlm-dialog
     [state]="open() ? 'open' : 'closed'"
     (closed)="onVisible(false)"
-    [closeOnOutsidePointerEvents]="!running()"
-    [disableClose]="running()"
+    closeOnOutsidePointerEvents
+    [holdOpenWhile]="running()"
   >
     <hlm-dialog-content
       *hlmDialogPortal

@@ -12,6 +12,7 @@ import type {
   IpcResponse,
 } from '../src/shared/ipc/contract';
 import { admitLibraryRoot } from '../src/shared/app/library-root';
+import { samePath } from '../src/shared/library/paths';
 import type { PortableMode } from '../src/shared/app/portable';
 import { canInstallNow } from '../src/shared/app/update';
 import { ipcFail, ipcOk, toIpcError } from '../src/shared/ipc/errors';
@@ -44,7 +45,7 @@ import type { IndexStore } from './library/index-store';
 import type { MediaFileStore } from './library/media-file-store';
 import type { RomFileStore } from './library/rom-file-store';
 import { openLibraryRoot } from './library/root';
-import { isInsideMediaRoot } from './media/protocol';
+import { isInsideMediaRoot, isServableMedia } from './media/protocol';
 import type { ThumbnailCache } from './media/thumbnails';
 import type { Logger } from './logger';
 import type { ScrapeStore } from './scrape/scrape-store';
@@ -78,7 +79,11 @@ function handle<C extends IpcChannel>(
       // a frame that is somewhere else anyway — a subframe, or a navigation
       // that slipped past. A frame that is gone has no URL, and is refused too.
       const senderUrl = event.senderFrame?.url;
-      if (senderUrl === undefined || !isTrustedSender(senderUrl)) {
+      if (
+        senderUrl === undefined ||
+        event.senderFrame?.parent !== null ||
+        !isTrustedSender(senderUrl)
+      ) {
         logger.warn('Refused an IPC call from outside the app', { channel, senderUrl });
         return ipcFail(invalidRequest('This call is only accepted from the app itself.'));
       }
@@ -233,6 +238,8 @@ export interface IpcDependencies {
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
   /** Re-applies the `watchLibrary` setting to the open root after a change (10.1). */
+  /** A library was taken off the list; if it is the open one, it is open no more. */
+  readonly onRootForgotten: (rootPath: string) => void;
   readonly onWatchSettingChanged: () => void;
   /** Whether a sender frame's URL is the app itself — every handler asks first. */
   readonly isAppUrl: (url: string) => boolean;
@@ -258,6 +265,7 @@ export function registerIpcHandlers({
   userDataPath,
   portable,
   onRootOpened,
+  onRootForgotten,
   onWatchSettingChanged,
   isAppUrl,
 }: IpcDependencies): void {
@@ -428,6 +436,10 @@ export function registerIpcHandlers({
     }
     // Forgetting a library means forgetting what we learned about it, too.
     await indexes.discard(request.path);
+    if (pickedRoot !== undefined && samePath(pickedRoot, request.path)) {
+      pickedRoot = undefined;
+    }
+    onRootForgotten(request.path);
     return settings.forgetRoot(request.path);
   });
 
@@ -948,8 +960,8 @@ export function registerIpcHandlers({
     // Same rule as the media protocol: the renderer may name files inside the
     // open library and nowhere else. Handing an arbitrary path to the shell is
     // how a manual-open action becomes an execute-anything action.
-    if (!isInsideMediaRoot(request.path)) {
-      throw invalidRequest('That file is not inside the open library.');
+    if (!(await isServableMedia(request.path))) {
+      throw invalidRequest('That is not a picture, video or manual in the open library.');
     }
 
     const error = await shell.openPath(request.path);

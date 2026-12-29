@@ -283,7 +283,7 @@ export class DetailsPane {
   commitField(field: EditableField, value: EditableValue): void {
     const game = this.game();
     if (game !== undefined) {
-      void this.#save(applyEdit(game.metadata, field, value));
+      void this.#save((current) => applyEdit(current, field, value));
     }
   }
 
@@ -311,21 +311,21 @@ export class DetailsPane {
   setRating(starIndex: number): void {
     const game = this.game();
     if (game !== undefined) {
-      void this.#save(applyEdit(game.metadata, 'rating', ratingForStar(starIndex)));
+      void this.#save((current) => applyEdit(current, 'rating', ratingForStar(starIndex)));
     }
   }
 
   clearRating(): void {
     const game = this.game();
     if (game !== undefined) {
-      void this.#save(applyEdit(game.metadata, 'rating', undefined));
+      void this.#save((current) => applyEdit(current, 'rating', undefined));
     }
   }
 
   toggleFlag(flag: FlagField): void {
     const game = this.game();
     if (game !== undefined) {
-      void this.#save(toggleFlag(game.metadata, flag));
+      void this.#save((current) => toggleFlag(current, flag));
     }
   }
 
@@ -417,14 +417,23 @@ export class DetailsPane {
     );
   }
 
-  async #save(next: GameMetadata): Promise<void> {
+  /**
+   * Applies one hand edit. It starts from the game with every edit still on its
+   * way to disk, not from what the pane last drew: a flag switched on and straight
+   * off again would otherwise compare equal to the old copy and be dropped.
+   */
+  async #save(edit: (current: GameMetadata) => GameMetadata): Promise<void> {
     const game = this.game();
     if (game === undefined) {
       return;
     }
-    const undo = undoPatch(game.metadata, next);
+    const before = this.#library.currentMetadata(game);
+    const next = edit(before);
+    const undo = undoPatch(before, next);
     const key = gameKey(game);
-    const saved = await this.#library.saveMetadata(game, next, { manual: true });
+    const saved = await this.#library.saveMetadata({ ...game, metadata: before }, next, {
+      manual: true,
+    });
     if (saved !== undefined && !isEmptyPatch(undo)) {
       this.#lastEdit.set({ key, undo });
     }

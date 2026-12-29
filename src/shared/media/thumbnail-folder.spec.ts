@@ -29,6 +29,10 @@ describe('thumbnailFolderOwnership', () => {
     );
   });
 
+  it('adopts a folder whose marker was cut off while being written', () => {
+    expect(thumbnailFolderOwnership(['..rom-manager-thumbnails.4242-0.tmp'])).toBe('legacy');
+  });
+
   it("refuses somebody else's folder — one stranger is enough", () => {
     expect(thumbnailFolderOwnership(['IMG_0001.jpg'])).toBe('foreign');
     expect(thumbnailFolderOwnership([...entries, 'holiday.png'])).toBe('foreign');

@@ -102,7 +102,8 @@ export class CollectionsService {
     const following = sameCollection(this.active() ?? '', from);
     const rename = (metadata: GameMetadata): { collections: string[] } | undefined => {
       const without = removeFromCollection(metadata, from);
-      return addToCollection({ ...metadata, ...without }, target);
+      // A game already in the target still has to leave the old collection.
+      return addToCollection({ ...metadata, ...without }, target) ?? without;
     };
     const games = this.#store.gamesInCollection(from);
     const edits = games.flatMap((game) =>

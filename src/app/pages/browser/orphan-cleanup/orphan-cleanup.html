@@ -1,4 +1,4 @@
-@if (available() && total() > 0) {
+@if (available() && (total() > 0 || open())) {
   <button
     hlmBtn
     size="sm"

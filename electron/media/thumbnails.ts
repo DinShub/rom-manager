@@ -157,19 +157,22 @@ export class ThumbnailCache {
    * delete `<chosen folder>/thumbnails` whole, whoever had made it.
    */
   async clear(): Promise<number> {
+    // Everything below is about this folder, even if Settings picks another while
+    // it runs: the check above a delete must be about the folder deleted.
+    const directory = this.#directory;
     let names: string[];
     try {
-      names = await readdir(this.#directory);
+      names = await readdir(directory);
     } catch {
       return 0; // Never written to yet — nothing to clear.
     }
     if (thumbnailFolderOwnership(names) === 'foreign') {
       this.#logger.warn('Refused to clear a thumbnail folder the app did not create', {
-        directory: this.#directory,
+        directory,
       });
       const refusal: IpcError = {
         code: 'invalid-request',
-        message: `${this.#directory} holds files ROM Manager did not create, so it was left alone. Choose a different thumbnail cache folder in Settings.`,
+        message: `${directory} holds files ROM Manager did not create, so it was left alone. Choose a different thumbnail cache folder in Settings.`,
       };
       throw refusal;
     }
@@ -177,10 +180,12 @@ export class ThumbnailCache {
     // a large library can hold tens of thousands, and the next miss recreates
     // and re-marks the folder (`#claim`), so removing it whole is safe — it holds
     // nothing but the cache's own files.
-    await rm(this.#directory, { recursive: true, force: true }).catch(() => undefined);
-    this.#inFlight.clear();
-    this.#totalBytes = 0;
-    this.#owned = undefined;
+    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    if (directory === this.#directory) {
+      this.#inFlight.clear();
+      this.#totalBytes = 0;
+      this.#owned = undefined;
+    }
     return names.filter(isThumbnailEntryName).length;
   }
 
@@ -300,11 +305,16 @@ export class ThumbnailCache {
 
       // Only into a folder that is the cache's own; otherwise the tile is still
       // served, just not kept.
-      if (await this.#claim()) {
+      // Only while it is still *the* folder: the tile was keyed to it before the
+      // encode, and the claim is about whichever folder is current.
+      const isCurrent = (): boolean => path.dirname(cachePath) === this.#directory;
+      if (isCurrent() && (await this.#claim()) && isCurrent()) {
         // Atomic, so a crash mid-write cannot leave a truncated image that would
         // be served as a broken tile for the rest of the file's life.
         await writeFileAtomic(cachePath, Buffer.from(bytes));
-        this.#account(bytes.length);
+        if (isCurrent()) {
+          this.#account(bytes.length);
+        }
       }
       return { bytes: Buffer.from(bytes), contentType };
     } catch (cause) {
@@ -411,7 +421,11 @@ export class ThumbnailCache {
       return;
     }
     this.#totalBytes = justWritten; // a floor, so a second write does not re-measure
-    const entries = await this.#listEntries();
+    const directory = this.#directory;
+    const entries = await this.#listEntries(directory);
+    if (directory !== this.#directory) {
+      return;
+    }
     this.#totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
     if (this.#totalBytes > this.#maxBytes) {
       await this.#sweep();
@@ -428,12 +442,18 @@ export class ThumbnailCache {
       return;
     }
     this.#sweeping = true;
+    const directory = this.#directory;
+    const settle = (total: number): void => {
+      if (directory === this.#directory) {
+        this.#totalBytes = total;
+      }
+    };
     try {
-      const entries = await this.#listEntries();
+      const entries = await this.#listEntries(directory);
       let total = entries.reduce((sum, entry) => sum + entry.bytes, 0);
       const target = this.#maxBytes * EVICTION_TARGET_RATIO;
       if (total <= target) {
-        this.#totalBytes = total;
+        settle(total);
         return;
       }
 
@@ -452,7 +472,7 @@ export class ThumbnailCache {
           // Being read right now, most likely. It will be caught next sweep.
         }
       }
-      this.#totalBytes = total;
+      settle(total);
       this.#logger.info('Trimmed the thumbnail cache', {
         removed,
         remainingBytes: total,
@@ -469,16 +489,18 @@ export class ThumbnailCache {
    * Every cache file with its size and last-used time — cache entries only, so
    * neither the marker nor anything else in the folder is ever trimmed.
    */
-  async #listEntries(): Promise<{ path: string; bytes: number; usedAt: number }[]> {
+  async #listEntries(
+    directory: string,
+  ): Promise<{ path: string; bytes: number; usedAt: number }[]> {
     let names: string[];
     try {
-      names = await readdir(this.#directory);
+      names = await readdir(directory);
     } catch {
       return []; // never written to
     }
     const entries: { path: string; bytes: number; usedAt: number }[] = [];
     for (const name of names.filter(isThumbnailEntryName)) {
-      const filePath = path.join(this.#directory, name);
+      const filePath = path.join(directory, name);
       try {
         const stats = await stat(filePath);
         if (stats.isFile()) {

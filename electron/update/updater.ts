@@ -246,6 +246,11 @@ class ElectronUpdater implements Updater {
         }
         return this.#state;
       }
+      // Both of those waits — the second runs a program — leave time for someone
+      // to press Download, and a check now would wipe the state it set (M31).
+      if (this.#checking || !canCheckForUpdates(this.#state)) {
+        return this.#state;
+      }
     }
     this.#checking = true;
     try {

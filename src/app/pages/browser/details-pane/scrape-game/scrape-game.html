@@ -23,8 +23,7 @@
   <hlm-dialog
     [state]="open() ? 'open' : 'closed'"
     (closed)="onVisible(false)"
-    [closeOnOutsidePointerEvents]="phase() !== 'applying'"
-    [disableClose]="phase() === 'applying'"
+    closeOnOutsidePointerEvents
     [holdOpenWhile]="phase() === 'applying'"
   >
     <hlm-dialog-content

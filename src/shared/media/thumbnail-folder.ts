@@ -26,8 +26,8 @@ export const THUMBNAIL_FOLDER_MARKER_TEXT =
 /** A cache entry: a 64-bit FNV-1a key in hex and the encoded format. */
 const ENTRY = /^[0-9a-f]{16}\.(?:png|jpg)$/;
 
-/** `writeFileAtomic`'s temp sibling for an entry, left behind by a crash. */
-const LEFTOVER_TEMP = /^\.[0-9a-f]{16}\.(?:png|jpg)\.\d+-\d+\.tmp$/;
+/** `writeFileAtomic`'s temp sibling for an entry or the marker, left behind by a crash. */
+const LEFTOVER_TEMP = /^\.(?:[0-9a-f]{16}\.(?:png|jpg)|\.rom-manager-thumbnails)\.\d+-\d+\.tmp$/;
 
 export function isThumbnailEntryName(name: string): boolean {
   return ENTRY.test(name);

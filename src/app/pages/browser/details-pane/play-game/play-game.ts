@@ -16,6 +16,7 @@ import { ROM_PLACEHOLDER } from '../../../../../shared/launch/launch-settings';
 import type { IndexedGame } from '../../../../../shared/library/library-index';
 import { LaunchService } from '../../../../core/play/launch.service';
 import { LibraryStore } from '../../../../core/library/library-store';
+import { HoldOpenWhile } from '../../../../core/ui/hold-open';
 import { NotificationService } from '../../../../core/ui/notification.service';
 import type { TaskRun } from '../../../../core/ipc/task.service';
 
@@ -52,6 +53,7 @@ type Phase =
     HlmProgressImports,
     HlmTooltipImports,
     NgIcon,
+    HoldOpenWhile,
   ],
   templateUrl: './play-game.html',
   styleUrl: './play-game.scss',
@@ -99,7 +101,9 @@ export class PlayGame {
       case 'preparing':
         return 'Preparing RetroArch';
       case 'blocked':
-        return 'A required BIOS is missing';
+        return this.misnamedBios().length > 0 && this.missingBios().length === 0
+          ? 'A BIOS has the wrong name'
+          : 'A required BIOS is missing';
       case 'outstanding-saves':
         return 'A newer save may be on the way';
       case 'emulator-invalid':
@@ -109,7 +113,13 @@ export class PlayGame {
 
   readonly standalonePreferred = computed(() => this.resolution()?.standalonePreferred === true);
   readonly recommendedCore = computed(() => this.resolution()?.recommendedCore);
-  readonly missingBios = computed(() => this.resolution()?.bios.missing ?? []);
+  /** On disk, but under a name the core will not look for: *Fix name*, not an import. */
+  readonly misnamedBios = computed(() => this.resolution()?.bios.misnamed ?? []);
+  /** Not on disk at all. The gate lists a misnamed one as missing too. */
+  readonly missingBios = computed(() => {
+    const present = new Set(this.misnamedBios().map((file) => file.requirement.filename));
+    return (this.resolution()?.bios.missing ?? []).filter((bios) => !present.has(bios.filename));
+  });
   /** §23.5's warning, present only when there is one to show. */
   readonly outstandingSaves = computed(() => {
     const saves = this.resolution()?.saves;

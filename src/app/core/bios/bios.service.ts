@@ -64,6 +64,8 @@ export class BiosService {
    * else happens to rescan (review 2026-12).
    */
   #changedDuringScan: string | undefined;
+  /** The library the running scan is for. */
+  #scanRoot: string | undefined;
 
   constructor() {
     // A BIOS file dropped in behind the app's back triggers a rescan (task 12.4).
@@ -95,10 +97,20 @@ export class BiosService {
   /** Rescans the BIOS folder as a cancellable task (task 12.3). */
   rescan(): void {
     const rootPath = this.#store.rootPath();
-    if (rootPath === undefined || this.scanning()) {
-      // One at a time; the store patches itself from the task's `library:patched`.
+    if (rootPath === undefined) {
       return;
     }
+    if (this.scanning()) {
+      // One at a time; the store patches itself from the task's `library:patched`.
+      if (samePath(this.#scanRoot ?? '', rootPath)) {
+        // Asked for again — the BIOS folder may have been changed meanwhile, and
+        // the running scan is still reading the old one.
+        this.#changedDuringScan = rootPath;
+        return;
+      }
+      void this.scan()?.cancel(); // another library's: nobody is waiting for it
+    }
+    this.#scanRoot = rootPath;
     const run = this.#tasks.start('library:scan-bios', { rootPath });
     this.scan.set(run);
     this.#changedDuringScan = undefined;

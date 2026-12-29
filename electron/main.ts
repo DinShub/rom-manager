@@ -108,6 +108,8 @@ let tasks: TaskManager;
 let launchStore: LaunchStore | undefined;
 let updater: Updater | undefined;
 let watcher: LibraryWatcher | undefined;
+/** Counts `startWatching` calls, so an overtaken one can tell. */
+let watchAttempt = 0;
 /** Held only so `before-quit` can flush the debounced index write. */
 let indexStore: IndexStore | undefined;
 /** The library currently open, so watching can be re-evaluated on a settings change. */
@@ -186,7 +188,7 @@ function createWindow(): BrowserWindow {
   // window closing) or a crash loop, which stops and says so.
   window.webContents.on('render-process-gone', (_event, details) => {
     const action = rendererRecovery.onGone(details.reason, Date.now());
-    if (action === 'ignore') {
+    if (action === 'ignore' || quitGate.quitting) {
       logger.info('Renderer process exited', details);
       return;
     }
@@ -324,11 +326,18 @@ async function startWatching(rootPath: string, settings: SettingsStore): Promise
   watcher?.close();
   watcher = undefined;
 
+  // `open-root` and `read-index` both land here for one open, so a later call can
+  // overtake this one while it waits; only the latest may set the watcher.
+  const attempt = ++watchAttempt;
   const current = await settings.read();
   if (!current.watchLibrary) {
     return;
   }
-  watcher = watchLibrary(await resolveLibraryLayout(nodeLibraryFs, rootPath), {
+  const layout = await resolveLibraryLayout(nodeLibraryFs, rootPath);
+  if (attempt !== watchAttempt) {
+    return;
+  }
+  watcher = watchLibrary(layout, {
     logger,
     onChange: (systems) => broadcast('library:changed', { rootPath, systems }),
     // Watch the BIOS folder too (§10.5): a file dropped in shows in the coverage
@@ -336,6 +345,18 @@ async function startWatching(rootPath: string, settings: SettingsStore): Promise
     biosPath: biosDirectoryFor(nodeLibraryFs, rootPath, current.biosPath),
     onBiosChange: () => broadcast('library:bios-changed', { rootPath }),
   });
+}
+
+/** Closes the open library when it is the one just forgotten: no media, no watcher. */
+function stopWatching(rootPath: string): void {
+  if (openRoot === undefined || !samePath(openRoot, rootPath)) {
+    return;
+  }
+  setMediaRoot(undefined);
+  openRoot = undefined;
+  watchAttempt++;
+  watcher?.close();
+  watcher = undefined;
 }
 
 /**
@@ -547,6 +568,7 @@ function bootstrap(): void {
     userDataPath,
     portable: portableLocation.mode,
     onRootOpened: (rootPath) => void startWatching(rootPath, settings),
+    onRootForgotten: (rootPath) => stopWatching(rootPath),
     onWatchSettingChanged: () => void reevaluateWatch(settings),
     isAppUrl,
   });
@@ -684,6 +706,8 @@ app.on('before-quit', (event) => {
 async function shutDown(): Promise<void> {
   logger?.info('Shutting down', runningWork());
   updater?.dispose();
+  // First, so the writes the shutdown itself causes do not start a rescan.
+  watcher?.close();
 
   // Cancelled the way the Cancel button does it — a request — so each runner
   // unwinds, rollbacks included, and leaves the list when it has really
@@ -710,13 +734,12 @@ async function shutDown(): Promise<void> {
   // synchronous or return a promise — `settleWithin` waits for either, and a
   // closing emulator that hangs costs the ceiling, not the quit.
   const launch = launchStore;
-  if (launch !== undefined && launch.listRunning().length > 0) {
+  if (launch !== undefined) {
     const closed = await settleWithin(() => launch.terminateAll(), EMULATOR_CLOSE_TIMEOUT_MS);
     if (closed !== 'settled') {
       logger?.warn('Emulators did not close cleanly', { outcome: closed });
     }
   }
-  watcher?.close();
 
   // The index's write is debounced, so a quit within the window would drop the
   // last patches — including the ones the tasks above wrote while stopping.
