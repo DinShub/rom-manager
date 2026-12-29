@@ -5,6 +5,7 @@ import {
   coreDllName,
   coreDownloadUrl,
   retroarchArchiveUrl,
+  retroarchPlacementName,
 } from './retroarch';
 
 describe('RetroArch acquisition (§11.2–§11.3, tasks 13.3–13.4)', () => {
@@ -31,5 +32,19 @@ describe('RetroArch acquisition (§11.2–§11.3, tasks 13.3–13.4)', () => {
 
   it('falls back to the default pinned version for the frontend', () => {
     expect(retroarchArchiveUrl()).toContain(`/stable/${DEFAULT_RETROARCH_VERSION}/`);
+  });
+
+  describe('placing a freshly unpacked install (M23)', () => {
+    it('uses the archive’s own wrapper folder name, or RetroArch when it had none', () => {
+      expect(retroarchPlacementName('RetroArch-Win64', [])).toBe('RetroArch-Win64');
+      expect(retroarchPlacementName(undefined, ['saves'])).toBe('RetroArch');
+    });
+
+    it('never moves into a name already there — Windows compares without case', () => {
+      expect(retroarchPlacementName('RetroArch-Win64', ['retroarch-win64'])).toBe('RetroArch-Win64 (2)');
+      expect(
+        retroarchPlacementName('RetroArch-Win64', ['RetroArch-Win64', 'RetroArch-Win64 (2)']),
+      ).toBe('RetroArch-Win64 (3)');
+    });
   });
 });

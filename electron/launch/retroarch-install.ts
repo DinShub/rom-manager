@@ -8,6 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { coreFromInfoFileName, parseCoreInfo } from '../../src/shared/launch/core-info';
@@ -25,6 +26,7 @@ import {
   systemDirFor,
 } from '../../src/shared/launch/retroarch-config';
 import type { RetroArchConfig } from '../../src/shared/launch/retroarch-config';
+import { retroarchExeName } from '../../src/shared/launch/launch-settings';
 import { parseRetroArchVersion, verifyRetroArch } from '../../src/shared/launch/retroarch-probe';
 import type { RetroArchFacts, RetroArchVerdict } from '../../src/shared/launch/retroarch-probe';
 import {
@@ -33,6 +35,7 @@ import {
   coreDllName,
   coreDownloadUrl,
   retroarchArchiveUrl,
+  retroarchPlacementName,
 } from '../../src/shared/launch/retroarch';
 import { extractArchive } from '../archive/seven-zip';
 import { extractZip } from '../archive/zip-extract';
@@ -81,6 +84,8 @@ export class RetroArchInstaller {
   readonly #logger: Logger;
   /** One-entry `retroarch.cfg` memo, invalidated by the file's own size+mtime. */
   #configCache: { path: string; stamp: string; config: RetroArchConfig } | undefined;
+  /** The tail of each `#exclusive` queue, by key (M23). */
+  readonly #locks = new Map<string, Promise<void>>();
 
   constructor(deps: RetroArchInstallerDeps) {
     this.#fetch = deps.fetch;
@@ -99,13 +104,17 @@ export class RetroArchInstaller {
 
   /** The folder that actually holds `retroarch.exe`, or `undefined` when not installed. */
   async installRoot(): Promise<string | undefined> {
-    const exe = this.#findExe(await this.managedDir());
+    const exe = await this.exePath();
     return exe === undefined ? undefined : path.dirname(exe);
   }
 
-  /** Absolute `retroarch.exe` path, or `undefined` when it is not installed. */
+  /**
+   * Absolute `retroarch.exe` path, or `undefined` when it is not installed. For
+   * an external install picked under another name, that name (M27).
+   */
   async exePath(): Promise<string | undefined> {
-    return this.#findExe(await this.managedDir());
+    const launch = (await this.#settings.read()).launch;
+    return this.#findExe(await this.managedDir(), retroarchExeName(launch));
   }
 
   async isRetroArchPresent(): Promise<boolean> {
@@ -120,11 +129,12 @@ export class RetroArchInstaller {
    * path, so it returns false.
    */
   async hasBrokenUserDir(): Promise<boolean> {
-    const dir = (await this.#settings.read()).launch.retroarchDir;
+    const launch = (await this.#settings.read()).launch;
+    const dir = launch.retroarchDir;
     if (dir === undefined || dir.trim() === '') {
       return false;
     }
-    return this.#findExe(dir) === undefined;
+    return this.#findExe(dir, retroarchExeName(launch)) === undefined;
   }
 
   /**
@@ -342,14 +352,22 @@ export class RetroArchInstaller {
     }
   }
 
-  /** Ensures RetroArch is installed, downloading and extracting it if absent (§11.2). */
-  async ensureRetroArch(
-    options: EnsureOptions = {},
-  ): Promise<{ root: string; installed: boolean }> {
+  /**
+   * Ensures RetroArch is installed, downloading and extracting it if absent
+   * (§11.2). One install at a time (M23): two prepare-launch tasks used to share
+   * one download `.partial` and extract over each other into the same folder;
+   * now the second waits, then finds the first one's install.
+   */
+  ensureRetroArch(options: EnsureOptions = {}): Promise<{ root: string; installed: boolean }> {
+    return this.#exclusive('retroarch', () => this.#ensureRetroArch(options));
+  }
+
+  async #ensureRetroArch(options: EnsureOptions): Promise<{ root: string; installed: boolean }> {
     const existing = await this.installRoot();
     if (existing !== undefined) {
       return { root: existing, installed: false };
     }
+    options.signal?.throwIfAborted();
 
     const settings = await this.#settings.read();
     // §21.2: never install a frontend into a folder the user chose as their own
@@ -380,10 +398,13 @@ export class RetroArchInstaller {
     });
 
     options.onProgress?.({ message: 'Extracting RetroArch…' });
-    await extractArchive(archivePath, dir, {
-      logger: this.#logger,
-      ...(options.signal === undefined ? {} : { signal: options.signal }),
-    });
+    try {
+      await this.#extractRetroArch(archivePath, dir, options.signal);
+    } finally {
+      // Never reused — every install downloads afresh — so it is ~100 MB of
+      // nothing once it has been unpacked (or has failed to be).
+      await rm(archivePath, { force: true }).catch(() => undefined);
+    }
 
     const root = await this.installRoot();
     if (root === undefined) {
@@ -394,15 +415,81 @@ export class RetroArchInstaller {
   }
 
   /**
+   * Unpacks RetroArch into a **sibling staging folder** and moves it into `dir`
+   * only once `retroarch.exe` is there (M23). Extracting straight into `dir`
+   * meant a cancel or a full disk *after* `retroarch.exe` landed left an install
+   * that counted as present forever, missing whatever had not been written yet.
+   * Now `dir` gains a complete install or nothing; the staging folder is removed
+   * either way. Moved in under the archive's own wrapper name (`RetroArch-Win64`)
+   * — or a free variation of it — so nothing already in `dir` is touched.
+   */
+  async #extractRetroArch(
+    archivePath: string,
+    dir: string,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    // A sibling, so the final move is a same-volume rename, never a copy.
+    const staging = `${path.resolve(dir)}.extracting`;
+    await rm(staging, { recursive: true, force: true });
+    try {
+      await extractArchive(archivePath, staging, {
+        logger: this.#logger,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      signal?.throwIfAborted();
+      const exe = this.#findExe(staging);
+      if (exe === undefined) {
+        throw new Error('RetroArch was downloaded and extracted, but retroarch.exe was not found.');
+      }
+      const extracted = path.dirname(exe);
+      const wrapper =
+        path.resolve(extracted) === path.resolve(staging) ? undefined : path.basename(extracted);
+      await mkdir(dir, { recursive: true });
+      const name = retroarchPlacementName(wrapper, await readdir(dir));
+      await rename(extracted, path.join(dir, name));
+    } finally {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Runs `operation` after every earlier one under the same key has settled —
+   * the in-process lock M23 needs. Keys are the install (`retroarch`) and each
+   * core, so two tasks preparing the same core cannot share its download's
+   * `.partial` or its destination, while different cores still overlap freely.
+   */
+  #exclusive<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    const slot = key.toLowerCase();
+    const previous = this.#locks.get(slot) ?? Promise.resolve();
+    const run = previous.then(operation);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#locks.set(slot, tail);
+    void tail.then(() => {
+      if (this.#locks.get(slot) === tail) {
+        this.#locks.delete(slot);
+      }
+    });
+    return run;
+  }
+
+  /**
    * Ensures one core is present, downloading and inflating its `.zip` if absent
    * (§11.3). An existing `.dll` is **never** overwritten unless the caller
    * explicitly asked to replace it (§21.4): writing into someone else's install
    * is a different kind of act from writing into one the app owns, and a working
    * core is not the app's to swap out.
    */
-  async ensureCore(
+  ensureCore(core: string, options: EnsureCoreOptions = {}): Promise<{ path: string; installed: boolean }> {
+    // Per core (M23): the download `.partial` and the `.dll` are per core.
+    return this.#exclusive(`core:${core}`, () => this.#ensureCore(core, options));
+  }
+
+  async #ensureCore(
     core: string,
-    options: EnsureCoreOptions = {},
+    options: EnsureCoreOptions,
   ): Promise<{ path: string; installed: boolean }> {
     const { root } = await this.ensureRetroArch(options);
     // §22.4: the install's own `libretro_directory`, not an assumed `<root>/cores`
@@ -433,7 +520,11 @@ export class RetroArchInstaller {
     });
 
     options.onProgress?.({ message: `Installing ${core}…` });
-    await extractZip(archivePath, coresDir);
+    try {
+      await extractZip(archivePath, coresDir, options.signal === undefined ? {} : { signal: options.signal });
+    } finally {
+      await rm(archivePath, { force: true }).catch(() => undefined);
+    }
     if (!existsSync(dll)) {
       throw new Error(`Downloaded ${core}, but ${coreDllName(core)} was not in the archive.`);
     }
@@ -447,7 +538,12 @@ export class RetroArchInstaller {
    * app's own staging folder and stays there until (and unless) the elevated
    * batch move succeeds, so a declined UAC prompt costs no bandwidth.
    */
-  async stageCore(core: string, options: EnsureOptions = {}): Promise<StagedCore | undefined> {
+  stageCore(core: string, options: EnsureOptions = {}): Promise<StagedCore | undefined> {
+    // Same key as `ensureCore`: both download through the same cached `.zip`.
+    return this.#exclusive(`core:${core}`, () => this.#stageCore(core, options));
+  }
+
+  async #stageCore(core: string, options: EnsureOptions): Promise<StagedCore | undefined> {
     const stagingDir = path.join(this.#stagingDir(), core);
     const dll = path.join(stagingDir, coreDllName(core));
     if (!existsSync(dll)) {
@@ -466,7 +562,11 @@ export class RetroArchInstaller {
           }),
         logger: this.#logger,
       });
-      await extractZip(archivePath, stagingDir);
+      try {
+        await extractZip(archivePath, stagingDir, options.signal === undefined ? {} : { signal: options.signal });
+      } finally {
+        await rm(archivePath, { force: true }).catch(() => undefined);
+      }
       if (!existsSync(dll)) {
         throw new Error(`Downloaded ${core}, but ${coreDllName(core)} was not in the archive.`);
       }
@@ -492,26 +592,30 @@ export class RetroArchInstaller {
     }
   }
 
-  /** Where downloads are cached before extraction. */
+  /**
+   * Where downloads wait to be extracted. Each archive is deleted once it has
+   * been (review 2026-12): nothing reads one twice, and they used to pile up.
+   */
   #cacheDir(): string {
     return path.join(this.#userDataPath, 'retroarch-cache');
   }
 
   /**
-   * Finds `retroarch.exe` at the base folder or one level below it — the buildbot
-   * `.7z` unpacks into a wrapper folder (`RetroArch-Win64/`), whose exact name is
-   * discovered by a shallow scan rather than assumed, so a rename on the buildbot
-   * would not silently break the install.
+   * Finds `retroarch.exe` (or the external install's own name, M27) at the base
+   * folder or one level below it — the buildbot `.7z` unpacks into a wrapper
+   * folder (`RetroArch-Win64/`), whose exact name is discovered by a shallow
+   * scan rather than assumed, so a rename on the buildbot would not silently
+   * break the install.
    */
-  #findExe(baseDir: string): string | undefined {
-    const direct = path.join(baseDir, RETROARCH_EXE_NAME);
+  #findExe(baseDir: string, exeName: string = RETROARCH_EXE_NAME): string | undefined {
+    const direct = path.join(baseDir, exeName);
     if (existsSync(direct)) {
       return direct;
     }
     try {
       for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
         if (entry.isDirectory()) {
-          const nested = path.join(baseDir, entry.name, RETROARCH_EXE_NAME);
+          const nested = path.join(baseDir, entry.name, exeName);
           if (existsSync(nested)) {
             return nested;
           }

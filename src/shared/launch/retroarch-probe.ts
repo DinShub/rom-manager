@@ -1,4 +1,5 @@
 import { compareVersions } from '../app/update';
+import { isBatchScript } from './launch-plan';
 import { DEFAULT_RETROARCH_VERSION, RETROARCH_EXE_NAME } from './retroarch';
 
 /**
@@ -33,8 +34,13 @@ export interface RetroArchFacts {
   readonly version?: string;
 }
 
-/** §21.2's table. `ok` and `unnamed` proceed; the other two do not. */
-export type RetroArchVerdictCode = 'ok' | 'unnamed' | 'no-cores-folder' | 'not-found';
+/**
+ * §21.2's table. `ok` and `unnamed` proceed; the others do not. `unnamed` is
+ * stored with its file name (`LaunchSettings.retroarchExe`, M27), so a renamed
+ * build launches by the name the user picked. `script` is a `.bat`/`.cmd`,
+ * which can never be spawned without a shell (M22).
+ */
+export type RetroArchVerdictCode = 'ok' | 'unnamed' | 'no-cores-folder' | 'not-found' | 'script';
 
 /** An orthogonal advisory — true of an accepted install, never a refusal. */
 export interface RetroArchNote {
@@ -86,6 +92,18 @@ export function verifyRetroArch(facts: RetroArchFacts): RetroArchVerdict {
     };
   }
 
+  if (isBatchScript(facts.fileName)) {
+    return {
+      code: 'script',
+      accepted: false,
+      installDir,
+      reason:
+        'That is a batch file, not RetroArch. Batch files cannot be launched directly — pick retroarch.exe itself.',
+      notes,
+      canInstallCores: false,
+    };
+  }
+
   if (!facts.hasCoresFolder) {
     return {
       code: 'no-cores-folder',
@@ -121,7 +139,7 @@ export function verifyRetroArch(facts: RetroArchFacts): RetroArchVerdict {
       notes: [
         {
           kind: 'renamed',
-          message: `That executable is not called ${RETROARCH_EXE_NAME}. If it is a renamed or forked RetroArch, carry on — the app only writes into its cores folder.`,
+          message: `That executable is not called ${RETROARCH_EXE_NAME}. If it is a renamed or forked RetroArch, carry on — the app will launch it by this name and only writes into its cores folder.`,
         },
         ...notes,
       ],

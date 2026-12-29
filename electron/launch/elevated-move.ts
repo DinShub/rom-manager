@@ -53,14 +53,16 @@ export async function moveCoresElevated(
   try {
     result = await (options.run ?? ((script) => runPowerShell(script, options.timeoutMs)))(launcher);
   } catch (cause) {
+    // PowerShell itself could not be run — no prompt was ever shown, so this
+    // is never a decline.
     const detail = String(cause);
     options.logger?.warn('Elevated core install could not start', { cause: detail });
-    return isUacDeclined(detail)
-      ? { status: 'declined' }
-      : { status: 'failed', moved: options.countMoved?.() ?? 0, detail };
+    return { status: 'failed', moved: options.countMoved?.() ?? 0, detail };
   }
 
-  if (isUacDeclined(result.stderr)) {
+  // By exit code, which the launcher sets from Windows' error number — the
+  // message text is localised and was only ever matched in English.
+  if (isUacDeclined(result.code)) {
     options.logger?.info('The elevated core install was declined at the UAC prompt');
     return { status: 'declined' };
   }

@@ -273,7 +273,7 @@ export class RetroArchSetup {
       return;
     }
     this.busy.set(true);
-    const stored = await this.#launch.useExternalRetroArch(probe.installDir);
+    const stored = await this.#launch.useExternalRetroArch(probe.installDir, probe.exePath);
     this.busy.set(false);
     if (!stored) {
       return;

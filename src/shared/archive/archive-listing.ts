@@ -88,6 +88,39 @@ export function parseSevenZipListing(stdout: string): ArchiveListing {
   return { entries, encrypted: anyEncrypted };
 }
 
+/**
+ * True when 7-Zip's stderr says the archive needs a password it was not given.
+ * With the empty `-p` the args always pass (`seven-zip-args.ts`), a
+ * header-encrypted `.7z` or `.rar` fails with *"Cannot open encrypted archive.
+ * Wrong password?"*, and an archive whose data alone is encrypted fails
+ * extraction with *"Data Error in encrypted file. Wrong password?"* — both
+ * verified against the bundled 7-Zip 26.02. The console build is not localised,
+ * so its English text is a stable signal.
+ */
+export function isSevenZipPasswordError(stderr: string): boolean {
+  return /wrong password|encrypted archive|encrypted file/i.test(stderr);
+}
+
+/**
+ * What one `7z l -slt -p` run means (task 14.1, review 2026-12 M24): a clean
+ * exit is parsed; a password failure is the **encrypted** listing — the archive
+ * is reported as locked, never half-imported — rather than an error; anything
+ * else is `undefined`, for the caller to raise as a failure to read.
+ */
+export function interpretSevenZipList(
+  code: number | null,
+  stdout: string,
+  stderr: string,
+): ArchiveListing | undefined {
+  if (code === 0) {
+    return parseSevenZipListing(stdout);
+  }
+  if (isSevenZipPasswordError(stderr) || isSevenZipPasswordError(stdout)) {
+    return { entries: [], encrypted: true };
+  }
+  return undefined;
+}
+
 function toEntry(fields: Record<string, string>): ArchiveEntry | undefined {
   const rawPath = fields['Path'];
   if (rawPath === undefined || rawPath.trim() === '') {

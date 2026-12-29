@@ -46,6 +46,26 @@ export const RETROARCH_CORES_DIRNAME = 'cores';
 /** The app's override-config file, passed with `--appendconfig` (§11.4, task 13.5). */
 export const OVERRIDE_CONFIG_NAME = 'rommanager.cfg';
 
+/**
+ * The folder name a freshly unpacked RetroArch is moved into its install folder
+ * under (M23): the archive's own wrapper (`RetroArch-Win64`), or `RetroArch`
+ * when it had none. If that name is taken — a broken earlier attempt, something
+ * of the user's — the first free `name (2)`, `name (3)`…, compared without case
+ * as Windows does, so nothing already there is merged into or overwritten.
+ */
+export function retroarchPlacementName(
+  wrapper: string | undefined,
+  existing: readonly string[],
+): string {
+  const base = wrapper === undefined || wrapper.trim() === '' ? 'RetroArch' : wrapper;
+  const taken = new Set(existing.map((name) => name.toLowerCase()));
+  let candidate = base;
+  for (let n = 2; taken.has(candidate.toLowerCase()); n++) {
+    candidate = `${base} (${n})`;
+  }
+  return candidate;
+}
+
 /** `mgba` → `mgba_libretro.dll` — the file a core download inflates to (§11.3). */
 export function coreDllName(core: string): string {
   return `${core}_libretro.dll`;

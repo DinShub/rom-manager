@@ -180,8 +180,13 @@ export class LaunchService {
   }
 
   /** Stores a verified install as the user's own (§21.2) — the confirm step. */
-  async useExternalRetroArch(installDir: string): Promise<boolean> {
-    return this.configure({ retroarchDir: installDir, retroarchSource: 'external' });
+  async useExternalRetroArch(installDir: string, exePath?: string): Promise<boolean> {
+    return this.configure({
+      retroarchDir: installDir,
+      retroarchSource: 'external',
+      // A renamed exe is remembered (M27); `retroarch.exe` itself is the default.
+      ...(exePath === undefined ? {} : { retroarchExe: exePath }),
+    });
   }
 
   /** Joins the install's cores to the library's systems (§21.3). */

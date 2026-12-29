@@ -34,9 +34,20 @@ export class ZipWriter {
   readonly #out: Writable;
   readonly #entries: CentralEntry[] = [];
   #offset = 0;
+  /** The output's first error, recorded whenever it happened (M25). */
+  #failure: Error | undefined;
 
   constructor(out: Writable) {
     this.#out = out;
+    // Permanent, and attached before the first write. A card pulled or a disk
+    // filling *between* two awaited writes emits `error` with nobody listening
+    // — an uncaught exception in the main process — and the `drain` the next
+    // write waits for never comes, so the task hangs past any Cancel. Recording
+    // it here turns both into the next write rejecting (review 2026-12, M25).
+    // The caller still sees it: `finished(out)` reports a stream's error too.
+    out.on('error', (cause: Error) => {
+      this.#failure ??= cause;
+    });
   }
 
   get entryCount(): number {
@@ -123,8 +134,12 @@ export class ZipWriter {
     return { entries: this.#entries.length, bytes: this.#offset };
   }
 
-  /** Writes bytes to the output, honouring backpressure and tracking the offset. */
+  /**
+   * Writes bytes to the output, honouring backpressure and tracking the offset.
+   * Rejects — never waits — once the output has errored or been destroyed.
+   */
   async #push(data: Uint8Array): Promise<void> {
+    this.#throwIfBroken();
     this.#offset += data.length;
     const buffer = Buffer.isBuffer(data)
       ? data
@@ -133,8 +148,9 @@ export class ZipWriter {
       return;
     }
     // The output stream is not part of the `pipeline`, so a failure here (a full
-    // disk mid-export) would never fire `drain`; race it against `error` so the
-    // write rejects and the caller can clean up rather than hang forever.
+    // disk mid-export) would never fire `drain`; race it against `error` and
+    // `close` so the write rejects and the caller can clean up rather than hang
+    // forever.
     await new Promise<void>((resolve, reject) => {
       const onDrain = (): void => {
         cleanup();
@@ -144,12 +160,36 @@ export class ZipWriter {
         cleanup();
         reject(cause);
       };
+      const onClose = (): void => {
+        cleanup();
+        reject(this.#failure ?? closedEarly());
+      };
       const cleanup = (): void => {
         this.#out.off('drain', onDrain);
         this.#out.off('error', onError);
+        this.#out.off('close', onClose);
       };
       this.#out.once('drain', onDrain);
       this.#out.once('error', onError);
+      this.#out.once('close', onClose);
+      // The error may already have fired — before this write, or synchronously
+      // inside it — and an event that has fired will not fire again.
+      if (this.#failure !== undefined || this.#out.destroyed) {
+        onClose();
+      }
     });
   }
+
+  #throwIfBroken(): void {
+    if (this.#failure !== undefined) {
+      throw this.#failure;
+    }
+    if (this.#out.destroyed || this.#out.writableEnded) {
+      throw closedEarly();
+    }
+  }
+}
+
+function closedEarly(): Error {
+  return new Error('The zip output closed before the archive was finished.');
 }

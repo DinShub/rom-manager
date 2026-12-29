@@ -1,10 +1,12 @@
 import {
   PLAY_SESSION_MIN_MS,
+  corruptPlayHistoryName,
   describeHistory,
   emptyPlayHistory,
   formatDuration,
   isoWeekOf,
   normalisePlayHistory,
+  playHistoryRecovery,
   pruneHistory,
   recordSession,
   sessionsFor,
@@ -151,6 +153,30 @@ describe('session history (§22.8, task 25.4)', () => {
       const line = describeHistory([session(), session({ basename: 'Other', romPath: 'x' })]);
       expect(line).toContain('2 sessions');
       expect(line).toContain('2 games');
+    });
+  });
+
+  describe('a file that could not be loaded is never overwritten blind (review 2026-12)', () => {
+    it('starts empty only when there is no file yet', () => {
+      expect(playHistoryRecovery({ code: 'ENOENT' })).toBe('start-empty');
+    });
+
+    it('refuses to write over a file it merely failed to read', () => {
+      // A locked, permission-denied or briefly busy file may be perfectly good.
+      for (const code of ['EBUSY', 'EPERM', 'EACCES', 'EISDIR', 'EMFILE']) {
+        expect(playHistoryRecovery({ code }), code).toBe('refuse');
+      }
+      expect(playHistoryRecovery({})).toBe('refuse');
+    });
+
+    it('sets a file that is not JSON aside before starting a new one', () => {
+      expect(playHistoryRecovery({ unparsable: true })).toBe('set-aside');
+    });
+
+    it('names the set-aside copy by time, without characters Windows refuses', () => {
+      const name = corruptPlayHistoryName('play-history.json', new Date('2026-12-03T20:30:05.123Z'));
+      expect(name).toBe('play-history.json.corrupt-2026-12-03T20-30-05-123Z');
+      expect(name).not.toMatch(/[:<>"|?*]/);
     });
   });
 });
