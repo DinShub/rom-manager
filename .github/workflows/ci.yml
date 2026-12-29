@@ -1,6 +1,7 @@
 name: CI
 
-# Runs on every push and pull request. Before this existed the only automated gate
+# Runs on every pull request, and on what lands on main (a push to a branch with a
+# pull request ran it twice). Before this existed the only automated gate
 # was the release job, so `format:check` and the smoke suites could fail for months
 # without anyone noticing (review 2026-12 found `format:check` failing on 272 files).
 #
@@ -11,7 +12,7 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
 
 permissions:

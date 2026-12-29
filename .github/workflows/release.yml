@@ -101,12 +101,18 @@ jobs:
             fi
             # A published (non-draft) release for this tag must never be overwritten:
             # installed copies may already have downloaded it.
-            if IS_DRAFT=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if IS_DRAFT=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>release-view.err); then
               if [ "$IS_DRAFT" != "true" ]; then
                 echo "::error::Release $TAG is already published; refusing to replace its assets."
                 exit 1
               fi
+            elif ! grep -qi "not found" release-view.err; then
+              # Only "no such release" means none: a failed lookup proves nothing.
+              cat release-view.err
+              echo "::error::Could not check whether release $TAG is already published."
+              exit 1
             fi
+            rm -f release-view.err
             VERSION="${TAG#v}"
           else
             VERSION="0.0.0-dev.$RUN_NUMBER"
