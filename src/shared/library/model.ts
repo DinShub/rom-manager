@@ -218,6 +218,9 @@ export interface LibraryRoot {
 export const LIBRARY_ROMS_DIRECTORY = 'Roms';
 export const LIBRARY_DATA_DIRECTORY = 'Data';
 export const LIBRARY_GAMELISTS_DIRECTORY = 'gamelists';
+/** Where ES-DE itself keeps media and gamelists, relative to the root (POSIX). */
+export const ESDE_MEDIA_DIRECTORY = 'ES-DE/downloaded_media';
+export const ESDE_GAMELISTS_DIRECTORY = 'ES-DE/gamelists';
 export const GAMELIST_FILE_NAME = 'gamelist.xml';
 /** The default BIOS collection folder — a top-level sibling of the ES-DE tree (§10.2). */
 export const LIBRARY_BIOS_DIRECTORY = 'BIOS';

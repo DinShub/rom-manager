@@ -455,8 +455,8 @@ export class DetailsPane {
     this.#confirm({
       header: replacing ? `Replace ${label}?` : `Add ${label}?`,
       message: replacing
-        ? `Copy “${fileNameOf(sourcePath)}” to Data/${destination}, replacing the current ${label}. The existing file is overwritten.`
-        : `Copy “${fileNameOf(sourcePath)}” to Data/${destination}.`,
+        ? `Copy “${fileNameOf(sourcePath)}” to ${destination} in the media folder, replacing the current ${label}. The existing file is overwritten.`
+        : `Copy “${fileNameOf(sourcePath)}” to ${destination} in the media folder.`,
       acceptLabel: replacing ? 'Replace' : 'Add',
       successMessage: replacing ? `Replaced ${label}` : `Added ${label}`,
       accept: () => {

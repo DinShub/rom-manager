@@ -301,6 +301,9 @@ so anything it writes stays directly consumable by ES-DE:
     └── …
 ```
 
+- A folder or card written by the **ES-DE export** opens as a library too: when `Data/` and
+  `gamelists/` are absent or empty and there is an `ES-DE/` folder, the app reads and writes
+  `ES-DE/downloaded_media/` and `ES-DE/gamelists/` instead.
 - Only **`Roms/`** is required to open a library. `Data/`, `gamelists/`, and `BIOS/` are
   created as needed.
 - A game's **ROM, its media, and its gamelist entry are joined by filename-without-

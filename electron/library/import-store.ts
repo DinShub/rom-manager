@@ -18,7 +18,7 @@ import type {
   ImportPlan,
   ImportSource,
 } from '../../src/shared/library/import-plan';
-import { libraryLayout, systemLayout } from '../../src/shared/library/layout';
+import { resolveLibraryLayout, systemLayout } from '../../src/shared/library/layout';
 import type { GamelistLocation, LibraryLayout } from '../../src/shared/library/layout';
 import type { IndexPatch, IndexedGame } from '../../src/shared/library/library-index';
 import type { SystemEntry } from '../../src/shared/library/model';
@@ -136,7 +136,7 @@ export class ImportStore {
       throw fail('not-found', `${rootPath} has no library index; rescan before importing.`);
     }
 
-    const layout = libraryLayout(this.#fs, rootPath);
+    const layout = await resolveLibraryLayout(this.#fs, rootPath);
     const location = (await this.#settings.read()).gamelistLocation;
     const sources = await this.#resolveSources(request.paths, options.signal);
     const sourceByPath = new Map(sources.map((source) => [pathKey(source.path), source]));

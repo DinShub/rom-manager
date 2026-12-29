@@ -2,6 +2,7 @@ import { identifyInventory } from '../bios/bios-inventory';
 import { collectionKey } from './collections';
 import { gameKey } from './library-index';
 import type { GameRef, IndexedGame, LibraryIndex } from './library-index';
+import { ESDE_GAMELISTS_DIRECTORY, ESDE_MEDIA_DIRECTORY } from './model';
 import { MEDIA_TYPES } from './media';
 import type { MediaType } from './media';
 import {
@@ -184,8 +185,8 @@ export const EXPORT_ROMS_DIRECTORY = 'Roms';
  * `gamelists/` (§2) — nothing on a device looks for those names, so frontends
  * that read an ES-DE folder (ES-DE, Cocoon) would find the ROMs but no artwork.
  */
-export const EXPORT_DATA_DIRECTORY = 'ES-DE/downloaded_media';
-export const EXPORT_GAMELISTS_DIRECTORY = 'ES-DE/gamelists';
+export const EXPORT_DATA_DIRECTORY = ESDE_MEDIA_DIRECTORY;
+export const EXPORT_GAMELISTS_DIRECTORY = ESDE_GAMELISTS_DIRECTORY;
 export const EXPORT_BIOS_DIRECTORY = 'BIOS';
 const GAMELIST_FILE_NAME = 'gamelist.xml';
 

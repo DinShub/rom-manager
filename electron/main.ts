@@ -12,7 +12,7 @@ import { PORTABLE_DATA_DIRNAME, resolveUserDataDir } from '../src/shared/app/por
 import type { ResolvedUserData } from '../src/shared/app/portable';
 import { toIpcError } from '../src/shared/ipc/errors';
 import type { LibraryDiff } from '../src/shared/library/diff';
-import { biosDirectoryFor } from '../src/shared/library/layout';
+import { biosDirectoryFor, resolveLibraryLayout } from '../src/shared/library/layout';
 import { samePath } from '../src/shared/library/paths';
 import { broadcast, flushPendingErrors, notifyError, registerIpcHandlers } from './ipc';
 import { BiosStore } from './bios/bios-store';
@@ -197,7 +197,7 @@ async function startWatching(rootPath: string, settings: SettingsStore): Promise
   if (!current.watchLibrary) {
     return;
   }
-  watcher = watchLibrary(rootPath, {
+  watcher = watchLibrary(await resolveLibraryLayout(nodeLibraryFs, rootPath), {
     logger,
     onChange: (systems) => broadcast('library:changed', { rootPath, systems }),
     // Watch the BIOS folder too (§10.5): a file dropped in shows in the coverage
