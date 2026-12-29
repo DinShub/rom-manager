@@ -287,6 +287,10 @@ async function main(): Promise<void> {
   check('a folder pauses', view.folders[0]?.paused === true);
   view = (await act({ kind: 'pause-folder', folderId, paused: false })).overview;
   check('and resumes', view.folders[0]?.paused === false);
+  view = (await act({ kind: 'pause-device', deviceId: handheld.id, paused: true })).overview;
+  check('a device pauses', view.devices[0]?.paused === true);
+  view = (await act({ kind: 'pause-device', deviceId: handheld.id, paused: false })).overview;
+  check('and resumes', view.devices[0]?.paused === false);
   check('a rescan is accepted', (await act({ kind: 'rescan-folder', folderId })).ok);
 
   // An encrypted share has a password only Syncthing's config holds.
@@ -329,6 +333,12 @@ async function main(): Promise<void> {
     'a device is removed, and forgotten by the app',
     view.devices.length === 0 && current.sync.deviceIds.length === 0,
   );
+  check(
+    'the removed device asks again',
+    await until(async () => pushes.at(-1)?.pendingDevices[0]?.id === handheld.id),
+  );
+  view = (await act({ kind: 'dismiss-device', deviceId: handheld.id })).overview;
+  check('and can be put off', view.pendingDevices.length === 0);
   view = (await act({ kind: 'remove-folder', folderId })).overview;
   check(
     'a folder is removed and its files are not',
