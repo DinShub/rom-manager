@@ -10,7 +10,7 @@ import type { TargetDir, TargetListing } from '../../src/shared/library/target-s
  *
  * Lists just the card's export-relevant folders — the candidate locations each
  * format uses (`targetScanRoots`, so it never drifts from the resolver: ES-DE's
- * `Roms`/`Data`/`ES-DE/downloaded_media`/`ES-DE/gamelists`/`Games/BIOS`, muOS's
+ * `Roms`/`ES-DE/downloaded_media`/`ES-DE/gamelists`/`Games/BIOS`, muOS's
  * `ROMS`/`MUOS`) and everything under them — capturing exact-case names, never
  * bytes and never the whole card. Every *decision* (which folder is which system,
  * what is already present) is the pure `target-scan.ts`; this only reads directory

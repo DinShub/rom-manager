@@ -137,7 +137,7 @@ async function main(): Promise<void> {
     'ROM laid under Roms/gba',
     await exists(path.join(card, 'Roms/gba/Golden Sun (USA, Europe).gba')),
   );
-  const cardList1 = await readFile(path.join(card, 'gamelists/gba/gamelist.xml'), 'utf8');
+  const cardList1 = await readFile(path.join(card, 'ES-DE/gamelists/gba/gamelist.xml'), 'utf8');
   check(
     'card gamelist has both games',
     cardList1.includes('<name>Golden Sun</name>') &&
@@ -146,7 +146,7 @@ async function main(): Promise<void> {
 
   // ── The card's folders are differently cased than ours; add a game to source ─
   await rename(path.join(card, 'Roms/gba'), path.join(card, 'Roms/GBA'));
-  await rename(path.join(card, 'gamelists/gba'), path.join(card, 'gamelists/GBA'));
+  await rename(path.join(card, 'ES-DE/gamelists/gba'), path.join(card, 'ES-DE/gamelists/GBA'));
   await write('Roms/gba/Metroid Fusion (USA).gba', 'ROM-MF');
   await write('gamelists/gba/gamelist.xml', GAMELIST_2);
 
@@ -168,7 +168,7 @@ async function main(): Promise<void> {
     romFolders.length === 1 && romFolders[0] === 'GBA',
   );
 
-  const merged = await readFile(path.join(card, 'gamelists/GBA/gamelist.xml'), 'utf8');
+  const merged = await readFile(path.join(card, 'ES-DE/gamelists/GBA/gamelist.xml'), 'utf8');
   check(
     'merged gamelist kept the card’s earlier games',
     merged.includes('<name>Golden Sun</name>') && merged.includes('<name>Advance Wars</name>'),

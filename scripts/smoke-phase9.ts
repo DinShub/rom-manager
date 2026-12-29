@@ -218,19 +218,26 @@ async function main(): Promise<void> {
       'ROM-GOLDEN-SUN',
   );
   check(
-    'cover copied under Data/<system>/<type>',
-    (await readFile(path.join(folder, 'Data/gba/covers/Golden Sun (USA, Europe).png'), 'utf8')) ===
-      'COVER-GOLDEN-SUN',
+    'cover copied under ES-DE/downloaded_media/<system>/<type>',
+    (await readFile(
+      path.join(folder, 'ES-DE/downloaded_media/gba/covers/Golden Sun (USA, Europe).png'),
+      'utf8',
+    )) === 'COVER-GOLDEN-SUN',
   );
   check(
     'video copied',
-    await exists(path.join(folder, 'Data/gba/videos/Golden Sun (USA, Europe).mp4')),
+    await exists(
+      path.join(folder, 'ES-DE/downloaded_media/gba/videos/Golden Sun (USA, Europe).mp4'),
+    ),
   );
   check(
     'a second system came along',
     await exists(path.join(folder, 'Roms/gbc/Pokemon - Crystal (USA).gbc')),
   );
-  const exportedGamelist = await readFile(path.join(folder, 'gamelists/gba/gamelist.xml'), 'utf8');
+  const exportedGamelist = await readFile(
+    path.join(folder, 'ES-DE/gamelists/gba/gamelist.xml'),
+    'utf8',
+  );
   check(
     'filtered gamelist keeps the exported games',
     exportedGamelist.includes('Golden Sun') && exportedGamelist.includes('Advance Wars'),
@@ -251,7 +258,7 @@ async function main(): Promise<void> {
   check('summary counts the gamelists written', first.documentsWritten === 2);
   check(
     'no orphan cover was exported',
-    !(await exists(path.join(folder, 'Data/gba/covers/Deleted Game (USA).png'))),
+    !(await exists(path.join(folder, 'ES-DE/downloaded_media/gba/covers/Deleted Game (USA).png'))),
   );
 
   // ── Skip-existing by default (task 9.6) ───────────────────────────────────
@@ -310,7 +317,7 @@ async function main(): Promise<void> {
     );
     check('archived ROM CRC matches the central directory', crc32(bytes) === romEntry.crc);
   }
-  const zipGamelist = entries.find((entry) => entry.name === 'gamelists/gba/gamelist.xml');
+  const zipGamelist = entries.find((entry) => entry.name === 'ES-DE/gamelists/gba/gamelist.xml');
   check('archive carries the filtered gamelist', zipGamelist !== undefined);
   if (zipGamelist !== undefined) {
     const text = extractEntry(buffer, zipGamelist).toString('utf8');
@@ -354,7 +361,7 @@ async function main(): Promise<void> {
     check(
       'OS-extracted cover matches the source',
       (await readFile(
-        path.join(extractDir, 'Data/gba/covers/Golden Sun (USA, Europe).png'),
+        path.join(extractDir, 'ES-DE/downloaded_media/gba/covers/Golden Sun (USA, Europe).png'),
         'utf8',
       )) === 'COVER-GOLDEN-SUN',
     );
@@ -401,7 +408,10 @@ async function main(): Promise<void> {
     'an unchosen game is not',
     !(await exists(path.join(pickFolder, 'Roms/gba/Advance Wars (USA).gba'))),
   );
-  const pickGamelist = await readFile(path.join(pickFolder, 'gamelists/gba/gamelist.xml'), 'utf8');
+  const pickGamelist = await readFile(
+    path.join(pickFolder, 'ES-DE/gamelists/gba/gamelist.xml'),
+    'utf8',
+  );
   check(
     'the filtered gamelist has only the chosen game',
     pickGamelist.includes('Golden Sun') && !pickGamelist.includes('Advance Wars'),

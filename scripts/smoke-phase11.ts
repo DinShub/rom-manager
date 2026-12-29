@@ -234,15 +234,15 @@ async function main(): Promise<void> {
   check('export wrote ROM/media files', first.filesWritten > 0, `${first.filesWritten}`);
   check('export wrote a gamelist per system that had one', first.documentsWritten > 0, `${first.documentsWritten}`);
 
-  // The ES-DE tree shape: Roms/, Data/, gamelists/ under the target.
+  // The ES-DE tree shape: Roms/ plus ES-DE/{downloaded_media,gamelists} under the target.
   check('export laid a Roms/ tree', await exists(path.join(folder, 'Roms')));
-  check('export laid a Data/ tree', await exists(path.join(folder, 'Data')));
-  check('export laid a gamelists/ tree', await exists(path.join(folder, 'gamelists')));
+  check('export laid an ES-DE/downloaded_media tree', await exists(path.join(folder, 'ES-DE/downloaded_media')));
+  check('export laid an ES-DE/gamelists tree', await exists(path.join(folder, 'ES-DE/gamelists')));
 
   // Every exported gamelist must parse and its games be a subset of the source's.
   let gamelistsFaithful = true;
   for (const sys of index.systems) {
-    const exported = path.join(folder, 'gamelists', sys.key, 'gamelist.xml');
+    const exported = path.join(folder, 'ES-DE/gamelists', sys.key, 'gamelist.xml');
     if (!(await exists(exported))) continue;
     const text = await readFile(exported, 'utf8');
     const parsed = parseGamelist(text);
