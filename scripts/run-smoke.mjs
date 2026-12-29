@@ -49,11 +49,14 @@ console.log(
 );
 
 const failed = [];
+let skippedCount = 0;
 for (const name of chosen) {
   process.stdout.write(`${name.padEnd(24)} `);
   try {
-    execFileSync(process.execPath, [path.join(here, name)], { stdio: 'pipe' });
-    console.log('PASS');
+    const output = execFileSync(process.execPath, [path.join(here, name)], { stdio: 'pipe' });
+    const skipped = String(output).startsWith('SKIP: ');
+    skippedCount += skipped ? 1 : 0;
+    console.log(skipped ? 'SKIP' : 'PASS');
   } catch (cause) {
     console.log('FAIL');
     failed.push({ name, output: `${cause.stdout ?? ''}${cause.stderr ?? ''}` });
@@ -73,7 +76,10 @@ if (failed.length > 0) {
   process.exit(1);
 }
 
-console.log(`\nAll ${chosen.length} suites passed.`);
+console.log(
+  `\n${chosen.length - skippedCount} suites passed` +
+    `${skippedCount === 0 ? '' : `, ${skippedCount} skipped`}.`,
+);
 
 /** `smoke-phase8` before `smoke-phase11`, and the sprint suites last. */
 function byPhaseThenName(a, b) {

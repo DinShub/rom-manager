@@ -81,8 +81,13 @@ function fmtBytes(n: number): string {
 
 async function main(): Promise<void> {
   if (!(await exists(ROOT))) {
-    console.error(`Reference library not found at ${ROOT}. Set ROM_LIBRARY_ROOT to override.`);
-    process.exitCode = 1;
+    // Only a path someone asked for is an error; a machine without the reference
+    // files (CI) skips, like the suites that find no Syncthing or RetroArch.
+    const asked = process.env['ROM_LIBRARY_ROOT'] !== undefined;
+    console.log(
+      `${asked ? '' : 'SKIP: '}Reference library not found at ${ROOT}. Set ROM_LIBRARY_ROOT to override.`,
+    );
+    process.exitCode = asked ? 1 : 0;
     return;
   }
   console.log(`Reference library: ${ROOT}\n`);
@@ -112,12 +117,13 @@ async function main(): Promise<void> {
     `  scan ${scanMs.toFixed(0)} ms \u00b7 ${index.systems.length} systems \u00b7 ` +
       `${index.gameCount} games \u00b7 index ${fmtBytes(indexBytes)} loads in ${loadMs.toFixed(0)} ms`,
   );
-  console.log(
-    `  systems: ${index.systems.map((s) => `${s.key}(${s.gameCount})`).join(', ')}`,
-  );
+  console.log(`  systems: ${index.systems.map((s) => `${s.key}(${s.gameCount})`).join(', ')}`);
   check('scan found systems with ROMs', index.systems.length > 0, `${index.systems.length}`);
   check('scan found games', index.gameCount > 0, `${index.gameCount}`);
-  check('index round-trips through its store unchanged', reloaded !== undefined && reloaded.gameCount === index.gameCount);
+  check(
+    'index round-trips through its store unchanged',
+    reloaded !== undefined && reloaded.gameCount === index.gameCount,
+  );
   if (scan.warnings.length > 0) {
     console.log(
       `  warnings (${scan.warnings.length}): ${scan.warnings.map((w) => `${w.code}/${w.system}`).join(', ')}`,
@@ -146,7 +152,9 @@ async function main(): Promise<void> {
     if (rewritten === original) {
       exact++;
     } else {
-      console.error(`    \u2717 differs: ${path.relative(ROOT, file)} (${original.length} vs ${rewritten.length} chars)`);
+      console.error(
+        `    \u2717 differs: ${path.relative(ROOT, file)} (${original.length} vs ${rewritten.length} chars)`,
+      );
     }
   }
   console.log(`  ${files.length} gamelists, ${totalEntries} entries total`);
@@ -170,8 +178,11 @@ async function main(): Promise<void> {
   );
   check(
     'an unchanged rescan produces an empty diff',
-    sum.gamesAdded === 0 && sum.gamesRemoved === 0 && sum.gamesUpdated === 0 &&
-      sum.systemsAdded === 0 && sum.systemsRemoved === 0,
+    sum.gamesAdded === 0 &&
+      sum.gamesRemoved === 0 &&
+      sum.gamesUpdated === 0 &&
+      sum.systemsAdded === 0 &&
+      sum.systemsRemoved === 0,
   );
 
   // ── 4. Media resolution across all 11 types (§2.2) ─────────────────────────
@@ -232,11 +243,18 @@ async function main(): Promise<void> {
       `${fmtBytes(first.bytesWritten)}`,
   );
   check('export wrote ROM/media files', first.filesWritten > 0, `${first.filesWritten}`);
-  check('export wrote a gamelist per system that had one', first.documentsWritten > 0, `${first.documentsWritten}`);
+  check(
+    'export wrote a gamelist per system that had one',
+    first.documentsWritten > 0,
+    `${first.documentsWritten}`,
+  );
 
   // The ES-DE tree shape: Roms/ plus ES-DE/{downloaded_media,gamelists} under the target.
   check('export laid a Roms/ tree', await exists(path.join(folder, 'Roms')));
-  check('export laid an ES-DE/downloaded_media tree', await exists(path.join(folder, 'ES-DE/downloaded_media')));
+  check(
+    'export laid an ES-DE/downloaded_media tree',
+    await exists(path.join(folder, 'ES-DE/downloaded_media')),
+  );
   check('export laid an ES-DE/gamelists tree', await exists(path.join(folder, 'ES-DE/gamelists')));
 
   // Every exported gamelist must parse and its games be a subset of the source's.

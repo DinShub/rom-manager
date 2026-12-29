@@ -1,4 +1,11 @@
-import { QuitGate, quitConfirmation, settleWithin, waitUntil } from './shutdown';
+import { FORCE_STOP_WAIT_MS, GRACEFUL_STOP_TIMEOUT_MS } from '../launch/game-stop';
+import {
+  EMULATOR_CLOSE_TIMEOUT_MS,
+  QuitGate,
+  quitConfirmation,
+  settleWithin,
+  waitUntil,
+} from './shutdown';
 
 /**
  * Closing the window used to kill emulators and cancel tasks with no question
@@ -112,6 +119,12 @@ describe('shutting down while work is running (H9)', () => {
         }, 1_000),
       ).toBe('failed');
       expect(await settleWithin(() => Promise.reject(new Error('boom')), 1_000)).toBe('failed');
+    });
+
+    it('leaves an emulator time for the polite close and the forced one', () => {
+      expect(EMULATOR_CLOSE_TIMEOUT_MS).toBeGreaterThan(
+        GRACEFUL_STOP_TIMEOUT_MS + FORCE_STOP_WAIT_MS,
+      );
     });
 
     it('stops waiting at the ceiling', async () => {

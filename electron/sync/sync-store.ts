@@ -228,7 +228,7 @@ export class SyncStore {
   async connect(): Promise<{ presence: SyncthingPresence; client?: SyncthingClient }> {
     const presence = await this.probe();
     return presence.status === 'ready'
-      ? { presence, client: this.#clientFor(presence.baseUrl, await this.#apiKey()) }
+      ? { presence, client: await this.#clientFor(presence.baseUrl) }
       : { presence };
   }
 
