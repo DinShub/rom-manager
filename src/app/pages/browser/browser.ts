@@ -31,6 +31,7 @@ import { PaneResizer } from './pane-resizer/pane-resizer';
 import { ScrapeBatch } from './scrape-batch/scrape-batch';
 import { SettingsDialog } from './settings-dialog/settings-dialog';
 import { SystemList } from './system-list/system-list';
+import { SyncthingTab } from './syncthing/syncthing-tab';
 import { UpdateBanner } from './update-banner/update-banner';
 
 /**
@@ -64,6 +65,7 @@ import { UpdateBanner } from './update-banner/update-banner';
     PaneResizer,
     ScrapeBatch,
     SettingsDialog,
+    SyncthingTab,
     SystemList,
     UpdateBanner,
   ],
@@ -81,6 +83,12 @@ export default class Browser {
   readonly store = inject(LibraryStore);
   readonly #scraper = inject(ScraperService);
   readonly #preferences = inject(ViewPreferencesService);
+
+  /**
+   * Which tab is showing. The library is hidden rather than removed behind the
+   * other one, so coming back finds the same scroll position and selection.
+   */
+  readonly tab = signal<'library' | 'syncthing'>('library');
 
   readonly grid = viewChild<GameGrid>(GameGrid);
   readonly systemList = viewChild<SystemList>(SystemList);

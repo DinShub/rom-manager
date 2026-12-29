@@ -14,8 +14,14 @@
  * - no `POST /rest/db/override` — on a `sendreceive` folder that **discards the
  *   other device's changes**, which is precisely the data loss this whole
  *   section exists to prevent;
- * - no `/rest/system/restart` or `/shutdown`, and no folder deletion — §23.1's
- *   *read it, cooperate with it, never manage it*.
+ * - no `/rest/system/restart` or `/shutdown` — the daemon's lifetime is not this
+ *   app's to decide.
+ *
+ * The Syncthing tab (tier 4) does edit the daemon's configuration, because
+ * managing devices and folders without opening Syncthing's own page is what it is
+ * for. It stays inside the same line: every write names one device or one folder,
+ * and only ever follows a click. Removing either changes Syncthing's
+ * configuration and leaves the files on disk alone.
  *
  * A test asserts every request this module can build is in the table, so the
  * refusals stay refusals as the file grows.
@@ -41,9 +47,19 @@ export const SYNCTHING_ENDPOINTS = [
   { method: 'POST', path: '/rest/config/devices', tier: 3 },
   { method: 'GET', path: '/rest/cluster/pending/devices', tier: 3 },
   { method: 'GET', path: '/rest/config/restart-required', tier: 3 },
+  { method: 'PATCH', path: '/rest/config/devices', tier: 4 },
+  { method: 'DELETE', path: '/rest/config/devices', tier: 4 },
+  { method: 'PATCH', path: '/rest/config/options', tier: 4 },
+  { method: 'DELETE', path: '/rest/config/folders', tier: 4 },
+  { method: 'DELETE', path: '/rest/cluster/pending/devices', tier: 4 },
+  { method: 'GET', path: '/rest/cluster/pending/folders', tier: 4 },
+  { method: 'DELETE', path: '/rest/cluster/pending/folders', tier: 4 },
+  { method: 'GET', path: '/rest/folder/errors', tier: 4 },
+  { method: 'GET', path: '/rest/stats/device', tier: 4 },
+  { method: 'GET', path: '/rest/system/discovery', tier: 4 },
 ] as const;
 
-export type SyncthingMethod = 'GET' | 'POST' | 'PATCH';
+export type SyncthingMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export interface SyncthingRequest {
   readonly method: SyncthingMethod;
@@ -155,7 +171,13 @@ export function scanRequest(folder: string, subpath?: string): SyncthingRequest 
 export function eventsRequest(
   since: number,
   timeoutSeconds = 60,
-  events: readonly string[] = ['FolderSummary', 'StateChanged', 'ItemFinished', 'DeviceConnected', 'DeviceDisconnected'],
+  events: readonly string[] = [
+    'FolderSummary',
+    'StateChanged',
+    'ItemFinished',
+    'DeviceConnected',
+    'DeviceDisconnected',
+  ],
 ): SyncthingRequest {
   return {
     method: 'GET',
@@ -275,6 +297,123 @@ export function pendingDevicesRequest(): SyncthingRequest {
 
 export function restartRequiredRequest(): SyncthingRequest {
   return { method: 'GET', path: '/rest/config/restart-required', needsKey: true };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Tier 4 — the Syncthing tab                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** The folder types the tab can create, in Syncthing's own words. */
+export type NewFolderType = 'sendreceive' | 'sendonly' | 'receiveonly' | 'receiveencrypted';
+
+export interface NewFolderInput {
+  readonly id: string;
+  readonly label: string;
+  readonly path: string;
+  readonly type: NewFolderType;
+  /** Simple versioning, ten copies — what the saves folder uses too (§23.4). */
+  readonly keepOldCopies: boolean;
+  readonly deviceIds: readonly string[];
+}
+
+/** Everything left out here takes the default the user set in Syncthing. */
+export function newFolderRequest(input: NewFolderInput): SyncthingRequest {
+  return {
+    method: 'POST',
+    path: '/rest/config/folders',
+    body: {
+      id: input.id,
+      label: input.label,
+      path: input.path,
+      type: input.type,
+      devices: input.deviceIds.map((deviceID) => ({ deviceID })),
+      ...(input.keepOldCopies
+        ? { versioning: { type: 'simple', params: { keep: '10' }, cleanupIntervalS: 3600 } }
+        : {}),
+    },
+    needsKey: true,
+  };
+}
+
+/** Only the fields named in `change` move; Syncthing keeps the rest. */
+export function patchDeviceRequest(
+  deviceId: string,
+  change: Readonly<Record<string, unknown>>,
+): SyncthingRequest {
+  return { method: 'PATCH', path: configItem('devices', deviceId), body: change, needsKey: true };
+}
+
+export function patchFolderRequest(
+  folderId: string,
+  change: Readonly<Record<string, unknown>>,
+): SyncthingRequest {
+  return { method: 'PATCH', path: configItem('folders', folderId), body: change, needsKey: true };
+}
+
+/** Settings for this PC as a whole. The web page's own address and login are not among them. */
+export function patchOptionsRequest(change: Readonly<Record<string, unknown>>): SyncthingRequest {
+  return { method: 'PATCH', path: '/rest/config/options', body: change, needsKey: true };
+}
+
+export function removeDeviceRequest(deviceId: string): SyncthingRequest {
+  return { method: 'DELETE', path: configItem('devices', deviceId), needsKey: true };
+}
+
+export function removeFolderRequest(folderId: string): SyncthingRequest {
+  return { method: 'DELETE', path: configItem('folders', folderId), needsKey: true };
+}
+
+/** Folders another device has offered and this one has not accepted. */
+export function pendingFoldersRequest(): SyncthingRequest {
+  return { method: 'GET', path: '/rest/cluster/pending/folders', needsKey: true };
+}
+
+/** Forgets the request. Syncthing asks again the next time the device connects. */
+export function dismissDeviceRequest(device: string): SyncthingRequest {
+  return {
+    method: 'DELETE',
+    path: '/rest/cluster/pending/devices',
+    query: { device },
+    needsKey: true,
+  };
+}
+
+export function dismissFolderRequest(folder: string, device: string): SyncthingRequest {
+  return {
+    method: 'DELETE',
+    path: '/rest/cluster/pending/folders',
+    query: { folder, device },
+    needsKey: true,
+  };
+}
+
+export function folderErrorsRequest(folder: string): SyncthingRequest {
+  return {
+    method: 'GET',
+    path: '/rest/folder/errors',
+    query: { folder, page: '1', perpage: '20' },
+    needsKey: true,
+  };
+}
+
+export function deviceStatsRequest(): SyncthingRequest {
+  return { method: 'GET', path: '/rest/stats/device', needsKey: true };
+}
+
+/** Devices seen on the network — so one can be picked rather than typed. */
+export function discoveryRequest(): SyncthingRequest {
+  return { method: 'GET', path: '/rest/system/discovery', needsKey: true };
+}
+
+/**
+ * One item's path. A blank id would name the whole collection, which for a
+ * DELETE is not a mistake to leave to the other end to catch.
+ */
+function configItem(collection: 'devices' | 'folders', id: string): string {
+  if (id.trim() === '') {
+    throw new Error(`A ${collection} request needs an id.`);
+  }
+  return `/rest/config/${collection}/${encodeURIComponent(id)}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -415,7 +554,9 @@ export function parseConnections(value: unknown): Record<string, boolean> {
 export function parseIgnores(value: unknown): string[] {
   const raw = asRecord(value);
   const lines = raw['ignore'];
-  return Array.isArray(lines) ? lines.filter((line): line is string => typeof line === 'string') : [];
+  return Array.isArray(lines)
+    ? lines.filter((line): line is string => typeof line === 'string')
+    : [];
 }
 
 /** `GET /rest/cluster/pending/devices` — id → the name it announced itself as. */

@@ -1,0 +1,296 @@
+:host {
+  display: block;
+  overflow-y: auto;
+}
+
+.st {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.25rem;
+  font-size: 0.85rem;
+
+  p {
+    margin: 0;
+  }
+}
+
+.st__top {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.st__line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.st__spacer {
+  flex: 1 1 auto;
+}
+
+.st__presence {
+  line-height: 1.5;
+}
+
+.st__dot {
+  flex-shrink: 0;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+
+.st__dot--ok {
+  background: var(--color-green-500, #22c55e);
+}
+
+.st__muted {
+  color: var(--muted-foreground);
+  line-height: 1.5;
+}
+
+.st__id,
+.st__mono {
+  overflow: hidden;
+  min-width: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st__id--full {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+}
+
+.st__request {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid color-mix(in oklab, var(--primary) 35%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--primary) 7%, transparent);
+
+  ng-icon {
+    flex-shrink: 0;
+  }
+}
+
+.st__request-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.st__columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.st__column {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.st__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+
+  h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+}
+
+.st__card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.st__summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+  }
+
+  ng-icon {
+    flex-shrink: 0;
+  }
+}
+
+.st__name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st__state {
+  color: var(--muted-foreground);
+  text-align: right;
+
+  &[data-tone='ok'] {
+    color: var(--color-green-500, #22c55e);
+  }
+
+  &[data-tone='busy'] {
+    color: var(--color-sky-400, #38bdf8);
+  }
+
+  &[data-tone='problem'] {
+    color: var(--color-yellow-500, #eab308);
+  }
+}
+
+.st__detail {
+  overflow: hidden;
+  padding-left: 1.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin-top: 0.5rem;
+  padding: 0.7rem 0 0.2rem 1.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.st__problem {
+  margin: 0;
+  color: var(--color-yellow-500, #eab308);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.st__checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+
+  legend {
+    padding: 0 0 0.35rem;
+    font-weight: 500;
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+  }
+}
+
+.st__checks--stacked {
+  flex-direction: column;
+}
+
+.st__check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+
+.st__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  /* The dialog shrinks to its content, which left the ID field too short to read. */
+  width: min(35rem, calc(100vw - 5rem));
+  max-width: 100%;
+  font-size: 0.85rem;
+}
+
+.st__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.st__nearby {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--muted);
+  }
+}
+
+.st__pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+  align-items: end;
+}
+
+.st__field .st__muted {
+  font-weight: 400;
+}
+
+.st__select {
+  height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--input);
+  /* The input component's own fill and square corners, so the two line up. */
+  background: color-mix(in oklab, var(--input) 30%, var(--card));
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-family: inherit;
+  font-weight: 400;
+}
+
+.st__ignores {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.75rem;
+}

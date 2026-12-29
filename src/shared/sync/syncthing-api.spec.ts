@@ -8,10 +8,16 @@ import {
   dbNeedRequest,
   dbStatusRequest,
   deviceIdRequest,
+  deviceStatsRequest,
+  discoveryRequest,
+  dismissDeviceRequest,
+  dismissFolderRequest,
   eventsRequest,
+  folderErrorsRequest,
   healthRequest,
   ignoresRequest,
   isAllowedRequest,
+  newFolderRequest,
   parseConnections,
   parseEvents,
   parseFolderCompletion,
@@ -20,7 +26,13 @@ import {
   parseNeededFiles,
   parsePendingDevices,
   parseSystemStatus,
+  patchDeviceRequest,
+  patchFolderRequest,
+  patchOptionsRequest,
   pendingDevicesRequest,
+  pendingFoldersRequest,
+  removeDeviceRequest,
+  removeFolderRequest,
   restartRequiredRequest,
   savesFolderBody,
   scanRequest,
@@ -33,7 +45,7 @@ import {
 describe("Syncthing's REST API (§23.10, task 27.4)", () => {
   it('builds nothing outside the endpoint table', () => {
     // The table's most important content is what is absent: no PUT /rest/config,
-    // no db/override, no restart, no folder deletion (§23.1, §23.10).
+    // no db/override, no restart (§23.1, §23.10).
     const every = [
       healthRequest(),
       versionRequest(),
@@ -53,6 +65,25 @@ describe("Syncthing's REST API (§23.10, task 27.4)", () => {
       addDeviceRequest('d', 'n'),
       pendingDevicesRequest(),
       restartRequiredRequest(),
+      newFolderRequest({
+        id: 'f',
+        label: 'l',
+        path: 'p',
+        type: 'sendreceive',
+        keepOldCopies: true,
+        deviceIds: ['d'],
+      }),
+      patchDeviceRequest('d', { paused: true }),
+      removeDeviceRequest('d'),
+      patchFolderRequest('f', { paused: true }),
+      patchOptionsRequest({ relaysEnabled: false }),
+      removeFolderRequest('f'),
+      pendingFoldersRequest(),
+      dismissDeviceRequest('d'),
+      dismissFolderRequest('f', 'd'),
+      folderErrorsRequest('f'),
+      deviceStatsRequest(),
+      discoveryRequest(),
     ];
     for (const request of every) {
       expect(isAllowedRequest(request)).toBe(true);
@@ -64,16 +95,22 @@ describe("Syncthing's REST API (§23.10, task 27.4)", () => {
       false,
     );
     expect(isAllowedRequest({ method: 'POST', path: '/rest/config', needsKey: true })).toBe(false);
-    expect(
-      isAllowedRequest({ method: 'POST', path: '/rest/system/restart', needsKey: true }),
-    ).toBe(false);
-    // `PUT` and `DELETE` are not even methods `SyncthingMethod` can express, so
-    // the table could not list one — the compiler rejects the assertion. What it
-    // must also never list is the paths.
+    expect(isAllowedRequest({ method: 'POST', path: '/rest/system/restart', needsKey: true })).toBe(
+      false,
+    );
+    // `PUT` is not even a method `SyncthingMethod` can express, so the table could
+    // not list one — the compiler rejects the assertion. What it must also never
+    // list is the paths.
     const paths: readonly string[] = SYNCTHING_ENDPOINTS.map((endpoint) => endpoint.path);
     expect(paths).not.toContain('/rest/db/override');
     expect(paths).not.toContain('/rest/system/restart');
     expect(paths).not.toContain('/rest/system/shutdown');
+  });
+
+  it('will not build a removal that names nothing', () => {
+    // `DELETE /rest/config/folders/` addresses the collection, not an item.
+    expect(() => removeFolderRequest(' ')).toThrow();
+    expect(() => removeDeviceRequest('')).toThrow();
   });
 
   it('asks health without a key, so the two questions stay separate', () => {
@@ -188,9 +225,9 @@ describe('parsing what Syncthing answers', () => {
   });
 
   it('reads which peers are connected right now', () => {
-    expect(parseConnections({ connections: { AAA: { connected: true }, BBB: { connected: false } } })).toEqual(
-      { AAA: true, BBB: false },
-    );
+    expect(
+      parseConnections({ connections: { AAA: { connected: true }, BBB: { connected: false } } }),
+    ).toEqual({ AAA: true, BBB: false });
   });
 
   it('reads stored ignore patterns and pending devices', () => {

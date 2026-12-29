@@ -31,6 +31,7 @@ import {
   updateLaunchSettings,
 } from '../src/shared/settings/settings';
 import type { SettingsPatch } from '../src/shared/settings/settings';
+import { parseSyncthingAction } from '../src/shared/sync/syncthing-overview';
 import type { TaskManager } from '../src/shared/tasks/task-manager';
 import type { BiosStore } from './bios/bios-store';
 import type { LaunchStore } from './launch/launch-store';
@@ -47,6 +48,7 @@ import type { ThumbnailCache } from './media/thumbnails';
 import type { Logger } from './logger';
 import type { ScrapeStore } from './scrape/scrape-store';
 import type { SyncStore } from './sync/sync-store';
+import type { SyncthingConsole } from './sync/syncthing-console';
 import type { SettingsStore } from './settings-store';
 import type { Updater } from './update/updater';
 
@@ -210,6 +212,8 @@ export interface IpcDependencies {
   readonly scrape: ScrapeStore;
   /** Save syncing (§23, task 27.4) — probe, folder, pairing, the scan kick. */
   readonly sync: SyncStore;
+  /** The Syncthing tab — every device and folder, not only the saves. */
+  readonly syncthing: SyncthingConsole;
   /** The auto-updater, real on an installed build and inert otherwise (§20.1). */
   readonly updater: Updater;
   readonly thumbnails: ThumbnailCache;
@@ -237,6 +241,7 @@ export function registerIpcHandlers({
   launch,
   scrape,
   sync,
+  syncthing,
   updater,
   thumbnails,
   userDataPath,
@@ -1055,6 +1060,34 @@ export function registerIpcHandlers({
     return { watching: false };
   });
 
+  handle(logger, 'syncthing:overview', () => syncthing.overview());
+
+  handle(logger, 'syncthing:act', (request) => {
+    const action = parseSyncthingAction(request);
+    if (action === undefined) {
+      throw invalidRequest('syncthing:act requires a complete action.');
+    }
+    return syncthing.act(action);
+  });
+
+  handle(logger, 'syncthing:ignores', async (request) => {
+    if (typeof request?.folderId !== 'string' || request.folderId.trim() === '') {
+      throw invalidRequest('syncthing:ignores requires a folder id.');
+    }
+    const lines = await syncthing.ignoreLines(request.folderId);
+    return lines === undefined ? {} : { lines };
+  });
+
+  handle(logger, 'syncthing:watch', () => {
+    syncthing.watch((overview) => broadcast('syncthing:changed', overview));
+    return { watching: true };
+  });
+
+  handle(logger, 'syncthing:unwatch', () => {
+    syncthing.unwatch();
+    return { watching: false };
+  });
+
   handle(logger, 'sync:choose-directory', async (request, event) => {
     const purpose = request !== null && typeof request === 'object' ? request.purpose : 'saves';
     const forCard = purpose === 'card';
@@ -1064,7 +1097,9 @@ export function registerIpcHandlers({
         ? 'Choose the muOS card'
         : purpose === 'states'
           ? 'Choose the folder for savestates'
-          : 'Choose the folder for save files',
+          : purpose === 'folder'
+            ? 'Choose the folder to sync'
+            : 'Choose the folder for save files',
       buttonLabel: 'Use this folder',
       properties: ['openDirectory', ...(forCard ? [] : (['createDirectory'] as const))],
     };

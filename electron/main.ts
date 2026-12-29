@@ -37,6 +37,7 @@ import { CredentialsStore } from './scrape/credentials-store';
 import { ScreenScraperClient } from './scrape/screenscraper-client';
 import { ScrapeStore } from './scrape/scrape-store';
 import { SyncStore } from './sync/sync-store';
+import { SyncthingConsole } from './sync/syncthing-console';
 import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
 import { createUpdater, resolveUpdateAvailability } from './update/updater';
@@ -356,6 +357,7 @@ function bootstrap(): void {
     userDataPath,
     installer: retroarchInstaller,
   });
+  const syncthing = new SyncthingConsole({ sync, settings, logger });
   // §23.6: the kick when a managed session ends. Handed to the launch store as a
   // callback rather than a dependency, so a launch never waits on Syncthing and
   // the two can be built in either order.
@@ -403,6 +405,7 @@ function bootstrap(): void {
     launch,
     scrape,
     sync,
+    syncthing,
     updater: appUpdater,
     thumbnails,
     userDataPath,
