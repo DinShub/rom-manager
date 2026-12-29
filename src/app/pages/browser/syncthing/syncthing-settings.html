@@ -1,0 +1,174 @@
+<hlm-dialog [state]="open() ? 'open' : 'closed'" (closed)="close()">
+  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[38rem] max-h-[85vh] overflow-y-auto">
+    <hlm-dialog-header>
+      <h2 hlmDialogTitle>{{ title() }}</h2>
+    </hlm-dialog-header>
+    @let kind = target().kind;
+    <form class="st__form" (ngSubmit)="save()">
+      <label class="st__field">
+        {{ kind === 'folder' ? 'Name' : 'Nickname' }}
+        <input hlmInput name="name" autocomplete="off" [(ngModel)]="draft.name" />
+        @if (kind === 'pc') {
+          <span class="st__muted">What {{ place() }} is called when another device adds it.</span>
+        } @else if (kind === 'device') {
+          <span class="st__muted">Shown on {{ place() }} only.</span>
+        }
+      </label>
+
+      @if (kind === 'folder') {
+        @if (draft.type !== 'receiveencrypted') {
+          <label class="st__field">
+            Direction
+            <select class="st__select" name="type" [(ngModel)]="draft.type">
+              <option value="sendreceive">Send and receive</option>
+              <option value="sendonly">Send only</option>
+              <option value="receiveonly">Receive only</option>
+            </select>
+          </label>
+        }
+        @if (draft.versioning === 'external') {
+          <p class="st__muted">
+            Old copies are handled by your own command. Change that on Syncthing’s own page.
+          </p>
+        } @else {
+          <div class="st__pair">
+            <label class="st__field">
+              Old copies of changed files
+              <select class="st__select" name="versioning" [(ngModel)]="draft.versioning">
+                <option value="none">Do not keep any</option>
+                <option value="simple">Keep the last few</option>
+                <option value="trashcan">Keep the last one</option>
+                <option value="staggered">Keep fewer as they age</option>
+              </select>
+            </label>
+            @if (draft.versioning === 'simple') {
+              <label class="st__field">
+                Copies to keep
+                <input hlmInput type="number" min="1" name="keep" [(ngModel)]="draft.keep" />
+              </label>
+            } @else if (draft.versioning !== 'none') {
+              <label class="st__field">
+                Days to keep, 0 for ever
+                <input hlmInput type="number" min="0" name="days" [(ngModel)]="draft.days" />
+              </label>
+            }
+          </div>
+        }
+        <div class="st__pair">
+          <label class="st__field">
+            Full rescan every, in minutes
+            <input
+              hlmInput
+              type="number"
+              min="0"
+              step="any"
+              name="rescan"
+              [(ngModel)]="draft.rescanMinutes"
+            />
+          </label>
+          <label class="st__field">
+            Download order
+            <select class="st__select" name="order" [(ngModel)]="draft.order">
+              @for (order of orders; track order[0]) {
+                <option [value]="order[0]">{{ order[1] }}</option>
+              }
+            </select>
+          </label>
+        </div>
+        <label class="st__check">
+          <input type="checkbox" name="watch" [(ngModel)]="draft.watchForChanges" />
+          Watch for changes between rescans
+        </label>
+        <label class="st__check">
+          <input type="checkbox" name="perms" [(ngModel)]="draft.ignorePermissions" />
+          Ignore file permissions
+        </label>
+        @if (storedIgnores() === null) {
+          <p class="st__muted">The ignore patterns could not be read, so they cannot be edited.</p>
+        } @else if (storedIgnores() !== undefined) {
+          <label class="st__field">
+            Ignore patterns, one per line
+            <textarea
+              hlmTextarea
+              class="st__ignores"
+              name="ignores"
+              rows="5"
+              spellcheck="false"
+              [(ngModel)]="ignores"
+            ></textarea>
+          </label>
+        }
+      } @else {
+        <label class="st__field">
+          {{ kind === 'pc' ? 'Listen on' : 'Addresses' }}
+          <input
+            hlmInput
+            class="st__mono"
+            name="addresses"
+            spellcheck="false"
+            [(ngModel)]="draft.addresses"
+          />
+          <span class="st__muted">
+            @if (kind === 'pc') {
+              “default” suits almost everyone. Separate several with commas.
+            } @else {
+              “dynamic” finds the device by itself. For a fixed address use
+              tcp://192.168.1.20:22000.
+            }
+          </span>
+        </label>
+        <div class="st__pair">
+          <label class="st__field">
+            Upload limit in KiB/s, 0 for none
+            <input hlmInput type="number" min="0" name="send" [(ngModel)]="draft.maxSendKbps" />
+          </label>
+          <label class="st__field">
+            Download limit in KiB/s, 0 for none
+            <input hlmInput type="number" min="0" name="recv" [(ngModel)]="draft.maxRecvKbps" />
+          </label>
+        </div>
+      }
+
+      @if (kind === 'device') {
+        <label class="st__field">
+          Compress
+          <select class="st__select" name="compression" [(ngModel)]="draft.compression">
+            @for (option of compressions; track option[0]) {
+              <option [value]="option[0]">{{ option[1] }}</option>
+            }
+          </select>
+        </label>
+        <label class="st__check">
+          <input type="checkbox" name="accept" [(ngModel)]="draft.autoAcceptFolders" />
+          Accept every folder it shares, without asking
+        </label>
+        <label class="st__check">
+          <input type="checkbox" name="introducer" [(ngModel)]="draft.introducer" />
+          Also add the devices it knows (introducer)
+        </label>
+      } @else if (kind === 'pc') {
+        <label class="st__check">
+          <input type="checkbox" name="local" [(ngModel)]="draft.localDiscovery" />
+          Find devices on this network
+        </label>
+        <label class="st__check">
+          <input type="checkbox" name="global" [(ngModel)]="draft.globalDiscovery" />
+          Find devices over the internet
+        </label>
+        <label class="st__check">
+          <input type="checkbox" name="relays" [(ngModel)]="draft.relays" />
+          Use relay servers when a direct connection fails
+        </label>
+        <label class="st__check">
+          <input type="checkbox" name="nat" [(ngModel)]="draft.natTraversal" />
+          Open a port on the router automatically
+        </label>
+      }
+
+      <hlm-dialog-footer>
+        <button hlmBtn type="button" variant="ghost" (click)="close()">Cancel</button>
+        <button hlmBtn type="submit" [disabled]="syncthing.busy()">Save</button>
+      </hlm-dialog-footer>
+    </form>
+  </hlm-dialog-content>
+</hlm-dialog>

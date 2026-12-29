@@ -200,6 +200,17 @@ export class SyncStore {
     };
   }
 
+  /**
+   * The daemon and a client for it, for the Syncthing tab — which asks different
+   * questions of the same daemon and must not find it, or its key, another way.
+   */
+  async connect(): Promise<{ presence: SyncthingPresence; client?: SyncthingClient }> {
+    const presence = await this.probe();
+    return presence.status === 'ready'
+      ? { presence, client: this.#clientFor(presence.baseUrl, await this.#apiKey()) }
+      : { presence };
+  }
+
   /** The whole panel in one call — probe, folder, transfer, peers, migration. */
   async status(rootPath: string): Promise<SyncStatus> {
     const settings = await this.#deps.settings.read();

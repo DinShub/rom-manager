@@ -174,6 +174,18 @@ resolves where each kind of file already lives, shows a `181 of 512 games are ne
 confirmation, and writes **only the difference** into the card's own folders — no blind
 re-copy, no clobbering. Works for both ES-DE and muOS layouts.
 
+### Syncthing without its web page
+The **Syncthing** tab shows every device and folder your Syncthing has, live: who is connected, what
+is up to date, and which files would not sync and why. Add a device or a folder, answer requests
+from other devices, choose who gets what, give devices nicknames, pause, rescan or remove. Each
+device, each folder and this PC has its own settings. It works with the Syncthing you already run
+and with any device on the other end, and removing a folder there never deletes its files.
+
+**Manage another machine** adds a second Syncthing to the same tab, such as a Raspberry Pi that holds
+the saves for everything else. It needs that machine's address and API key, and its Syncthing has to
+accept connections from the network (set a user and password first, then listen on `0.0.0.0:8384`).
+The key is stored encrypted, sent only over HTTPS, and only to the machine it was added for.
+
 ### Saves that follow you between PC and handheld
 Managed launches write save files and savestates in **muOS's exact layout**, so
 [Syncthing](https://syncthing.net/) can keep them identical to your handheld's over WiFi — beat a
@@ -376,6 +388,8 @@ folder the PC would not use — the silent one — plus saves with no game in yo
 conflict copies. That check is the most useful thing on the panel; it costs nothing to look.
 
 ### 1. Install Syncthing on the PC
+
+Everything below that says *the PC's UI* can also be done in the app's **Syncthing** tab.
 
 Download it from [syncthing.net/downloads](https://syncthing.net/downloads/). On Windows most
 people use **[SyncTrayzor](https://github.com/canton7/SyncTrayzor/releases)**, which runs it in

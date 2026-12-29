@@ -13,7 +13,9 @@
 .browser__bar {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  /* A narrow window drops the actions to a second line rather than clipping them. */
+  flex-wrap: wrap;
+  gap: 0.4rem 0.85rem;
   flex: 0 0 auto;
   padding: 0.5rem 0.85rem;
   border-bottom: 1px solid var(--border);
@@ -50,6 +52,38 @@
   }
 }
 
+.browser__tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.15rem;
+}
+
+.browser__tab {
+  padding: 0.3rem 0.65rem;
+  border: none;
+  border-radius: 0.4rem;
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--foreground);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+.browser__tab--active {
+  background: var(--muted);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
 .browser__root {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -63,7 +97,7 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  min-width: 0;
+  flex-shrink: 0;
   margin-left: auto;
   color: var(--muted-foreground);
   font-size: 0.8rem;
@@ -76,7 +110,7 @@
 
 .browser__actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 
@@ -109,4 +143,14 @@
 
 .browser__pane--center {
   flex: 1 1 auto;
+}
+
+app-syncthing-tab {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Last, to win over the display each of these sets for itself. */
+.browser__hidden {
+  display: none;
 }

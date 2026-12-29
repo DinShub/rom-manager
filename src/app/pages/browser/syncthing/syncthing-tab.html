@@ -1,0 +1,585 @@
+<div class="st">
+  <nav class="st__line st__switch" aria-label="Whose Syncthing to show">
+    <button
+      hlmBtn
+      size="sm"
+      [variant]="syncthing.target() === undefined ? 'secondary' : 'ghost'"
+      [attr.aria-current]="syncthing.target() === undefined ? 'true' : null"
+      (click)="switchTo()"
+    >
+      <ng-icon name="lucideMonitorSmartphone" />This PC
+    </button>
+    @for (entry of syncthing.remotes(); track entry.id) {
+      <button
+        hlmBtn
+        size="sm"
+        [variant]="syncthing.target() === entry.id ? 'secondary' : 'ghost'"
+        [attr.aria-current]="syncthing.target() === entry.id ? 'true' : null"
+        (click)="switchTo(entry.id)"
+      >
+        <ng-icon name="lucideServer" />{{ entry.name }}
+      </button>
+    }
+    <button hlmBtn size="sm" variant="ghost" (click)="showAddRemote()">
+      <ng-icon name="lucidePlus" />Manage another machine
+    </button>
+  </nav>
+
+  <section class="st__top">
+    <div class="st__line">
+      <span class="st__dot" [class.st__dot--ok]="ready()"></span>
+      <span class="st__presence">{{ presenceLine() }}</span>
+      <span class="st__spacer"></span>
+      @if (ready()) {
+        <button hlmBtn size="sm" variant="ghost" (click)="openWebUi()">
+          <ng-icon name="lucideExternalLink" />Syncthing’s own page
+        </button>
+        <button hlmBtn size="sm" variant="outline" (click)="editPc()">
+          <ng-icon name="lucideSettings" />Settings
+        </button>
+      } @else if (syncthing.presence()?.status === 'not-installed') {
+        <button hlmBtn size="sm" variant="outline" (click)="openDownloads()">
+          <ng-icon name="lucideExternalLink" />Get Syncthing
+        </button>
+      }
+      @if (remote(); as entry) {
+        <button hlmBtn size="sm" variant="ghost" (click)="forgetRemote(entry.id, entry.name)">
+          <ng-icon name="lucideX" />Disconnect
+        </button>
+      }
+    </div>
+    @if (myId(); as id) {
+      <div class="st__line">
+        <span>{{ overview()?.pc?.name || remote()?.name || 'This PC' }}</span>
+        <span class="st__muted">ID</span>
+        <code class="st__id" [title]="id">{{ id }}</code>
+        <button hlmBtn size="sm" variant="ghost" (click)="copyMyId()">
+          <ng-icon name="lucideCopy" />Copy
+        </button>
+      </div>
+    }
+    @if (overview()?.restartNeeded) {
+      <p class="st__problem">
+        Some settings take effect only after Syncthing restarts. Close it and start it again.
+      </p>
+    }
+  </section>
+
+  @if (overview(); as view) {
+    @for (pending of view.pendingDevices; track pending.id) {
+      <div class="st__request">
+        <ng-icon name="lucideMonitorSmartphone" />
+        <span class="st__request-text">
+          <strong>{{ pending.name ?? shortId(pending.id) }}</strong> wants to connect to
+          {{ place() }}.
+          <span class="st__muted">ID starts with {{ shortId(pending.id) }}</span>
+        </span>
+        <button
+          hlmBtn
+          size="sm"
+          variant="ghost"
+          [disabled]="syncthing.busy()"
+          (click)="syncthing.act({ kind: 'dismiss-device', deviceId: pending.id })"
+        >
+          Not now
+        </button>
+        <button hlmBtn size="sm" (click)="showAddDevice(pending)">Add</button>
+      </div>
+    }
+    @for (offer of view.pendingFolders; track offer.id + offer.deviceId) {
+      <div class="st__request">
+        <ng-icon name="lucideFolderSync" />
+        <span class="st__request-text">
+          <strong>{{ offer.deviceName }}</strong> wants to share
+          <strong>{{ offer.label }}</strong> with {{ place() }}.
+          @if (offer.encryption === 'password') {
+            <span class="st__muted"
+              >It is encrypted. Accept it on Syncthing’s own page, which can ask for the
+              password.</span
+            >
+          }
+        </span>
+        <button
+          hlmBtn
+          size="sm"
+          variant="ghost"
+          [disabled]="syncthing.busy()"
+          (click)="
+            syncthing.act({ kind: 'dismiss-folder', folderId: offer.id, deviceId: offer.deviceId })
+          "
+        >
+          Not now
+        </button>
+        @if (offer.encryption !== 'password') {
+          <button hlmBtn size="sm" [disabled]="syncthing.busy()" (click)="acceptFolder(offer)">
+            Accept
+          </button>
+        }
+      </div>
+    }
+  }
+
+  @if (ready()) {
+    <div class="st__columns">
+      <section class="st__column">
+        <header class="st__heading">
+          <h2>Folders</h2>
+          <button hlmBtn size="sm" variant="outline" (click)="showAddFolder()">
+            <ng-icon name="lucidePlus" />Add folder
+          </button>
+        </header>
+        @for (folder of syncthing.folders(); track folder.id) {
+          @let state = describeFolder(folder);
+          @let key = 'folder:' + folder.id;
+          <article class="st__card">
+            <button
+              type="button"
+              class="st__summary"
+              [attr.aria-expanded]="expanded() === key"
+              (click)="toggle(key)"
+            >
+              <ng-icon [name]="expanded() === key ? 'lucideChevronDown' : 'lucideChevronRight'" />
+              <span class="st__name">{{ folder.label }}</span>
+              @if (folder.carriesSaves) {
+                <span hlmBadge variant="secondary">Game saves</span>
+              }
+              <span class="st__spacer"></span>
+              <span class="st__state" [attr.data-tone]="state.tone">{{ state.text }}</span>
+            </button>
+            <p class="st__detail" [title]="folder.path">{{ folder.path }}</p>
+            @if (sharedWith(folder); as names) {
+              <p class="st__detail">Shared with {{ names }}</p>
+            }
+            @if (expanded() === key) {
+              <div class="st__body">
+                <p class="st__muted">
+                  {{ describeFolderType(folder.type) }} · {{ folder.globalFiles }} files,
+                  {{ formatFileSize(folder.globalBytes) }} ·
+                  {{ folder.keepsOldCopies ? 'keeps old copies' : 'does not keep old copies' }}
+                </p>
+                @for (problem of folder.fileErrors; track problem.path) {
+                  <p class="st__problem">
+                    <code>{{ problem.path }}</code> {{ problem.error }}
+                  </p>
+                }
+                @if (syncthing.devices().length > 0) {
+                  <fieldset class="st__checks" [disabled]="syncthing.busy()">
+                    <legend>Share with</legend>
+                    @for (device of syncthing.devices(); track device.id) {
+                      <label>
+                        <input
+                          type="checkbox"
+                          [checked]="folder.deviceIds.includes(device.id)"
+                          (change)="
+                            share(folder.id, device.id, !folder.deviceIds.includes(device.id))
+                          "
+                        />
+                        {{ device.name }}
+                      </label>
+                    }
+                  </fieldset>
+                }
+                <div class="st__line">
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="outline"
+                    [disabled]="syncthing.busy() || folder.paused"
+                    (click)="syncthing.act({ kind: 'rescan-folder', folderId: folder.id })"
+                  >
+                    <ng-icon name="lucideRefreshCw" />Rescan
+                  </button>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="outline"
+                    [disabled]="syncthing.busy()"
+                    (click)="
+                      syncthing.act({
+                        kind: 'pause-folder',
+                        folderId: folder.id,
+                        paused: !folder.paused,
+                      })
+                    "
+                  >
+                    <ng-icon [name]="folder.paused ? 'lucidePlay' : 'lucidePause'" />
+                    {{ folder.paused ? 'Resume' : 'Pause' }}
+                  </button>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="outline"
+                    (click)="
+                      settingsFor.set({ kind: 'folder', id: folder.id, settings: folder.settings })
+                    "
+                  >
+                    <ng-icon name="lucideSettings" />Settings
+                  </button>
+                  <span class="st__spacer"></span>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="ghost"
+                    [disabled]="syncthing.busy()"
+                    (click)="removeFolder(folder)"
+                  >
+                    <ng-icon name="lucideTrash2" />Remove
+                  </button>
+                </div>
+              </div>
+            }
+          </article>
+        } @empty {
+          <p class="st__muted">Syncthing has no folders yet.</p>
+        }
+      </section>
+
+      <section class="st__column">
+        <header class="st__heading">
+          <h2>Devices</h2>
+          <button hlmBtn size="sm" variant="outline" (click)="showAddDevice()">
+            <ng-icon name="lucidePlus" />Add device
+          </button>
+        </header>
+        @for (device of syncthing.devices(); track device.id) {
+          @let state = describeDevice(device);
+          @let key = 'device:' + device.id;
+          <article class="st__card">
+            <button
+              type="button"
+              class="st__summary"
+              [attr.aria-expanded]="expanded() === key"
+              (click)="toggle(key)"
+            >
+              <ng-icon [name]="expanded() === key ? 'lucideChevronDown' : 'lucideChevronRight'" />
+              <span class="st__name">{{ device.name }}</span>
+              <span class="st__spacer"></span>
+              <span class="st__state" [attr.data-tone]="state.tone">{{ state.text }}</span>
+            </button>
+            @if (device.needBytes > 0) {
+              <p class="st__detail">{{ formatFileSize(device.needBytes) }} left to send</p>
+            }
+            @if (device.notAccepted.length > 0) {
+              <p class="st__detail">Has not accepted {{ device.notAccepted.join(', ') }} yet</p>
+            }
+            @if (expanded() === key) {
+              <div class="st__body">
+                <code class="st__id st__id--full">{{ device.id }}</code>
+                @if (device.address) {
+                  <p class="st__muted">Connected at {{ device.address }}</p>
+                }
+                @if (syncthing.folders().length > 0) {
+                  <fieldset class="st__checks" [disabled]="syncthing.busy()">
+                    <legend>Shared folders</legend>
+                    @for (folder of syncthing.folders(); track folder.id) {
+                      <label>
+                        <input
+                          type="checkbox"
+                          [checked]="folder.deviceIds.includes(device.id)"
+                          (change)="
+                            share(folder.id, device.id, !folder.deviceIds.includes(device.id))
+                          "
+                        />
+                        {{ folder.label }}
+                      </label>
+                    }
+                  </fieldset>
+                }
+                <div class="st__line">
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="outline"
+                    [disabled]="syncthing.busy()"
+                    (click)="
+                      syncthing.act({
+                        kind: 'pause-device',
+                        deviceId: device.id,
+                        paused: !device.paused,
+                      })
+                    "
+                  >
+                    <ng-icon [name]="device.paused ? 'lucidePlay' : 'lucidePause'" />
+                    {{ device.paused ? 'Resume' : 'Pause' }}
+                  </button>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="outline"
+                    (click)="
+                      settingsFor.set({ kind: 'device', id: device.id, settings: device.settings })
+                    "
+                  >
+                    <ng-icon name="lucideSettings" />Settings
+                  </button>
+                  <span class="st__spacer"></span>
+                  <button
+                    hlmBtn
+                    size="sm"
+                    variant="ghost"
+                    [disabled]="syncthing.busy()"
+                    (click)="removeDevice(device)"
+                  >
+                    <ng-icon name="lucideTrash2" />Remove
+                  </button>
+                </div>
+              </div>
+            }
+          </article>
+        } @empty {
+          <p class="st__muted">No other devices yet.</p>
+        }
+      </section>
+    </div>
+  }
+</div>
+
+<hlm-dialog
+  [state]="deviceDialog() ? 'open' : 'closed'"
+  (closed)="deviceDialog.set(false)"
+  closeOnOutsidePointerEvents
+>
+  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[38rem] max-h-[85vh] overflow-y-auto">
+    <hlm-dialog-header>
+      <h2 hlmDialogTitle>Add device</h2>
+    </hlm-dialog-header>
+    <form class="st__form" (ngSubmit)="addDevice()">
+      <label class="st__field">
+        Device ID
+        <input
+          hlmInput
+          class="st__mono"
+          name="id"
+          spellcheck="false"
+          autocomplete="off"
+          [(ngModel)]="newDeviceId"
+        />
+      </label>
+      @if (newDeviceProblem(); as problem) {
+        <p class="st__problem">{{ problem }}</p>
+      } @else if (newDeviceId().trim() === '') {
+        <p class="st__muted">
+          On the other device, open Syncthing and choose Show ID, or pick one found on your network.
+        </p>
+      }
+      @if (newDeviceId().trim() === '') {
+        @for (machine of syncthing.known(); track machine.id) {
+          <button
+            type="button"
+            class="st__nearby"
+            [title]="machine.id"
+            (click)="
+              newDeviceId.set(machine.id);
+              newDeviceName.set(machine.name === 'This PC' ? 'PC' : machine.name)
+            "
+          >
+            <ng-icon name="lucideServer" />{{ machine.name }}
+          </button>
+        }
+        @for (id of overview()?.nearbyIds ?? []; track id) {
+          <button type="button" class="st__nearby" [title]="id" (click)="newDeviceId.set(id)">
+            <ng-icon name="lucideMonitorSmartphone" />Nearby device, ID starts with
+            {{ shortId(id) }}
+          </button>
+        }
+      }
+      <label class="st__field">
+        Name
+        <input
+          hlmInput
+          name="name"
+          autocomplete="off"
+          placeholder="For example, Living room handheld"
+          [(ngModel)]="newDeviceName"
+        />
+      </label>
+      @if (syncthing.folders().length > 0) {
+        <fieldset class="st__checks">
+          <legend>Share these folders with it</legend>
+          @for (folder of syncthing.folders(); track folder.id) {
+            <label>
+              <input
+                type="checkbox"
+                [checked]="newDeviceFolders().includes(folder.id)"
+                (change)="newDeviceFolders.set(toggled(newDeviceFolders(), folder.id))"
+              />
+              {{ folder.label }}
+            </label>
+          }
+        </fieldset>
+      }
+      <hlm-dialog-footer>
+        <button hlmBtn type="button" variant="ghost" (click)="deviceDialog.set(false)">
+          Cancel
+        </button>
+        <button hlmBtn type="submit" [disabled]="syncthing.busy() || !canAddDevice()">
+          Add device
+        </button>
+      </hlm-dialog-footer>
+    </form>
+  </hlm-dialog-content>
+</hlm-dialog>
+
+<hlm-dialog
+  [state]="folderDialog() ? 'open' : 'closed'"
+  (closed)="folderDialog.set(false)"
+  closeOnOutsidePointerEvents
+>
+  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[38rem] max-h-[85vh] overflow-y-auto">
+    <hlm-dialog-header>
+      <h2 hlmDialogTitle>{{ offer() ? 'Accept folder' : 'Add folder' }}</h2>
+    </hlm-dialog-header>
+    <form class="st__form" (ngSubmit)="addFolder()">
+      <div class="st__field">
+        Folder on {{ place() }}
+        @if (remote()) {
+          <input
+            hlmInput
+            class="st__mono"
+            name="path"
+            aria-label="Folder path"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="~/Saves"
+            [(ngModel)]="newFolderPath"
+          />
+          <span class="st__muted">
+            Syncthing creates it if it is not there. Use an empty folder for saves that already
+            exist elsewhere.
+          </span>
+        } @else {
+          <div class="st__line">
+            <code class="st__id" [title]="newFolderPath()">{{
+              newFolderPath() || 'None chosen yet'
+            }}</code>
+            <button hlmBtn type="button" size="sm" variant="outline" (click)="chooseFolder()">
+              <ng-icon name="lucideFolderOpen" />Choose…
+            </button>
+          </div>
+        }
+      </div>
+      <label class="st__field">
+        Name
+        <input hlmInput name="label" autocomplete="off" [(ngModel)]="newFolderLabel" />
+      </label>
+      @if (newFolderType() === 'receiveencrypted') {
+        <p class="st__muted">
+          {{ offer()?.deviceName }} sends this folder encrypted.
+          {{ remote()?.name ?? 'This PC' }} will hold a copy it cannot read.
+        </p>
+      } @else {
+        <fieldset class="st__checks st__checks--stacked">
+          <legend>Direction</legend>
+          <label>
+            <input type="radio" name="type" value="sendreceive" [(ngModel)]="newFolderType" />
+            Send and receive. Changes on any device reach the others.
+          </label>
+          <label>
+            <input type="radio" name="type" value="sendonly" [(ngModel)]="newFolderType" />
+            Send only. {{ remote()?.name ?? 'This PC' }} ignores changes made elsewhere.
+          </label>
+          <label>
+            <input type="radio" name="type" value="receiveonly" [(ngModel)]="newFolderType" />
+            Receive only. Changes on {{ place() }} are not sent.
+          </label>
+        </fieldset>
+      }
+      @if (syncthing.devices().length > 0) {
+        <fieldset class="st__checks">
+          <legend>Share with</legend>
+          @for (device of syncthing.devices(); track device.id) {
+            <label>
+              <input
+                type="checkbox"
+                [checked]="newFolderDevices().includes(device.id)"
+                [disabled]="offer()?.deviceId === device.id"
+                (change)="newFolderDevices.set(toggled(newFolderDevices(), device.id))"
+              />
+              {{ device.name }}
+            </label>
+          }
+        </fieldset>
+      }
+      <label class="st__check">
+        <input type="checkbox" name="keep" [(ngModel)]="newFolderKeep" />
+        Keep the last 10 copies of files that other devices change or delete
+      </label>
+      <hlm-dialog-footer>
+        <button hlmBtn type="button" variant="ghost" (click)="folderDialog.set(false)">
+          Cancel
+        </button>
+        <button hlmBtn type="submit" [disabled]="syncthing.busy() || newFolderPath().trim() === ''">
+          {{ offer() ? 'Accept' : 'Add folder' }}
+        </button>
+      </hlm-dialog-footer>
+    </form>
+  </hlm-dialog-content>
+</hlm-dialog>
+
+<hlm-dialog
+  [state]="remoteDialog() ? 'open' : 'closed'"
+  (closed)="remoteDialog.set(false)"
+  closeOnOutsidePointerEvents
+>
+  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[38rem] max-h-[85vh] overflow-y-auto">
+    <hlm-dialog-header>
+      <h2 hlmDialogTitle>Manage another machine</h2>
+    </hlm-dialog-header>
+    <form class="st__form" (ngSubmit)="addRemote()">
+      <p class="st__muted">
+        For a machine that runs its own Syncthing, such as a Raspberry Pi. In its Syncthing, open
+        Actions, then Settings. On the GUI tab, set a user and password and change the listen
+        address to 0.0.0.0:8384. The API key is on the General tab.
+      </p>
+      <label class="st__field">
+        Address
+        <input
+          hlmInput
+          class="st__mono"
+          name="address"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="192.168.1.50"
+          [(ngModel)]="remoteAddress"
+        />
+      </label>
+      <label class="st__field">
+        API key
+        <input
+          hlmInput
+          class="st__mono"
+          type="password"
+          name="key"
+          autocomplete="off"
+          [(ngModel)]="remoteKey"
+        />
+        <span class="st__muted">Stored encrypted on this PC, and only sent to that machine.</span>
+      </label>
+      @if (remoteProblem(); as problem) {
+        <p class="st__problem">{{ problem }}</p>
+      }
+      <hlm-dialog-footer>
+        <button hlmBtn type="button" variant="ghost" (click)="remoteDialog.set(false)">
+          Cancel
+        </button>
+        <button
+          hlmBtn
+          type="submit"
+          [disabled]="
+            syncthing.busy() || remoteAddress().trim() === '' || remoteKey().trim() === ''
+          "
+        >
+          Connect
+        </button>
+      </hlm-dialog-footer>
+    </form>
+  </hlm-dialog-content>
+</hlm-dialog>
+
+@if (settingsFor(); as target) {
+  <app-syncthing-settings
+    [target]="target"
+    [place]="place()"
+    (closed)="settingsFor.set(undefined)"
+  />
+}

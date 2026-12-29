@@ -15,12 +15,42 @@
          the welcome screen, with no library open. -->
     <app-update-banner (open)="about.show()" />
 
+    <nav class="browser__tabs" aria-label="Sections">
+      <button
+        type="button"
+        class="browser__tab"
+        [class.browser__tab--active]="tab() === 'library'"
+        [attr.aria-current]="tab() === 'library' ? 'page' : null"
+        (click)="tab.set('library')"
+      >
+        Library
+      </button>
+      <button
+        type="button"
+        class="browser__tab"
+        [class.browser__tab--active]="tab() === 'syncthing'"
+        [attr.aria-current]="tab() === 'syncthing' ? 'page' : null"
+        (click)="tab.set('syncthing')"
+      >
+        Syncthing
+      </button>
+    </nav>
+
     @if (hasLibrary()) {
-      <span class="browser__root" [title]="library.currentRoot()">
+      <span
+        class="browser__root"
+        [class.browser__hidden]="tab() !== 'library'"
+        [title]="library.currentRoot()"
+      >
         {{ library.currentRoot() }}
       </span>
 
-      <div class="browser__status" role="status" aria-live="polite">
+      <div
+        class="browser__status"
+        [class.browser__hidden]="tab() !== 'library'"
+        role="status"
+        aria-live="polite"
+      >
         @if (showProgressBar()) {
           <span class="browser__scan-label">Scanning…</span>
         } @else if (showSpinner()) {
@@ -32,7 +62,7 @@
         }
       </div>
 
-      <div class="browser__actions">
+      <div class="browser__actions" [class.browser__hidden]="tab() !== 'library'">
         <app-global-tasks />
         <app-add-games />
         <app-scrape-batch />
@@ -68,11 +98,20 @@
     </hlm-progress>
   }
 
+  @if (tab() === 'syncthing') {
+    <app-syncthing-tab />
+  }
+
   @if (!hasLibrary()) {
     <!-- First-run / no-library state (tasks 5.16, 10.2). -->
-    <app-first-run />
+    <app-first-run [class.browser__hidden]="tab() !== 'library'" />
   } @else {
-    <div class="browser__panes" (dragover)="onPanesDragOver($event)" (drop)="onPanesDrop($event)">
+    <div
+      class="browser__panes"
+      [class.browser__hidden]="tab() !== 'library'"
+      (dragover)="onPanesDragOver($event)"
+      (drop)="onPanesDrop($event)"
+    >
       <section class="browser__pane" [style.width.px]="leftWidth()" [style.flex]="'0 0 auto'">
         <app-system-list (exitRight)="focusGrid()" (addToSystem)="openAddForSystem($event)" />
       </section>

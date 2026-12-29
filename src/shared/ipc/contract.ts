@@ -46,6 +46,12 @@ import type {
   SyncStatus,
   WriteIgnoresResult,
 } from '../sync/sync-ipc';
+import type {
+  SyncthingAction,
+  SyncthingActionResult,
+  SyncthingOverview,
+} from '../sync/syncthing-overview';
+import type { ConnectRemoteResult, SyncthingRemote } from '../sync/syncthing-remote';
 import type { SyncSettingsPatch } from '../sync/sync-settings';
 import type { MuosExportPayloadOptions, TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
@@ -503,7 +509,7 @@ export interface IpcContract {
    * the two in unrelated places (task 27.13).
    */
   'sync:choose-directory': {
-    request: { purpose: 'saves' | 'states' | 'card' };
+    request: { purpose: 'saves' | 'states' | 'card' | 'folder' };
     response: ChosenPath;
   };
   /**
@@ -515,6 +521,38 @@ export interface IpcContract {
   'sync:watch': { request: { rootPath: string }; response: { watching: boolean } };
   /** Stops the poll. Safe when nothing is watching. */
   'sync:unwatch': { request: void; response: { watching: boolean } };
+  /**
+   * The Syncthing tab: every device and folder the daemon has, not only the ones
+   * carrying saves. Needs no library root, because none of it is about a library.
+   *
+   * `target` is another machine's device ID, from `syncthing:remotes`; without
+   * one it is this PC. Every call names it, so a change cannot land on whichever
+   * machine happens to be on screen by then.
+   */
+  'syncthing:overview': { request: { target?: string }; response: SyncthingOverview };
+  /** One change the user asked for, answered with the overview after it. */
+  'syncthing:act': {
+    request: { target?: string; action: SyncthingAction };
+    response: SyncthingActionResult;
+  };
+  /** A folder's `.stignore`; no `lines` when Syncthing could not read it. */
+  'syncthing:ignores': {
+    request: { target?: string; folderId: string };
+    response: { lines?: readonly string[] };
+  };
+  /** Pushes `syncthing:changed` while the tab is on screen. Idempotent per target. */
+  'syncthing:watch': { request: { target?: string }; response: { watching: boolean } };
+  'syncthing:unwatch': { request: void; response: { watching: boolean } };
+  /** Other machines whose Syncthing the tab can manage. Never their keys. */
+  'syncthing:remotes': { request: void; response: { remotes: readonly SyncthingRemote[] } };
+  'syncthing:add-remote': {
+    request: { address: string; apiKey: string };
+    response: ConnectRemoteResult;
+  };
+  'syncthing:forget-remote': {
+    request: { id: string };
+    response: { remotes: readonly SyncthingRemote[] };
+  };
 }
 
 /** `error` is the shell's own explanation, worth showing rather than swallowing. */
@@ -597,6 +635,14 @@ export const IPC_CHANNELS = [
   'sync:choose-directory',
   'sync:watch',
   'sync:unwatch',
+  'syncthing:overview',
+  'syncthing:act',
+  'syncthing:ignores',
+  'syncthing:watch',
+  'syncthing:unwatch',
+  'syncthing:remotes',
+  'syncthing:add-remote',
+  'syncthing:forget-remote',
 ] as const satisfies readonly IpcChannel[];
 
 /**
@@ -655,6 +701,8 @@ export interface IpcEventContract {
    * not trust would be worse than one that blinked.
    */
   'sync:changed': SyncStatus;
+  /** The Syncthing tab's whole view, re-read after something moved. */
+  'syncthing:changed': SyncthingOverview;
 }
 
 export type IpcEventChannel = keyof IpcEventContract;
@@ -670,6 +718,7 @@ export const IPC_EVENT_CHANNELS = [
   'launch:running-changed',
   'update:changed',
   'sync:changed',
+  'syncthing:changed',
 ] as const satisfies readonly IpcEventChannel[];
 
 /**
@@ -684,4 +733,3 @@ export type ChannelListsAreComplete = [MissingChannels, MissingEventChannels] ex
   : never;
 
 export const CHANNEL_LISTS_ARE_COMPLETE: ChannelListsAreComplete = true;
-
