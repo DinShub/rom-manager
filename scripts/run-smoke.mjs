@@ -70,7 +70,7 @@ if (failed.length > 0) {
     // noise around the two lines that matter.
     const lines = String(output).split('\n');
     const marked = lines.filter((line) => line.includes('✗'));
-    console.error([...marked, ...lines.slice(-12)].join('\n'));
+    console.error([...marked, ...lines.slice(-60)].join('\n'));
   }
   console.error(`\n${failed.length} of ${chosen.length} suites FAILED.`);
   process.exit(1);

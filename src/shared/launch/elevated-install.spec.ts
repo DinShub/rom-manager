@@ -92,7 +92,7 @@ describe('installing cores as administrator (§22.3, task 23.4)', () => {
 
     it('copies and checks the hash before the file goes live, so permissions are not carried over', () => {
       const script = elevatedMoveScript(planElevatedInstall(coresDir, [staged('mgba')]));
-      const steps = ['Copy-Item', 'Get-FileHash', 'Move-Item -LiteralPath $new', "'AAAA"];
+      const steps = ['Copy-Item', 'ComputeHash', 'Move-Item -LiteralPath $new', "'AAAA"];
       const at = steps.map((step) => script.indexOf(step));
       expect(at.every((index) => index >= 0)).toBe(true);
       expect([...at].sort((a, b) => a - b)).toEqual(at);

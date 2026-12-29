@@ -95,7 +95,9 @@ export function planElevatedInstall(
  * source's permissions, which would leave a DLL in `Program Files` that any
  * program running as the user can rewrite; a copy takes the cores folder's. The
  * copy is hashed where the user can no longer touch it, and only then renamed
- * into place, so a staged file swapped during the prompt is not installed.
+ * into place, so a staged file swapped during the prompt is not installed. Hashed
+ * with .NET rather than `Get-FileHash`, which Windows PowerShell cannot load when
+ * PowerShell 7 started the app and left its module path behind.
  */
 export function elevatedMoveScript(plan: ElevatedInstallPlan): string {
   const lines = [
@@ -107,7 +109,10 @@ export function elevatedMoveScript(plan: ElevatedInstallPlan): string {
       'function Install-Core($from, $to, $sha) {',
       `  $new = $to + '.new'`,
       '  Copy-Item -LiteralPath $from -Destination $new -Force',
-      '  if ((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne $sha) {',
+      '  $stream = [System.IO.File]::OpenRead($new)',
+      '  try { $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($stream) }',
+      '  finally { $stream.Dispose() }',
+      `  if (([System.BitConverter]::ToString($hash) -replace '-', '') -ne $sha) {`,
       '    Remove-Item -LiteralPath $new -Force',
       `    throw "$from changed after it was downloaded."`,
       '  }',
