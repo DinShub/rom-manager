@@ -12,6 +12,7 @@ import type { CollectionSummary } from '../../../shared/library/collections';
 import type { GameMetadata } from '../../../shared/library/model';
 import type { IndexedGame } from '../../../shared/library/library-index';
 import { LibraryService } from './library.service';
+import type { MetadataEdit } from './library.service';
 import { LibraryStore } from './library-store';
 import { NotificationService } from '../ui/notification.service';
 
@@ -96,15 +97,22 @@ export class CollectionsService {
     if (target === undefined || sameCollection(from, target)) {
       return 0;
     }
+    // Read before the write: its patch can land first, and the store drops a
+    // filter on a collection that no longer exists.
+    const following = sameCollection(this.active() ?? '', from);
+    const rename = (metadata: GameMetadata): { collections: string[] } | undefined => {
+      const without = removeFromCollection(metadata, from);
+      return addToCollection({ ...metadata, ...without }, target);
+    };
     const games = this.#store.gamesInCollection(from);
-    const edits = games.flatMap((game) => {
-      const without = removeFromCollection(game.metadata, from);
-      const renamed = addToCollection({ ...game.metadata, ...without }, target);
-      return renamed === undefined ? [] : [{ game, metadata: { ...game.metadata, ...renamed } }];
-    });
+    const edits = games.flatMap((game) =>
+      rename(game.metadata) === undefined
+        ? []
+        : [{ game, update: (current: GameMetadata) => ({ ...current, ...rename(current) }) }],
+    );
     const written = await this.#write(edits);
     if (written > 0) {
-      if (sameCollection(this.active() ?? '', from)) {
+      if (following) {
         this.select(target);
       }
       this.#notify.success(`Renamed to “${target}”`, `${written} ${written === 1 ? 'game' : 'games'}`);
@@ -130,10 +138,15 @@ export class CollectionsService {
     if (target === undefined || games.length === 0) {
       return 0;
     }
-    const edits = games.flatMap((game) => {
-      const patch = edit(game.metadata, target);
-      return patch === undefined ? [] : [{ game, metadata: { ...game.metadata, ...patch } }];
-    });
+    // Which games change is decided from what the user is looking at; the
+    // change itself is applied to each game's metadata as it is when the write
+    // runs, so adding a game to two collections in quick succession keeps both
+    // rather than the second write rebuilding the list without the first (M3).
+    const edits = games.flatMap((game) =>
+      edit(game.metadata, target) === undefined
+        ? []
+        : [{ game, update: (current: GameMetadata) => ({ ...current, ...edit(current, target) }) }],
+    );
     const written = await this.#write(edits);
     if (written > 0) {
       this.#notify.success(
@@ -144,9 +157,7 @@ export class CollectionsService {
     return written;
   }
 
-  async #write(
-    edits: readonly { game: IndexedGame; metadata: GameMetadata }[],
-  ): Promise<number> {
+  async #write(edits: readonly MetadataEdit[]): Promise<number> {
     if (edits.length === 0) {
       return 0;
     }

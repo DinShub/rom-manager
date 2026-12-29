@@ -39,6 +39,8 @@ import {
 } from '../../../core/library/metadata-edit';
 import type { EditableField, EditableValue, FlagField } from '../../../core/library/metadata-edit';
 import { CollectionsService } from '../../../core/library/collections.service';
+import { applyMetadataPatch, isEmptyPatch, undoPatch } from '../../../core/library/metadata-patch';
+import type { MetadataPatch } from '../../../core/library/metadata-patch';
 import { MediaService } from '../../../core/media/media.service';
 import { mediaLabel, mediaSlots, primarySlot } from '../../../core/media/media-slots';
 import type { MediaSlot } from '../../../core/media/media-slots';
@@ -211,8 +213,12 @@ export class DetailsPane {
   readonly hidden = computed(() => this.game()?.metadata.hidden === true);
   readonly kidgame = computed(() => this.game()?.metadata.kidgame === true);
 
-  /** The last edit's previous metadata, offered for one-click undo (6.7). */
-  readonly #lastEdit = signal<{ key: string; metadata: GameMetadata } | undefined>(undefined);
+  /**
+   * The last edit, as the patch that takes it back, offered for one-click undo
+   * (6.7). A patch rather than the metadata as it was: restoring a snapshot
+   * would also undo every collection, scrape and play count since (M2).
+   */
+  readonly #lastEdit = signal<{ key: string; undo: MetadataPatch } | undefined>(undefined);
   readonly #selectedKey = computed(() => {
     const game = this.game();
     return game === undefined ? undefined : gameKey(game);
@@ -359,6 +365,19 @@ export class DetailsPane {
     }
   }
 
+  /**
+   * Leaving the name input commits it — unless focus went to one of the
+   * suggestions, whose own click is the user's choice. Committing there would
+   * file the game under the half-typed draft as well as the suggestion.
+   */
+  async onCollectionBlur(event: FocusEvent): Promise<void> {
+    const next = event.relatedTarget;
+    if (next instanceof Element && next.closest('[data-collection-suggestion]') !== null) {
+      return;
+    }
+    await this.commitCollection();
+  }
+
   /** Commits the typed name; an empty one simply closes the input. */
   async commitCollection(): Promise<void> {
     const name = this.collectionDraft().trim();
@@ -377,7 +396,11 @@ export class DetailsPane {
     }
   }
 
-  /** Puts the last edit back — the previous metadata, restored verbatim (6.7). */
+  /**
+   * Takes the last edit back (6.7): the field it changed returns to its old
+   * value and its old manual mark, applied to the game's metadata as it is
+   * now — so whatever else changed since the edit stays changed (M2).
+   */
   async undo(): Promise<void> {
     const edit = this.#lastEdit();
     const game = this.game();
@@ -385,9 +408,9 @@ export class DetailsPane {
       return;
     }
     this.#lastEdit.set(undefined);
-    // Not a hand edit: restoring must keep the previous `manualFields` exactly,
-    // rather than re-deriving them from the "change" an undo represents.
-    await this.#library.saveMetadata(game, edit.metadata, {});
+    // Not a hand edit: the patch restores the marks the edit moved, rather
+    // than the write re-deriving them from the "change" an undo represents.
+    await this.#library.updateMetadata(game, (current) => applyMetadataPatch(current, edit.undo), {});
   }
 
   async #save(next: GameMetadata): Promise<void> {
@@ -395,11 +418,11 @@ export class DetailsPane {
     if (game === undefined) {
       return;
     }
-    const previous = game.metadata;
+    const undo = undoPatch(game.metadata, next);
     const key = gameKey(game);
     const saved = await this.#library.saveMetadata(game, next, { manual: true });
-    if (saved !== undefined) {
-      this.#lastEdit.set({ key, metadata: previous });
+    if (saved !== undefined && !isEmptyPatch(undo)) {
+      this.#lastEdit.set({ key, undo });
     }
   }
 

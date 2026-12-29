@@ -17,6 +17,7 @@ import { describeSystem } from '../../../../shared/library/system-table';
 import { BiosService } from '../../../core/bios/bios.service';
 import { formatFileSize } from '../../../core/library/game-details';
 import { LibraryStore } from '../../../core/library/library-store';
+import { HoldOpenWhile } from '../../../core/ui/hold-open';
 import { NotificationService } from '../../../core/ui/notification.service';
 
 interface SystemCoverageView {
@@ -42,7 +43,7 @@ type SystemStatus = 'ready' | 'optional' | 'partial' | 'missing';
  */
 @Component({
   selector: 'app-bios-panel',
-  imports: [HlmBadgeImports, HlmButtonImports, HlmDialogImports, NgIcon],
+  imports: [HlmBadgeImports, HlmButtonImports, HlmDialogImports, HoldOpenWhile, NgIcon],
   templateUrl: './bios-panel.html',
   styleUrl: './bios-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -110,16 +111,22 @@ export class BiosPanel {
     this.#bios.rescan();
   }
 
+  /** The Close button: an action in flight keeps the dialog. */
   hide(): void {
     if (!this.busy()) {
       this.open.set(false);
     }
   }
 
-  onVisible(visible: boolean): void {
-    if (!visible) {
-      this.hide();
-    }
+  /**
+   * The dialog has actually closed. It is held open while busy
+   * (`holdOpenWhile`), so this is never mid-action — and `open` must follow it,
+   * or the header button sets a signal that is already true and the dialog
+   * never comes back (M34).
+   */
+  onClosed(): void {
+    this.open.set(false);
+    this.confirming.set(undefined);
   }
 
   rescan(): void {

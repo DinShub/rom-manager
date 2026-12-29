@@ -25,6 +25,7 @@
     (closed)="onVisible(false)"
     [closeOnOutsidePointerEvents]="phase() !== 'applying'"
     [disableClose]="phase() === 'applying'"
+    [holdOpenWhile]="phase() === 'applying'"
   >
     <hlm-dialog-content
       *hlmDialogPortal

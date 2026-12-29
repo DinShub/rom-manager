@@ -56,10 +56,10 @@
                         hlmBtn
                         size="sm"
                         variant="ghost"
-                        [disabled]="applyingKey() === keyOf(game)"
+                        [disabled]="isApplying(game)"
                         (click)="use(game, candidate)"
                       >
-                        @if (applyingKey() === keyOf(game)) {
+                        @if (isApplying(game)) {
                           <ng-icon name="lucideLoaderCircle" class="animate-spin" />
                         }
                         Use

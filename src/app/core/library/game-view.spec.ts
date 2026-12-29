@@ -72,6 +72,21 @@ describe('matchesSearch', () => {
   it('matches everything on an empty search', () => {
     expect(matchesSearch(game('anything'), searchTokens('   '))).toBe(true);
   });
+
+  it('ignores accents on either side, as the sort already does', () => {
+    const pokemon = game('Pokemon - Edicion Rubi (Spain)', {
+      metadata: { name: 'Pokémon Edición Rubí' },
+    });
+    expect(matchesSearch(pokemon, searchTokens('pokemon rubi'))).toBe(true);
+    expect(matchesSearch(pokemon, searchTokens('POKÉMON'))).toBe(true);
+    expect(matchesSearch(game('Pokémon Snap (USA)'), searchTokens('pokemon snap'))).toBe(true);
+  });
+
+  it('does not match a token across the name/file-name boundary', () => {
+    const smw = game('smw', { metadata: { name: 'Super Mario World' } });
+    // "world" ends the name and "smw" starts the file; joined, "worlds" would hit.
+    expect(matchesSearch(smw, searchTokens('worldsmw'))).toBe(false);
+  });
 });
 
 describe('lastScrapedAt', () => {
@@ -120,6 +135,15 @@ describe('queryGames', () => {
     const sorted = queryGames(games, { ...base, sort: 'released' });
     // Zelda 1991 before Mario 1990; undated Metroid last.
     expect(sorted.map(displayNameOf)).toEqual(['Zelda', 'Mario', 'Metroid']);
+  });
+
+  it('sorts a date ES-DE could not parse with the undated games, not as the newest', () => {
+    const broken = game('Broken', {
+      metadata: { name: 'Broken', releasedate: 'not-a-date-time' },
+    });
+    const sorted = queryGames([...games, broken], { ...base, sort: 'released' });
+    // As a raw string `not-a-date-time` beats every real date and lands first.
+    expect(sorted.map(displayNameOf)).toEqual(['Zelda', 'Mario', 'Broken', 'Metroid']);
   });
 
   it('sorts recently-scraped by newest media', () => {

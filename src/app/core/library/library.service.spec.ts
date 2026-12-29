@@ -2,8 +2,9 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 
 import { IpcCallError } from '../../../shared/ipc/errors';
-import type { LibraryIndex } from '../../../shared/library/library-index';
+import type { IndexedGame, LibraryIndex } from '../../../shared/library/library-index';
 import { mergeScan } from '../../../shared/library/library-index';
+import type { GameMetadata } from '../../../shared/library/model';
 import { scanLibrary } from '../../../shared/library/scanner';
 import {
   FIXTURE_ROOT,
@@ -389,6 +390,15 @@ describe('LibraryService', () => {
       expect(service.root()?.path).toBe(ROOT);
     });
 
+    it('cancels the open library’s scan when it is forgotten', async () => {
+      await openLibrary();
+      ipc.handlers['library:forget-root'] = () => ({ libraryRoot: undefined, recentRoots: [] });
+
+      await service.forgetRoot(ROOT);
+
+      expect(tasks.latest.cancelled).toBe(true);
+    });
+
     it('treats a missing stored index as normal, and scans anyway', async () => {
       ipc.handlers['library:open-root'] = () => ({
         root: { path: ROOT, name: 'Emulators Stuff' },
@@ -405,6 +415,176 @@ describe('LibraryService', () => {
       expect(errors.reported).toHaveLength(0);
       expect(tasks.started).toHaveLength(1);
       expect(service.loading()).toBe(false);
+    });
+  });
+
+  // ── Switching libraries while a scan runs (review 2026-12, M1) ──────────────
+
+  describe('switching libraries while a scan runs (M1)', () => {
+    const OTHER = 'E:\\Other Library';
+    let other: LibraryIndex;
+
+    beforeEach(async () => {
+      await openLibrary();
+      other = { ...index, rootPath: OTHER, revision: 'b1' };
+      ipc.handlers['library:open-root'] = (payload: { path: string }) => ({
+        root: { path: payload.path, name: 'Other Library' },
+        settings: { libraryRoot: payload.path, recentRoots: [ROOT, payload.path] },
+      });
+      ipc.handlers['library:read-index'] = (payload: { path: string }) => ({
+        index: payload.path === OTHER ? other : index,
+      });
+      await service.openRoot(OTHER);
+      await flush();
+    });
+
+    const indexReadsOf = (path: string): number =>
+      ipc.calls.filter(
+        (call) => call.channel === 'library:read-index' && (call.payload as any).path === path,
+      ).length;
+
+    it('cancels the scan of the library it left', () => {
+      expect(tasks.runs[0]?.cancelled).toBe(true);
+    });
+
+    it('ignores the old library’s index when that scan finishes anyway', async () => {
+      tasks.runs[0]!.succeed(scanResult({ index: { ...index, revision: 'a2', gameCount: 4242 } }));
+      await flush();
+
+      // Applied, this would show library A's games under library B's header.
+      expect(store.rootPath()).toBe(OTHER);
+      expect(store.revision()).toBe('b1');
+      expect(service.lastRescan()).toBeUndefined();
+    });
+
+    it('does not reload the old library’s index into the new one after a revision mismatch', async () => {
+      tasks.runs[0]!.succeed(
+        scanResult({ diff: { baseRevision: 'someone-elses-revision', systems: [] } }),
+      );
+      await flush();
+
+      expect(indexReadsOf(ROOT)).toBe(1); // only the original open
+      expect(store.rootPath()).toBe(OTHER);
+    });
+
+    it('starts the new library’s scan once the old one has stopped', async () => {
+      // Refused while the old scan was still winding down, and remembered.
+      expect(tasks.started).toHaveLength(1);
+
+      tasks.runs[0]!.reject(
+        new IpcCallError('library:scan', { code: 'cancelled', message: 'stopped' }),
+      );
+      await flush();
+
+      expect(tasks.started).toHaveLength(2);
+      expect(tasks.started[1]?.payload).toMatchObject({ rootPath: OTHER, baseRevision: 'b1' });
+    });
+
+    it('drops a pushed patch’s reload that answers after the switch', async () => {
+      let answer!: (value: unknown) => void;
+      ipc.handlers['library:read-index'] = () => new Promise((resolve) => (answer = resolve));
+      await service.load().catch(() => undefined);
+      ipc.emit('library:patched', {
+        rootPath: OTHER,
+        diff: { baseRevision: 'not-the-one-held', systems: [] },
+      });
+      // Before the re-read answers, the user goes back to the first library…
+      ipc.handlers['library:read-index'] = () => ({ index });
+      await service.openRoot(ROOT);
+      await flush();
+      // …and only then does the stale re-read of the other one come back.
+      answer({ index: other });
+      await flush();
+
+      expect(store.rootPath()).toBe(ROOT);
+    });
+  });
+
+  // ── Metadata writes (review 2026-12, M3) ───────────────────────────────────
+
+  describe('metadata writes, one at a time and built late (M3)', () => {
+    let answers: ((value: unknown) => void)[];
+    let golden: IndexedGame;
+
+    const writes = (): { metadata: GameMetadata; manual?: boolean }[] =>
+      ipc.calls
+        .filter((call) => call.channel === 'library:write-metadata')
+        .map((call) => call.payload as { metadata: GameMetadata; manual?: boolean });
+
+    beforeEach(async () => {
+      await openLibrary();
+      answers = [];
+      // Held open, so each test decides when the main process answers.
+      ipc.handlers['library:write-metadata'] = () =>
+        new Promise((resolve) => answers.push(resolve));
+      golden = store.gamesFor('gba').find((game) => game.basename.startsWith('Golden Sun'))!;
+    });
+
+    it('sends the second of two quick edits only after the first has answered', async () => {
+      void service.saveMetadata(golden, { ...golden.metadata, hidden: true }, { manual: true });
+      void service.saveMetadata(golden, { ...golden.metadata, kidgame: true }, { manual: true });
+      await flush();
+
+      expect(writes()).toHaveLength(1);
+      answers[0]?.({ game: golden });
+      await flush();
+      expect(writes()).toHaveLength(2);
+    });
+
+    it('builds the second edit on the first, not on the copy it was handed', async () => {
+      // Both edits are made against the game as the pane last drew it.
+      void service.saveMetadata(golden, { ...golden.metadata, hidden: true }, { manual: true });
+      void service.saveMetadata(golden, { ...golden.metadata, kidgame: true }, { manual: true });
+      await flush();
+      answers[0]?.({ game: golden });
+      await flush();
+
+      // Built from the stale copy, this write would quietly un-hide it.
+      expect(writes()[1]?.metadata).toMatchObject({ hidden: true, kidgame: true });
+      expect(writes()[1]?.manual).toBe(true);
+    });
+
+    it('starts from the store, so a change that landed since the pane drew is kept', async () => {
+      // A launch counted a play after the details pane last rendered.
+      store.patch(
+        { upsertGames: [{ ...golden, metadata: { ...golden.metadata, playcount: 3 } }] },
+        'r2',
+      );
+
+      void service.saveMetadata(golden, { ...golden.metadata, rating: 0.6 }, { manual: true });
+      await flush();
+
+      expect(writes()[0]?.metadata).toMatchObject({ playcount: 3, rating: 0.6 });
+    });
+
+    it('still clears a field the edit cleared', async () => {
+      const described = { ...golden, metadata: { ...golden.metadata, desc: 'An RPG.' } };
+      store.patch({ upsertGames: [described] }, 'r2');
+
+      const withoutDesc: GameMetadata = { ...described.metadata };
+      delete withoutDesc.desc;
+      void service.saveMetadata(described, withoutDesc, { manual: true });
+      await flush();
+
+      expect(writes()[0]?.metadata).not.toHaveProperty('desc');
+    });
+
+    it('does not carry a failed write into the next one', async () => {
+      let call = 0;
+      ipc.handlers['library:write-metadata'] = () => {
+        call++;
+        if (call === 1) {
+          throw new IpcCallError('library:write-metadata', { code: 'io', message: 'locked' });
+        }
+        return { game: golden };
+      };
+
+      await service.saveMetadata(golden, { ...golden.metadata, hidden: true }, { manual: true });
+      await service.saveMetadata(golden, { ...golden.metadata, kidgame: true }, { manual: true });
+
+      // The user was told the first one failed; it must not turn up anyway.
+      expect(writes()[1]?.metadata).not.toHaveProperty('hidden');
+      expect(errors.reported[0]?.summary).toBe('Could not save those details');
     });
   });
 

@@ -248,6 +248,9 @@ export class LibraryStore {
 
   clear(): void {
     this.#index.set(undefined);
+    // A collection filter is a view of *this* library; carried into the next
+    // one it would show an empty grid under a name that library never had.
+    this.#activeCollection.set(undefined);
     this.#selectedSystem.set(undefined);
     this.#selectedGame.set(undefined);
     this.#selectedGames.set(new Set<string>());
@@ -260,6 +263,15 @@ export class LibraryStore {
    * lingering as a selection of nothing.
    */
   #reconcileSelection(): void {
+    // A collection exists only while some game is in it (§22.7), so the last
+    // game leaving it — or a whole new index — can take the filter's subject
+    // away. Left set, the grid shows an empty view of nothing.
+    const collection = this.#activeCollection();
+    if (collection !== undefined && this.gamesInCollection(collection).length === 0) {
+      this.#activeCollection.set(undefined);
+      this.#selectedGame.set(undefined);
+      this.#selectedGames.set(new Set<string>());
+    }
     if (this.#selectedSystem() !== undefined && this.selectedSystem() === undefined) {
       this.#selectedSystem.set(undefined);
       this.#selectedGame.set(undefined);

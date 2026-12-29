@@ -245,13 +245,22 @@
                 (input)="collectionDraft.set($any($event.target).value)"
                 (keydown.enter)="commitCollection()"
                 (keydown.escape)="cancelCollection()"
-                (blur)="commitCollection()"
+                (blur)="onCollectionBlur($event)"
                 autofocus
               />
               @if (collectionSuggestions().length > 0) {
                 <span class="details__collection-suggestions">
                   @for (name of collectionSuggestions(); track name) {
-                    <button hlmBtn size="sm" variant="ghost" (click)="pickCollection(name)">
+                    <!-- mousedown keeps focus in the input, so its blur cannot
+                         commit the draft before this click picks a name -->
+                    <button
+                      hlmBtn
+                      size="sm"
+                      variant="ghost"
+                      data-collection-suggestion
+                      (mousedown)="$event.preventDefault()"
+                      (click)="pickCollection(name)"
+                    >
                       {{ name }}
                     </button>
                   }

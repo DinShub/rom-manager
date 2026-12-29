@@ -42,6 +42,20 @@ describe('formatReleaseDate', () => {
     expect(formatReleaseDate('notadate')).toBeUndefined();
     expect(formatReleaseDate('00000000T000000')).toBeUndefined();
   });
+
+  it('shows only the year when the month or day is impossible, rather than rolling over', () => {
+    // Handed to `Date`, each of these is a different real day: 19950100 is
+    // 31 December 1994, 19951301 is January 1996, 19950231 is 3 March 1995.
+    expect(formatReleaseDate('19950000T000000')).toBe('1995');
+    expect(formatReleaseDate('19950100T000000')).toBe('1995');
+    expect(formatReleaseDate('19951301T000000')).toBe('1995');
+    expect(formatReleaseDate('19950231')).toBe('1995');
+  });
+
+  it('still formats the last real day of a month', () => {
+    expect(formatReleaseDate('20000229')).toMatch(/29/);
+    expect(formatReleaseDate('19951231')).toContain('1995');
+  });
 });
 
 describe('ratingStars', () => {

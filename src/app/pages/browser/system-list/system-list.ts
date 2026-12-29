@@ -112,8 +112,20 @@ export class SystemList {
   }
 
   onKeydown(event: KeyboardEvent, index: number): void {
+    // Keys pressed on the row's own buttons (add, rescan) are theirs: Enter
+    // must press the button, not be swallowed as "go to the grid".
+    if (event.target !== event.currentTarget) {
+      return;
+    }
     const systems = this.systems();
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    const row = systems[index];
+    if (event.key === ' ') {
+      // A row reached with Tab is focused, not chosen; Space chooses it.
+      event.preventDefault();
+      if (row !== undefined) {
+        this.select(row);
+      }
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const next = event.key === 'ArrowDown' ? index + 1 : index - 1;
       const system = systems[next];
@@ -123,6 +135,10 @@ export class SystemList {
       }
     } else if (event.key === 'ArrowRight' || event.key === 'Enter') {
       event.preventDefault();
+      // Enter on a row reached with Tab opens *that* system, not the last one.
+      if (event.key === 'Enter' && row !== undefined) {
+        this.select(row);
+      }
       this.exitRight.emit();
     }
   }
