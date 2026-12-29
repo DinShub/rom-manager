@@ -32,11 +32,14 @@ describe('download policy (§11.2, review 2026-12)', () => {
       );
     });
 
-    it('accepts the same host over HTTPS, loopback, and a transport that reports nothing', () => {
+    it('accepts the same host over HTTPS, loopback from loopback, and a transport that reports nothing', () => {
       expect(
         redirectRefusal(BUILDBOT, 'https://BUILDBOT.libretro.com/mirror/RetroArch.7z'),
       ).toBeUndefined();
-      expect(redirectRefusal(BUILDBOT, 'http://127.0.0.1:9000/RetroArch.7z')).toBeUndefined();
+      expect(
+        redirectRefusal('http://127.0.0.1:9000/a.7z', 'http://127.0.0.1:9001/b.7z'),
+      ).toBeUndefined();
+      expect(redirectRefusal(BUILDBOT, 'http://127.0.0.1:9000/RetroArch.7z')).toMatch(/Refused/);
       expect(redirectRefusal(BUILDBOT, undefined)).toBeUndefined();
       expect(redirectRefusal(BUILDBOT, '')).toBeUndefined();
     });

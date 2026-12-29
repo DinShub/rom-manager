@@ -34,6 +34,7 @@ describe('installing cores as administrator (§22.3, task 23.4)', () => {
     core,
     stagedPath: `C:\\Users\\Din\\AppData\\Roaming\\rom-manager\\retroarch-staging\\${core}\\${core}_libretro.dll`,
     fileName: `${core}_libretro.dll`,
+    sha256: 'A'.repeat(64),
     present: false,
     ...extra,
   });
@@ -82,11 +83,20 @@ describe('installing cores as administrator (§22.3, task 23.4)', () => {
       const plan = planElevatedInstall(coresDir, [staged('mgba'), staged('snes9x')]);
       const script = elevatedMoveScript(plan);
       expect(script).toContain(`$ErrorActionPreference = 'Stop'`);
-      expect(script.match(/Move-Item/g)).toHaveLength(2);
+      expect(script.match(/^Install-Core /gm)).toHaveLength(2);
       // Only the cores folder, only the chosen files — §21.4's guarantees, in
       // the one place they could be widened by accident.
-      expect(script).not.toMatch(/Remove-Item|retroarch\.cfg|playlists|saves/i);
+      expect(script).not.toMatch(/retroarch\.cfg|playlists|saves/i);
       expect(script).toContain('exit 0');
+    });
+
+    it('copies and checks the hash before the file goes live, so permissions are not carried over', () => {
+      const script = elevatedMoveScript(planElevatedInstall(coresDir, [staged('mgba')]));
+      const steps = ['Copy-Item', 'Get-FileHash', 'Move-Item -LiteralPath $new', "'AAAA"];
+      const at = steps.map((step) => script.indexOf(step));
+      expect(at.every((index) => index >= 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+      expect(script).not.toContain('Move-Item -LiteralPath $from');
     });
 
     it('uses -LiteralPath, so a folder with [brackets] is not a wildcard', () => {
@@ -152,7 +162,7 @@ describe('installing cores as administrator (§22.3, task 23.4)', () => {
       const statements = topLevelStatements(launcher);
       expect(statements).toEqual([
         `$ErrorActionPreference = 'Stop'`,
-        `$s = New-Object System.Diagnostics.ProcessStartInfo -ArgumentList 'powershell.exe'`,
+        `$s = New-Object System.Diagnostics.ProcessStartInfo -ArgumentList ([Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\powershell.exe')`,
         `$s.Verb = 'runas'`,
         `$s.UseShellExecute = $true`,
         `$s.WindowStyle = 'Hidden'`,

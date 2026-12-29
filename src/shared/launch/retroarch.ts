@@ -66,6 +66,15 @@ export function retroarchPlacementName(
   return candidate;
 }
 
+/**
+ * Whether `core` is a buildbot core name and nothing more. It becomes a file
+ * name, a URL segment and a staging folder that is later deleted recursively,
+ * and it can arrive over IPC, so a separator or a leading dot is refused.
+ */
+export function isCoreName(core: string): boolean {
+  return /^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/.test(core);
+}
+
 /** `mgba` → `mgba_libretro.dll` — the file a core download inflates to (§11.3). */
 export function coreDllName(core: string): string {
   return `${core}_libretro.dll`;
@@ -95,6 +104,7 @@ export function coreDownloadUrl(core: string): string {
 
 /** The Windows x86-64 stable base URL for a version. */
 function stableBase(version: string): string {
-  const pinned = version.trim() === '' ? DEFAULT_RETROARCH_VERSION : version.trim();
+  const wanted = version.trim();
+  const pinned = /^\d+(\.\d+){1,3}$/.test(wanted) ? wanted : DEFAULT_RETROARCH_VERSION;
   return `${LIBRETRO_BUILDBOT}/stable/${pinned}/windows/x86_64`;
 }

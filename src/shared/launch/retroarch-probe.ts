@@ -187,5 +187,10 @@ export function parseRetroArchVersion(output: string): string | undefined {
 function directoryOf(exePath: string): string {
   const trimmed = exePath.trim();
   const index = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
-  return index <= 0 ? trimmed : trimmed.slice(0, index);
+  if (index <= 0) {
+    return trimmed;
+  }
+  // `C:` alone is a drive's *current* folder, so a root keeps its separator.
+  const isDriveRoot = /^[a-z]:$/i.test(trimmed.slice(0, index));
+  return trimmed.slice(0, isDriveRoot ? index + 1 : index);
 }

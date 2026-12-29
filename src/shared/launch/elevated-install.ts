@@ -23,6 +23,8 @@ export interface StagedCore {
   readonly core: string;
   /** Where the unelevated download put it — inside the app's own folder. */
   readonly stagedPath: string;
+  /** SHA-256 of that file, so the elevated half installs these bytes or nothing. */
+  readonly sha256: string;
   /** Its destination file name; the folder comes from the plan. */
   readonly fileName: string;
   /** Whether a file of that name is already in the install. */
@@ -35,6 +37,7 @@ export interface ElevatedMove {
   readonly core: string;
   readonly from: string;
   readonly to: string;
+  readonly sha256: string;
 }
 
 export type ElevatedSkipReason = 'already-installed' | 'outside-cores-folder';
@@ -71,7 +74,12 @@ export function planElevatedInstall(
       skipped.push({ core: entry.core, reason: 'already-installed' });
       continue;
     }
-    moves.push({ core: entry.core, from: entry.stagedPath, to: joinInto(dir, fileName) });
+    moves.push({
+      core: entry.core,
+      from: entry.stagedPath,
+      to: joinInto(dir, fileName),
+      sha256: entry.sha256,
+    });
   }
   return { coresDir: dir, moves, skipped };
 }
@@ -82,14 +90,34 @@ export function planElevatedInstall(
  * batch is reported rather than mistaken for success. Every path is passed with
  * `-LiteralPath`, so a core folder containing `[` or `]` is not read as a
  * wildcard.
+ *
+ * **Copied, not moved, from the staging folder.** A same-volume move keeps the
+ * source's permissions, which would leave a DLL in `Program Files` that any
+ * program running as the user can rewrite; a copy takes the cores folder's. The
+ * copy is hashed where the user can no longer touch it, and only then renamed
+ * into place, so a staged file swapped during the prompt is not installed.
  */
 export function elevatedMoveScript(plan: ElevatedInstallPlan): string {
   const lines = [
     `$ErrorActionPreference = 'Stop'`,
     `New-Item -ItemType Directory -Force -Path ${quote(plan.coresDir)} | Out-Null`,
   ];
+  if (plan.moves.length > 0) {
+    lines.push(
+      'function Install-Core($from, $to, $sha) {',
+      `  $new = $to + '.new'`,
+      '  Copy-Item -LiteralPath $from -Destination $new -Force',
+      '  if ((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne $sha) {',
+      '    Remove-Item -LiteralPath $new -Force',
+      `    throw "$from changed after it was downloaded."`,
+      '  }',
+      '  Move-Item -LiteralPath $new -Destination $to -Force',
+      '  Remove-Item -LiteralPath $from -Force',
+      '}',
+    );
+  }
   for (const move of plan.moves) {
-    lines.push(`Move-Item -LiteralPath ${quote(move.from)} -Destination ${quote(move.to)} -Force`);
+    lines.push(`Install-Core ${quote(move.from)} ${quote(move.to)} ${quote(move.sha256)}`);
   }
   lines.push('exit 0');
   return lines.join('\n');
@@ -127,7 +155,7 @@ export const UAC_DECLINED_EXIT_CODE = 1223;
 export function elevatedLauncherScript(encodedCommand: string): string {
   return [
     `$ErrorActionPreference = 'Stop'`,
-    `$s = New-Object System.Diagnostics.ProcessStartInfo -ArgumentList 'powershell.exe'`,
+    `$s = New-Object System.Diagnostics.ProcessStartInfo -ArgumentList ([Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\powershell.exe')`,
     `$s.Verb = 'runas'`,
     `$s.UseShellExecute = $true`,
     `$s.WindowStyle = 'Hidden'`,
@@ -153,7 +181,7 @@ export function isUacDeclined(exitCode: number | null | undefined): boolean {
  * A move has landed when its staged source is gone **and** the destination is
  * there. Checking the destination alone counted every *Replace* row as moved
  * even when its move failed, because the old `.dll` was already in place.
- * `Move-Item` removes the source only once the destination is written, so the
+ * The script removes the source only once the destination is written, so the
  * source's absence is the evidence.
  */
 export function countLandedMoves(

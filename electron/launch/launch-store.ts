@@ -149,6 +149,8 @@ export interface SyncHooks {
 export class LaunchStore {
   readonly #deps: LaunchStoreDeps;
   readonly #running = new Map<string, RunningEntry>();
+  /** Play stats and history still being written for sessions that have ended. */
+  readonly #recording = new Set<Promise<void>>();
   #sync: SyncHooks | undefined;
   #nextId = 1;
 
@@ -470,6 +472,16 @@ export class LaunchStore {
    */
   async terminateAll(): Promise<void> {
     await Promise.all([...this.#running.values()].map((entry) => this.#stop(entry)));
+    // Including sessions that ended just before: quitting must not drop them.
+    await Promise.all(this.#recording);
+  }
+
+  /** Tracks a write `terminateAll` must wait for. A failure is a log line. */
+  #record(what: string, write: Promise<void>): void {
+    const settled = write
+      .catch((cause: unknown) => this.#deps.logger.warn(what, { cause: String(cause) }))
+      .finally(() => this.#recording.delete(settled));
+    this.#recording.add(settled);
   }
 
   #stop(entry: RunningEntry): Promise<void> {
@@ -786,15 +798,11 @@ export class LaunchStore {
       countsAsPlayed({ code, stopRequested: entry.stopRequested }) &&
       entry.game.kind === 'retroarch'
     ) {
-      void this.#recordPlay(entry.game).catch((cause) =>
-        this.#deps.logger.warn('Could not record play stats', { cause: String(cause) }),
-      );
+      this.#record('Could not record play stats', this.#recordPlay(entry.game));
       // §22.8 (task 25.5): the session history records **managed launches only**,
       // for the same reason — a custom emulator is spawned and forgotten, so
       // timing it would be a number the app made up.
-      void this.#recordSession(entry.game).catch((cause) =>
-        this.#deps.logger.warn('Could not record the play session', { cause: String(cause) }),
-      );
+      this.#record('Could not record the play session', this.#recordSession(entry.game));
     }
 
     // §23.6's kick, on **every** managed exit — including a crash, because a

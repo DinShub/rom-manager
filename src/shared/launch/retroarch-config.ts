@@ -116,7 +116,9 @@ export function resolveConfigPath(root: string, value: string | undefined): stri
   if (isAbsolutePath(trimmed)) {
     // Kept verbatim, forward slashes and all: `D:/Emulators Stuff/BIOS` is what
     // RetroArch writes and what the filesystem accepts.
-    return stripTrailing(trimmed);
+    return /^[a-z]:[\\/]+$/i.test(trimmed)
+      ? trimmed.slice(0, 3) // `C:` alone would be the drive's current folder
+      : stripTrailing(trimmed);
   }
   return joinFrom(root, trimmed);
 }

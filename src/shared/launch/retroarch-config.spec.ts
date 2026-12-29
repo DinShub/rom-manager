@@ -184,6 +184,11 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
       expect(resolveConfigPath(root, 'DEFAULT')).toBeUndefined();
     });
 
+    it('keeps a drive root absolute', () => {
+      expect(resolveConfigPath(root, 'D:\\')).toBe('D:\\');
+      expect(resolveConfigPath(root, 'D:/BIOS/')).toBe('D:/BIOS');
+    });
+
     it('compares folders the way Windows does', () => {
       expect(sameSystemDir('D:/Emulators Stuff/BIOS', 'D:\\Emulators Stuff\\BIOS')).toBe(true);
       expect(sameSystemDir('D:\\BIOS\\', 'd:\\bios')).toBe(true);

@@ -143,7 +143,7 @@ export class LaunchService {
     if (dir === undefined) {
       return false;
     }
-    return this.configure({ retroarchDir: dir });
+    return this.configure({ retroarchDir: dir, retroarchSource: 'external' });
   }
 
   /** Native picker for a custom emulator executable (§11.1). */

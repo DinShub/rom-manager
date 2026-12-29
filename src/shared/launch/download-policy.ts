@@ -35,8 +35,8 @@ export function isDownloadableUrl(url: string): boolean {
  * It must pass {@link isDownloadableUrl} in full: the earlier check compared
  * hosts only, so `https://buildbot…` redirected to `http://buildbot…` (same
  * host, plain HTTP) was accepted, and the executable then travelled in the
- * clear. Past that, it must stay on the requested host — or be loopback, where
- * a local proxy or the smokes' fixture server lives. An absent final URL is a
+ * clear. Past that, it must stay on the requested host. Loopback may only follow
+ * from loopback (the smokes' fixture server), never from a remote address. An absent final URL is a
  * stub transport that cannot report one, and is not second-guessed.
  */
 export function redirectRefusal(requested: string, final: string | undefined): string | undefined {
@@ -46,7 +46,10 @@ export function redirectRefusal(requested: string, final: string | undefined): s
   if (!isDownloadableUrl(final)) {
     return `Refused a redirect from ${hostOf(requested)} to an untrusted address (${schemeOf(final)}).`;
   }
-  if (isLoopbackUrl(final) || hostOf(requested).toLowerCase() === hostOf(final).toLowerCase()) {
+  if (
+    (isLoopbackUrl(requested) && isLoopbackUrl(final)) ||
+    hostOf(requested).toLowerCase() === hostOf(final).toLowerCase()
+  ) {
     return undefined;
   }
   return `Refused a redirect from ${hostOf(requested)} to ${hostOf(final)}`;

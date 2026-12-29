@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 
 import {
+  CLOSE_REQUEST_TIMEOUT_MS,
   FORCE_STOP_WAIT_MS,
   GRACEFUL_STOP_TIMEOUT_MS,
   afterCloseRequest,
@@ -58,7 +59,7 @@ export async function stopChild(
   }
 
   options.logger?.warn('The emulator did not close when asked; ending it', { pid });
-  child.kill();
+  child.kill('SIGKILL');
   return (await exitedWithin(exited, options.forceWaitMs ?? FORCE_STOP_WAIT_MS))
     ? 'forced'
     : 'still-running';
@@ -72,7 +73,7 @@ function hasExited(child: ChildProcess): boolean {
 function runCloseRequest(file: string, args: readonly string[]): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      execFile(file, [...args], { windowsHide: true, timeout: 5_000 }, (error) =>
+      execFile(file, [...args], { windowsHide: true, timeout: CLOSE_REQUEST_TIMEOUT_MS }, (error) =>
         resolve(error === null),
       );
     } catch {

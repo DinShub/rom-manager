@@ -65,7 +65,10 @@ export async function downloadToFile(options: DownloadOptions): Promise<{ bytes:
   const partial = `${destPath}.partial`;
 
   const response = await fetch(url, signal === undefined ? {} : { signal });
+  // A response that will not be read still holds its connection open.
+  const discard = (): Promise<void> | undefined => response.body?.cancel().catch(() => undefined);
   if (!response.ok) {
+    await discard();
     throw new Error(`Download failed (HTTP ${response.status}) for ${url}`);
   }
   if (response.body === null) {
@@ -77,6 +80,7 @@ export async function downloadToFile(options: DownloadOptions): Promise<{ bytes:
   // available is the final one, and it is the full one (`redirectRefusal`).
   const refusal = redirectRefusal(url, response.url);
   if (refusal !== undefined) {
+    await discard();
     throw new Error(refusal);
   }
 
@@ -107,6 +111,13 @@ export async function downloadToFile(options: DownloadOptions): Promise<{ bytes:
     options.logger?.info('Downloaded file', { url, destPath, bytes: received });
     return { bytes: received };
   } catch (cause) {
+    // Windows will not delete a file whose handle is still closing.
+    if (!out.closed) {
+      await new Promise<void>((resolve) => {
+        out.once('close', () => resolve());
+        out.destroy();
+      });
+    }
     await rm(partial, { force: true }).catch(() => undefined);
     throw cause;
   }

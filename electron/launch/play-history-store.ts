@@ -47,7 +47,9 @@ export class PlayHistoryStore {
    * cached, so the next read tries again.
    */
   async read(): Promise<PlayHistory> {
-    return (await this.#load()).history;
+    // Queued like the writes: a read that overlapped an append could otherwise
+    // cache the file as it was before it.
+    return this.#enqueue(async () => (await this.#load()).history);
   }
 
   /**
@@ -69,8 +71,8 @@ export class PlayHistoryStore {
       if (next === current) {
         return current;
       }
-      this.#cache = next;
       await writeFileAtomic(this.#filePath, `${JSON.stringify(next, null, 2)}\n`);
+      this.#cache = next;
       return next;
     });
   }

@@ -28,6 +28,9 @@ export const GRACEFUL_STOP_TIMEOUT_MS = 8_000;
 /** After a forced end, how long to wait for the exit to actually be reported. */
 export const FORCE_STOP_WAIT_MS = 3_000;
 
+/** How long the close request itself (`taskkill`) may take to answer. */
+export const CLOSE_REQUEST_TIMEOUT_MS = 5_000;
+
 /** A command that asks a process to close. */
 export interface CloseRequest {
   readonly file: string;

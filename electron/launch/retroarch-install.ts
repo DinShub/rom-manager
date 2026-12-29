@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -8,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import { coreFromInfoFileName, parseCoreInfo } from '../../src/shared/launch/core-info';
@@ -26,6 +27,7 @@ import {
   systemDirFor,
 } from '../../src/shared/launch/retroarch-config';
 import type { RetroArchConfig } from '../../src/shared/launch/retroarch-config';
+import { isBatchScript } from '../../src/shared/launch/launch-plan';
 import { retroarchExeName } from '../../src/shared/launch/launch-settings';
 import { parseRetroArchVersion, verifyRetroArch } from '../../src/shared/launch/retroarch-probe';
 import type { RetroArchFacts, RetroArchVerdict } from '../../src/shared/launch/retroarch-probe';
@@ -34,9 +36,11 @@ import {
   coreArchiveName,
   coreDllName,
   coreDownloadUrl,
+  isCoreName,
   retroarchArchiveUrl,
   retroarchPlacementName,
 } from '../../src/shared/launch/retroarch';
+import { moveFileAcrossVolumes } from '../fs-atomic';
 import { extractArchive } from '../archive/seven-zip';
 import { extractZip } from '../archive/zip-extract';
 import { downloadToFile } from './downloader';
@@ -210,7 +214,10 @@ export class RetroArchInstaller {
     const coresDir = coresDirFor(dir, config);
     const exists = existsSync(trimmed);
     const hasCoresFolder = existsSync(coresDir);
-    const version = exists ? await readRetroArchVersion(trimmed) : undefined;
+    // Only run something that already looks like a RetroArch: the picker takes any
+    // exe, and `--version` to an uninstaller is still running the uninstaller.
+    const runnable = exists && hasCoresFolder && !isBatchScript(path.basename(trimmed));
+    const version = runnable ? await readRetroArchVersion(trimmed) : undefined;
     const facts: RetroArchFacts = {
       exePath: trimmed,
       exists,
@@ -494,6 +501,7 @@ export class RetroArchInstaller {
     core: string,
     options: EnsureCoreOptions,
   ): Promise<{ path: string; installed: boolean }> {
+    assertCoreName(core);
     const { root } = await this.ensureRetroArch(options);
     // §22.4: the install's own `libretro_directory`, not an assumed `<root>/cores`
     // — downloading into a folder RetroArch does not read is worse than not
@@ -505,6 +513,7 @@ export class RetroArchInstaller {
     }
 
     const archivePath = path.join(this.#cacheDir(), coreArchiveName(core));
+    const unpacked = path.join(this.#cacheDir(), `${core}.extracting`);
 
     options.onProgress?.({ message: `Downloading ${core}…` });
     await downloadToFile({
@@ -524,16 +533,22 @@ export class RetroArchInstaller {
 
     options.onProgress?.({ message: `Installing ${core}…` });
     try {
+      // Unpacked aside, and only the core itself moved in: the archive's other
+      // entries, or half of a failed one, have no business in a live install.
+      await rm(unpacked, { recursive: true, force: true });
       await extractZip(
         archivePath,
-        coresDir,
+        unpacked,
         options.signal === undefined ? {} : { signal: options.signal },
       );
+      const fresh = path.join(unpacked, coreDllName(core));
+      if (!existsSync(fresh)) {
+        throw new Error(`Downloaded ${core}, but ${coreDllName(core)} was not in the archive.`);
+      }
+      await moveFileAcrossVolumes(fresh, dll);
     } finally {
       await rm(archivePath, { force: true }).catch(() => undefined);
-    }
-    if (!existsSync(dll)) {
-      throw new Error(`Downloaded ${core}, but ${coreDllName(core)} was not in the archive.`);
+      await rm(unpacked, { recursive: true, force: true }).catch(() => undefined);
     }
     this.#logger.info('Installed core', { core, path: dll });
     return { path: dll, installed: true };
@@ -551,6 +566,7 @@ export class RetroArchInstaller {
   }
 
   async #stageCore(core: string, options: EnsureOptions): Promise<StagedCore | undefined> {
+    assertCoreName(core);
     const stagingDir = path.join(this.#stagingDir(), core);
     const dll = path.join(stagingDir, coreDllName(core));
     if (!existsSync(dll)) {
@@ -585,7 +601,10 @@ export class RetroArchInstaller {
     const root = await this.installRoot();
     const present =
       root !== undefined && existsSync(path.join(this.coresDir(root), coreDllName(core)));
-    return { core, stagedPath: dll, fileName: coreDllName(core), present };
+    const sha256 = createHash('sha256')
+      .update(await readFile(dll))
+      .digest('hex');
+    return { core, stagedPath: dll, sha256, fileName: coreDllName(core), present };
   }
 
   /** Where a staged core waits for the elevated move (§22.3) — never the install. */
@@ -595,6 +614,9 @@ export class RetroArchInstaller {
 
   /** Forgets a staged core once it has been moved into place. */
   discardStaged(core: string): void {
+    if (!isCoreName(core)) {
+      return; // it names a folder to delete recursively
+    }
     try {
       rmSync(path.join(this.#stagingDir(), core), { recursive: true, force: true });
     } catch {
@@ -636,6 +658,12 @@ export class RetroArchInstaller {
       // The base folder does not exist yet — nothing installed.
     }
     return undefined;
+  }
+}
+
+function assertCoreName(core: string): void {
+  if (!isCoreName(core)) {
+    throw new Error(`Not a core name: ${core}`);
   }
 }
 

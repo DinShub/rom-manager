@@ -16,17 +16,23 @@
  *    {@link waitUntil}, {@link settleWithin}).
  */
 
-import { FORCE_STOP_WAIT_MS, GRACEFUL_STOP_TIMEOUT_MS } from '../launch/game-stop';
+import {
+  CLOSE_REQUEST_TIMEOUT_MS,
+  FORCE_STOP_WAIT_MS,
+  GRACEFUL_STOP_TIMEOUT_MS,
+} from '../launch/game-stop';
 
 /** How long quitting waits for cancelled tasks to stop (rollbacks included). */
 export const TASK_DRAIN_TIMEOUT_MS = 10_000;
 
 /**
  * How long quitting waits for running emulators to close. Longer than a whole
- * stop — the polite request's wait plus the forced one's — because a ceiling
+ * stop — sending the request, the polite wait and the forced one — plus writing
+ * the session's play stats, because a ceiling
  * that lands first quits before the force, and leaves the emulator running.
  */
-export const EMULATOR_CLOSE_TIMEOUT_MS = GRACEFUL_STOP_TIMEOUT_MS + FORCE_STOP_WAIT_MS + 1_000;
+export const EMULATOR_CLOSE_TIMEOUT_MS =
+  CLOSE_REQUEST_TIMEOUT_MS + GRACEFUL_STOP_TIMEOUT_MS + FORCE_STOP_WAIT_MS + 2_000;
 
 /** How long quitting waits for the debounced index write to land. */
 export const INDEX_FLUSH_TIMEOUT_MS = 5_000;

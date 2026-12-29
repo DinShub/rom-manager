@@ -313,8 +313,11 @@ async function main(): Promise<void> {
 
   const target = await makeInstall(work, 'elevated-install', {
     cores: ['nestopia'],
-    fetch: (_url: string, init?: { signal?: AbortSignal }) =>
-      fetch(`http://127.0.0.1:${port}/core.zip`, init),
+    // Answered as the buildbot, since a redirect to this machine is refused.
+    fetch: async (url: string, init?: { signal?: AbortSignal }) => {
+      const { ok, status, headers, body } = await fetch(`http://127.0.0.1:${port}/core.zip`, init);
+      return { ok, status, headers, body, url };
+    },
   });
   const before = await snapshot(target.root);
   const stagedCore = await target.installer.stageCore('mgba');
@@ -333,7 +336,13 @@ async function main(): Promise<void> {
   const plan = planElevatedInstall(targetCores, [
     stagedCore as StagedCore,
     // Already installed and not marked Replace: must be skipped, elevated or not.
-    { core: 'nestopia', stagedPath: 'ignored', fileName: coreDllName('nestopia'), present: true },
+    {
+      core: 'nestopia',
+      stagedPath: 'ignored',
+      fileName: coreDllName('nestopia'),
+      present: true,
+      sha256: '',
+    },
   ]);
   check(
     'the plan moves the new core only',

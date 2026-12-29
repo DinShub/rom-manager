@@ -267,7 +267,10 @@ describe('LaunchService', () => {
 
       await launch.repointEmulator({ kind: 'retroarch', system: 'gba', path: 'x' } as any);
 
-      expect(ipc.payloadFor('launch:configure')).toEqual({ retroarchDir: 'D:\\RetroArch' });
+      expect(ipc.payloadFor('launch:configure')).toEqual({
+        retroarchDir: 'D:\\RetroArch',
+        retroarchSource: 'external',
+      });
     });
   });
 

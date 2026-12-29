@@ -1,4 +1,8 @@
-import { FORCE_STOP_WAIT_MS, GRACEFUL_STOP_TIMEOUT_MS } from '../launch/game-stop';
+import {
+  CLOSE_REQUEST_TIMEOUT_MS,
+  FORCE_STOP_WAIT_MS,
+  GRACEFUL_STOP_TIMEOUT_MS,
+} from '../launch/game-stop';
 import {
   EMULATOR_CLOSE_TIMEOUT_MS,
   QuitGate,
@@ -123,7 +127,7 @@ describe('shutting down while work is running (H9)', () => {
 
     it('leaves an emulator time for the polite close and the forced one', () => {
       expect(EMULATOR_CLOSE_TIMEOUT_MS).toBeGreaterThan(
-        GRACEFUL_STOP_TIMEOUT_MS + FORCE_STOP_WAIT_MS,
+        CLOSE_REQUEST_TIMEOUT_MS + GRACEFUL_STOP_TIMEOUT_MS + FORCE_STOP_WAIT_MS,
       );
     });
 

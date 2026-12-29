@@ -314,10 +314,12 @@ async function main(): Promise<void> {
   const downloading = new RetroArchInstaller({
     // The injected fetch is the seam smoke-phase13 swaps: every core URL is
     // served by the local file server, so nothing touches the buildbot.
-    fetch: ((_url: string, init?: { signal?: AbortSignal }) => {
+    // Answered as the buildbot, since a redirect to this machine is refused.
+    fetch: (async (url: string, init?: { signal?: AbortSignal }) => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : 0;
-      return fetch(`http://127.0.0.1:${port}/core.zip`, init);
+      const { ok, status, headers, body } = await fetch(`http://127.0.0.1:${port}/core.zip`, init);
+      return { ok, status, headers, body, url };
     }) as never,
     settings,
     userDataPath: userData,
