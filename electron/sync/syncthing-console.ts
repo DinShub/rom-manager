@@ -30,7 +30,9 @@ import {
   setIgnoresRequest,
 } from '../../src/shared/sync/syncthing-api';
 import type { SyncthingRequest } from '../../src/shared/sync/syncthing-api';
-import { describePresence } from '../../src/shared/sync/sync-status';
+import type { SyncthingPresence } from '../../src/shared/sync/sync-status';
+import { describeConnection, isRemotePath } from '../../src/shared/sync/syncthing-remote';
+import type { ConnectRemoteResult, SyncthingRemote } from '../../src/shared/sync/syncthing-remote';
 import {
   buildOverview,
   changedShareList,
@@ -52,6 +54,7 @@ import type { Logger } from '../logger';
 import type { SettingsStore } from '../settings-store';
 import type { SyncStore } from './sync-store';
 import type { SyncthingClient } from './syncthing-client';
+import type { SyncthingRemotes } from './syncthing-remotes';
 
 /**
  * The Syncthing tab's half of the main process: the whole daemon, rather than
@@ -66,6 +69,7 @@ import type { SyncthingClient } from './syncthing-client';
 export interface SyncthingConsoleDeps {
   /** Finds the daemon and its key, so there is one way of doing that. */
   readonly sync: Pick<SyncStore, 'connect'>;
+  readonly remotes: SyncthingRemotes;
   readonly settings: Pick<SettingsStore, 'read' | 'update'>;
   readonly logger: Logger;
 }
@@ -96,22 +100,67 @@ const RETRY_MS = 5_000;
 const SCAN_REFUSAL_MS = 1_000;
 const SCAN_TIMEOUT_MS = 30 * 60_000;
 
+/** One daemon, found and ready to be asked; `client` only when it answered. */
+interface Connection {
+  readonly presence: SyncthingPresence;
+  readonly client?: SyncthingClient;
+  /** Absent for this PC's own. */
+  readonly remote?: SyncthingRemote;
+}
+
+type Ready = Connection & { readonly client: SyncthingClient };
+
 type Outcome = { readonly ok: boolean; readonly message: string };
 
 export class SyncthingConsole {
   readonly #deps: SyncthingConsoleDeps;
   #watch: AbortController | undefined;
+  /** Whose Syncthing the running watch follows. */
+  #watched: string | undefined;
   /** Changes run one after another: a share list is read, edited and written back. */
   #queue: Promise<unknown> = Promise.resolve();
+  /** Folders here that hold saves. The id is the same on every machine. */
+  #savesFolderIds: readonly string[] = [];
 
   constructor(deps: SyncthingConsoleDeps) {
     this.#deps = deps;
   }
 
-  async overview(): Promise<SyncthingOverview> {
-    const { presence, client } = await this.#deps.sync.connect();
+  /** `target` is another machine's device ID everywhere here; without one, this PC. */
+  async #connect(target: string | undefined): Promise<Connection> {
+    if (target === undefined) {
+      return this.#deps.sync.connect();
+    }
+    return (
+      (await this.#deps.remotes.connect(target)) ?? {
+        presence: { status: 'unreachable', baseUrl: '', reason: 'It is no longer connected here.' },
+        remote: { id: target, name: 'that machine', baseUrl: '' },
+      }
+    );
+  }
+
+  remotes(): Promise<readonly SyncthingRemote[]> {
+    return this.#deps.remotes.list();
+  }
+
+  async addRemote(address: string, apiKey: string): Promise<ConnectRemoteResult> {
+    const { presence } = await this.#deps.sync.connect();
+    const localId = presence.status === 'ready' ? presence.myId : undefined;
+    return this.#deps.remotes.add(address, apiKey, localId);
+  }
+
+  forgetRemote(id: string): Promise<readonly SyncthingRemote[]> {
+    return this.#deps.remotes.forget(id);
+  }
+
+  async overview(target?: string): Promise<SyncthingOverview> {
+    return this.#read(await this.#connect(target));
+  }
+
+  async #read({ presence, client, remote }: Connection): Promise<SyncthingOverview> {
+    const whose = remote === undefined ? {} : { remote };
     if (client === undefined) {
-      return emptyOverview(presence);
+      return { ...emptyOverview(presence), ...whose };
     }
     const ask = async (request: SyncthingRequest): Promise<unknown> => {
       const answer = await client.send(request);
@@ -122,11 +171,14 @@ export class SyncthingConsole {
     if (!config.ok) {
       // Everything below hangs off this answer. Without it the tab would show an
       // empty Syncthing, which reads as "your folders are gone".
-      return emptyOverview({
-        status: 'unreachable',
-        baseUrl: client.baseUrl,
-        reason: config.error.message,
-      });
+      return {
+        ...emptyOverview({
+          status: 'unreachable',
+          baseUrl: client.baseUrl,
+          reason: config.error.message,
+        }),
+        ...whose,
+      };
     }
     const myId = presence.status === 'ready' ? presence.myId : undefined;
     const shares = readShares(config.value, myId).filter((folder) => !folder.paused);
@@ -176,7 +228,7 @@ export class SyncthingConsole {
     }
 
     const { sync } = settings;
-    return buildOverview({
+    const overview = buildOverview({
       presence,
       config: config.value,
       connections,
@@ -189,33 +241,48 @@ export class SyncthingConsole {
       folderErrors: Object.fromEntries(errors),
       completion,
       saves: {
-        ...(sync.folderId === undefined ? {} : { folderId: sync.folderId }),
-        directories: [sync.sharedSavesPath, sync.saveDir, sync.stateDir].filter(
-          (entry) => entry !== undefined,
-        ),
+        folderIds: [
+          ...(sync.folderId === undefined ? [] : [sync.folderId]),
+          ...(remote === undefined ? [] : this.#savesFolderIds),
+        ],
+        // Paths on this PC, which mean nothing on another machine.
+        directories:
+          remote === undefined
+            ? [sync.sharedSavesPath, sync.saveDir, sync.stateDir].filter(
+                (entry) => entry !== undefined,
+              )
+            : [],
       },
     });
+    if (remote === undefined) {
+      this.#savesFolderIds = overview.folders
+        .filter((folder) => folder.carriesSaves)
+        .map((folder) => folder.id);
+    }
+    return { ...overview, ...whose };
   }
 
-  async act(action: SyncthingAction): Promise<SyncthingActionResult> {
+  async act(action: SyncthingAction, target?: string): Promise<SyncthingActionResult> {
     const run = this.#queue.then(async (): Promise<Outcome> => {
-      const { presence, client } = await this.#deps.sync.connect();
+      const { presence, client, remote } = await this.#connect(target);
       if (client === undefined) {
-        return { ok: false, message: describePresence(presence) };
+        return { ok: false, message: describeConnection(presence, remote) };
       }
-      const outcome = await this.#perform(client, action);
+      const to: Ready = { presence, client, ...(remote === undefined ? {} : { remote }) };
+      const outcome = await this.#perform(to, action);
       this.#deps.logger.info('Syncthing change', { kind: action.kind, ok: outcome.ok });
       return outcome;
     });
     this.#queue = run.catch(() => undefined);
     const outcome = await run;
-    return { ...outcome, overview: await this.overview() };
+    return { ...outcome, overview: await this.overview(target) };
   }
 
-  async #perform(client: SyncthingClient, action: SyncthingAction): Promise<Outcome> {
+  async #perform(to: Ready, action: SyncthingAction): Promise<Outcome> {
+    const { client } = to;
     switch (action.kind) {
       case 'add-device':
-        return this.#addDevice(client, action);
+        return this.#addDevice(to, action);
       case 'edit-device':
         return send(
           client,
@@ -226,7 +293,7 @@ export class SyncthingConsole {
       case 'edit-folder':
         return this.#editFolder(client, action);
       case 'edit-pc':
-        return this.#editPc(client, action.change);
+        return this.#editPc(to, action.change);
       case 'pause-device':
         return send(
           client,
@@ -234,11 +301,11 @@ export class SyncthingConsole {
           action.paused ? 'Device paused.' : 'Device resumed.',
         );
       case 'remove-device':
-        return this.#removeDevice(client, action.deviceId);
+        return this.#removeDevice(to, action.deviceId);
       case 'dismiss-device':
         return send(client, dismissDeviceRequest(action.deviceId), 'Request dismissed.');
       case 'add-folder':
-        return this.#addFolder(client, action);
+        return this.#addFolder(to, action);
       case 'share-folder':
         return share(client, action.folderId, action.deviceId, action.shared);
       case 'pause-folder':
@@ -253,7 +320,7 @@ export class SyncthingConsole {
         return send(
           client,
           removeFolderRequest(action.folderId),
-          'Folder removed from Syncthing. Its files are still on this PC.',
+          `Folder removed from Syncthing. Its files are still on ${place(to)}.`,
         );
       case 'dismiss-folder':
         return send(
@@ -265,8 +332,8 @@ export class SyncthingConsole {
   }
 
   /** `undefined` when Syncthing will not say, so nobody edits a blank by mistake. */
-  async ignoreLines(folderId: string): Promise<readonly string[] | undefined> {
-    const { client } = await this.#deps.sync.connect();
+  async ignoreLines(folderId: string, target?: string): Promise<readonly string[] | undefined> {
+    const { client } = await this.#connect(target);
     const answer = await client?.send(ignoresRequest(folderId));
     return answer?.ok === true ? parseIgnores(answer.value) : undefined;
   }
@@ -296,17 +363,20 @@ export class SyncthingConsole {
     return saved;
   }
 
-  async #editPc(client: SyncthingClient, change: Partial<PcSettings>): Promise<Outcome> {
+  async #editPc(to: Ready, change: Partial<PcSettings>): Promise<Outcome> {
+    const { client, presence, remote } = to;
     const saved: Outcome = { ok: true, message: 'Settings saved.' };
     if (change.name !== undefined) {
-      const { presence } = await this.#deps.sync.connect();
       const myId = presence.status === 'ready' ? presence.myId : undefined;
       if (myId === undefined) {
-        return { ok: false, message: "Syncthing did not say which device is this PC's own." };
+        return { ok: false, message: `Syncthing did not say which device is ${place(to)}.` };
       }
       const outcome = await send(client, patchDeviceRequest(myId, { name: change.name }), '');
       if (!outcome.ok) {
         return outcome;
+      }
+      if (remote !== undefined) {
+        await this.#deps.remotes.rename(remote.id, change.name);
       }
     }
     const options = optionsPatch(change);
@@ -316,10 +386,11 @@ export class SyncthingConsole {
   }
 
   async #addDevice(
-    client: SyncthingClient,
+    to: Ready,
     action: Extract<SyncthingAction, { kind: 'add-device' }>,
   ): Promise<Outcome> {
-    const problem = deviceIdProblem(action.deviceId, await this.overview());
+    const { client } = to;
+    const problem = deviceIdProblem(action.deviceId, await this.#read(to));
     if (problem !== undefined) {
       return { ok: false, message: problem };
     }
@@ -341,7 +412,7 @@ export class SyncthingConsole {
           ok: false,
           message: `Added "${name}", but not every folder was shared with it: ${failures.join(' ')}`,
         }
-      : { ok: true, message: `Added "${name}". Accept this PC on that device to finish.` };
+      : { ok: true, message: `Added "${name}". Accept ${place(to)} on that device to finish.` };
   }
 
   /**
@@ -358,9 +429,9 @@ export class SyncthingConsole {
     ]);
   }
 
-  async #removeDevice(client: SyncthingClient, deviceId: string): Promise<Outcome> {
+  async #removeDevice({ client, remote }: Ready, deviceId: string): Promise<Outcome> {
     const outcome = await send(client, removeDeviceRequest(deviceId), 'Device removed.');
-    if (outcome.ok) {
+    if (outcome.ok && remote === undefined) {
       // The app shares a new saves folder with the devices it remembers, so one
       // that was removed has to be forgotten here too.
       await this.#deps.settings.update((current) => ({
@@ -375,14 +446,21 @@ export class SyncthingConsole {
   }
 
   async #addFolder(
-    client: SyncthingClient,
+    to: Ready,
     action: Extract<SyncthingAction, { kind: 'add-folder' }>,
   ): Promise<Outcome> {
     // POST replaces a folder that has the same id, so an existing one has to be
     // caught here rather than left for Syncthing to refuse.
-    const overview = await this.overview();
+    const { client, remote } = to;
+    const overview = await this.#read(to);
     if (overview.presence.status !== 'ready') {
-      return { ok: false, message: describePresence(overview.presence) };
+      return { ok: false, message: describeConnection(overview.presence, remote) };
+    }
+    if (remote !== undefined && !isRemotePath(action.path)) {
+      return {
+        ok: false,
+        message: `Type the whole path on ${remote.name}, starting with / or ~/.`,
+      };
     }
     const id = action.folderId ?? newFolderId();
     const clash = overview.folders.find(
@@ -413,13 +491,15 @@ export class SyncthingConsole {
    * long as the tab is open. Unlike `SyncStore.watch` it outlives the daemon: the
    * tab is where someone looks while starting Syncthing, so it keeps trying.
    */
-  watch(onChanged: (overview: SyncthingOverview) => void): void {
-    if (this.#watch !== undefined) {
+  watch(onChanged: (overview: SyncthingOverview) => void, target?: string): void {
+    if (this.#watch !== undefined && this.#watched === target) {
       return;
     }
+    this.unwatch();
+    this.#watched = target;
     const controller = new AbortController();
     this.#watch = controller;
-    void this.#watchLoop(onChanged, controller.signal);
+    void this.#watchLoop(onChanged, target, controller.signal);
   }
 
   unwatch(): void {
@@ -429,10 +509,11 @@ export class SyncthingConsole {
 
   async #watchLoop(
     onChanged: (overview: SyncthingOverview) => void,
+    target: string | undefined,
     signal: AbortSignal,
   ): Promise<void> {
     const push = async (): Promise<boolean> => {
-      const overview = await this.overview();
+      const overview = await this.overview(target);
       if (!signal.aborted) {
         onChanged(overview);
       }
@@ -441,7 +522,7 @@ export class SyncthingConsole {
     while (!signal.aborted) {
       try {
         if (await push()) {
-          await this.#followEvents(push, signal);
+          await this.#followEvents(push, target, signal);
         }
       } catch (cause) {
         this.#deps.logger.debug('Syncthing watch failed', { cause: String(cause) });
@@ -451,8 +532,12 @@ export class SyncthingConsole {
   }
 
   /** Returns when the daemon stops answering; event ids start over after that. */
-  async #followEvents(push: () => Promise<boolean>, signal: AbortSignal): Promise<void> {
-    const { client } = await this.#deps.sync.connect();
+  async #followEvents(
+    push: () => Promise<boolean>,
+    target: string | undefined,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { client } = await this.#connect(target);
     let since = 0;
     while (client !== undefined && !signal.aborted) {
       const answer = await client.send(
@@ -474,6 +559,8 @@ export class SyncthingConsole {
     }
   }
 }
+
+const place = ({ remote }: Connection): string => remote?.name ?? 'this PC';
 
 async function send(
   client: SyncthingClient,

@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import { SyncStore } from '../electron/sync/sync-store';
 import { SyncthingConsole } from '../electron/sync/syncthing-console';
+import { SyncthingRemotes } from '../electron/sync/syncthing-remotes';
 import { defaultSettings } from '../src/shared/settings/settings';
 import type {
   SyncthingAction,
@@ -34,6 +35,7 @@ const daemons: ChildProcess[] = [];
 interface Daemon {
   readonly api: (method: string, url: string, body?: unknown) => Promise<any>;
   readonly id: string;
+  readonly key: string;
 }
 
 async function start(home: string, gui: number, port: number): Promise<Daemon> {
@@ -71,7 +73,7 @@ async function start(home: string, gui: number, port: number): Promise<Daemon> {
     return text === '' ? undefined : JSON.parse(text);
   };
   await until(async () => (await api('GET', '/rest/system/status'))?.myID !== undefined);
-  return { api, id: (await api('GET', '/rest/system/status')).myID };
+  return { api, key, id: (await api('GET', '/rest/system/status')).myID };
 }
 
 async function until(test: () => Promise<boolean>, seconds = 20): Promise<boolean> {
@@ -117,7 +119,15 @@ async function main(): Promise<void> {
     userDataPath: work,
     indexes: undefined as any,
   });
-  const tab = new SyncthingConsole({ sync, settings, logger });
+  // Reversible, and nothing like the plain text, which is all this needs to show.
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text: string) => Buffer.from(Buffer.from(text).toString('base64')),
+    decryptString: (bytes: Buffer) => Buffer.from(bytes.toString(), 'base64').toString(),
+  };
+  const newRemotes = (): SyncthingRemotes =>
+    new SyncthingRemotes({ userDataPath: work, cipher, logger });
+  const tab = new SyncthingConsole({ sync, remotes: newRemotes(), settings, logger });
   const act = async (action: SyncthingAction): Promise<SyncthingActionResult> => {
     const result = await tab.act(action);
     if (!result.ok) {
@@ -344,6 +354,69 @@ async function main(): Promise<void> {
     'a folder is removed and its files are not',
     !view.folders.some((entry) => entry.id === folderId) &&
       existsSync(path.join(savesPath, 'game.srm')),
+  );
+
+  console.log('\nManaging another machine');
+  check('a wrong key is refused', !(await tab.addRemote('127.0.0.1:28385', 'wrong')).ok);
+  check('nothing listening is refused', !(await tab.addRemote('127.0.0.1:28399', 'x')).ok);
+  check(
+    "this PC's own Syncthing is refused",
+    !(await tab.addRemote('127.0.0.1:28384', pc.key)).ok && (await tab.remotes()).length === 0,
+  );
+  const added = await tab.addRemote('127.0.0.1:28385', ` ${handheld.key} `);
+  check('it connects over HTTPS', added.ok && added.id === handheld.id, added.message);
+  check('its key is not given out', !JSON.stringify(added).includes(handheld.key));
+  const file = path.join(work, 'syncthing-remotes.bin');
+  check('nor stored in the clear', !readFileSync(file, 'utf8').includes(handheld.key));
+
+  const there = handheld.id;
+  const pcBefore = JSON.stringify(await pc.api('GET', '/rest/config'));
+  const target = { kind: 'add-folder', label: 'Central', type: 'sendreceive' } as const;
+  const more = { keepOldCopies: true, deviceIds: [] };
+  check(
+    'a relative path there is refused',
+    !(await tab.act({ ...target, ...more, path: 'central' }, there)).ok,
+  );
+  const central = path.join(work, 'central');
+  view = (await tab.act({ ...target, ...more, path: central }, there)).overview;
+  check(
+    'a folder is made there',
+    view.remote?.id === there &&
+      view.folders.some((entry) => entry.label === 'Central') &&
+      (await until(async () => existsSync(central))),
+  );
+  await tab.act({ kind: 'edit-pc', change: { name: 'Pi' } }, there);
+  check('a rename shows in the list', (await tab.remotes())[0]?.name === 'Pi');
+  check(
+    'and none of it touched this PC',
+    JSON.stringify(await pc.api('GET', '/rest/config')) === pcBefore,
+  );
+
+  tab.watch((overview) => pushes.push(overview), there);
+  check('live updates follow it', await until(async () => pushes.at(-1)?.remote?.id === there));
+  tab.watch((overview) => pushes.push(overview));
+  check(
+    'and come back to this PC',
+    await until(async () => pushes.at(-1)?.presence.status === 'ready' && !pushes.at(-1)?.remote),
+  );
+
+  check('it is remembered', (await newRemotes().connect(there))?.presence.status === 'ready');
+  const saved = readFileSync(file);
+  const [entry] = JSON.parse(cipher.decryptString(saved));
+  writeFileSync(file, cipher.encryptString(JSON.stringify([{ ...entry, fingerprint: 'AA' }])));
+  const changed = (await newRemotes().connect(there))?.presence;
+  check(
+    'another certificate is refused',
+    changed?.status === 'unreachable' && changed.reason.includes('certificate'),
+  );
+  writeFileSync(file, saved);
+  check(
+    'and it can be disconnected',
+    (await tab.forgetRemote(there)).length === 0 && (await newRemotes().list()).length === 0,
+  );
+  check(
+    'after which nothing can be changed there',
+    !(await tab.act({ kind: 'rescan-folder', folderId: 'roms' }, there)).ok,
   );
 
   daemons[0]?.kill();

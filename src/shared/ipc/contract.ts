@@ -51,6 +51,7 @@ import type {
   SyncthingActionResult,
   SyncthingOverview,
 } from '../sync/syncthing-overview';
+import type { ConnectRemoteResult, SyncthingRemote } from '../sync/syncthing-remote';
 import type { SyncSettingsPatch } from '../sync/sync-settings';
 import type { MuosExportPayloadOptions, TaskEvent, TaskHandle, TaskStartRequest } from './tasks';
 
@@ -523,18 +524,35 @@ export interface IpcContract {
   /**
    * The Syncthing tab: every device and folder the daemon has, not only the ones
    * carrying saves. Needs no library root, because none of it is about a library.
+   *
+   * `target` is another machine's device ID, from `syncthing:remotes`; without
+   * one it is this PC. Every call names it, so a change cannot land on whichever
+   * machine happens to be on screen by then.
    */
-  'syncthing:overview': { request: void; response: SyncthingOverview };
+  'syncthing:overview': { request: { target?: string }; response: SyncthingOverview };
   /** One change the user asked for, answered with the overview after it. */
-  'syncthing:act': { request: SyncthingAction; response: SyncthingActionResult };
+  'syncthing:act': {
+    request: { target?: string; action: SyncthingAction };
+    response: SyncthingActionResult;
+  };
   /** A folder's `.stignore`; no `lines` when Syncthing could not read it. */
   'syncthing:ignores': {
-    request: { folderId: string };
+    request: { target?: string; folderId: string };
     response: { lines?: readonly string[] };
   };
-  /** Pushes `syncthing:changed` while the tab is on screen. Idempotent. */
-  'syncthing:watch': { request: void; response: { watching: boolean } };
+  /** Pushes `syncthing:changed` while the tab is on screen. Idempotent per target. */
+  'syncthing:watch': { request: { target?: string }; response: { watching: boolean } };
   'syncthing:unwatch': { request: void; response: { watching: boolean } };
+  /** Other machines whose Syncthing the tab can manage. Never their keys. */
+  'syncthing:remotes': { request: void; response: { remotes: readonly SyncthingRemote[] } };
+  'syncthing:add-remote': {
+    request: { address: string; apiKey: string };
+    response: ConnectRemoteResult;
+  };
+  'syncthing:forget-remote': {
+    request: { id: string };
+    response: { remotes: readonly SyncthingRemote[] };
+  };
 }
 
 /** `error` is the shell's own explanation, worth showing rather than swallowing. */
@@ -622,6 +640,9 @@ export const IPC_CHANNELS = [
   'syncthing:ignores',
   'syncthing:watch',
   'syncthing:unwatch',
+  'syncthing:remotes',
+  'syncthing:add-remote',
+  'syncthing:forget-remote',
 ] as const satisfies readonly IpcChannel[];
 
 /**

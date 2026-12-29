@@ -181,6 +181,11 @@ from other devices, choose who gets what, give devices nicknames, pause, rescan 
 device, each folder and this PC has its own settings. It works with the Syncthing you already run
 and with any device on the other end, and removing a folder there never deletes its files.
 
+**Manage another machine** adds a second Syncthing to the same tab, such as a Raspberry Pi that holds
+the saves for everything else. It needs that machine's address and API key, and its Syncthing has to
+accept connections from the network (set a user and password first, then listen on `0.0.0.0:8384`).
+The key is stored encrypted, sent only over HTTPS, and only to the machine it was added for.
+
 ### Saves that follow you between PC and handheld
 Managed launches write save files and savestates in **muOS's exact layout**, so
 [Syncthing](https://syncthing.net/) can keep them identical to your handheld's over WiFi — beat a

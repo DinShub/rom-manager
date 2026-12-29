@@ -1,4 +1,30 @@
 <div class="st">
+  <nav class="st__line st__switch" aria-label="Whose Syncthing to show">
+    <button
+      hlmBtn
+      size="sm"
+      [variant]="syncthing.target() === undefined ? 'secondary' : 'ghost'"
+      [attr.aria-current]="syncthing.target() === undefined ? 'true' : null"
+      (click)="switchTo()"
+    >
+      <ng-icon name="lucideMonitorSmartphone" />This PC
+    </button>
+    @for (entry of syncthing.remotes(); track entry.id) {
+      <button
+        hlmBtn
+        size="sm"
+        [variant]="syncthing.target() === entry.id ? 'secondary' : 'ghost'"
+        [attr.aria-current]="syncthing.target() === entry.id ? 'true' : null"
+        (click)="switchTo(entry.id)"
+      >
+        <ng-icon name="lucideServer" />{{ entry.name }}
+      </button>
+    }
+    <button hlmBtn size="sm" variant="ghost" (click)="showAddRemote()">
+      <ng-icon name="lucidePlus" />Manage another machine
+    </button>
+  </nav>
+
   <section class="st__top">
     <div class="st__line">
       <span class="st__dot" [class.st__dot--ok]="ready()"></span>
@@ -16,10 +42,15 @@
           <ng-icon name="lucideExternalLink" />Get Syncthing
         </button>
       }
+      @if (remote(); as entry) {
+        <button hlmBtn size="sm" variant="ghost" (click)="forgetRemote(entry.id, entry.name)">
+          <ng-icon name="lucideX" />Disconnect
+        </button>
+      }
     </div>
     @if (myId(); as id) {
       <div class="st__line">
-        <span>{{ overview()?.pc?.name || 'This PC' }}</span>
+        <span>{{ overview()?.pc?.name || remote()?.name || 'This PC' }}</span>
         <span class="st__muted">ID</span>
         <code class="st__id" [title]="id">{{ id }}</code>
         <button hlmBtn size="sm" variant="ghost" (click)="copyMyId()">
@@ -39,7 +70,8 @@
       <div class="st__request">
         <ng-icon name="lucideMonitorSmartphone" />
         <span class="st__request-text">
-          <strong>{{ pending.name ?? shortId(pending.id) }}</strong> wants to connect to this PC.
+          <strong>{{ pending.name ?? shortId(pending.id) }}</strong> wants to connect to
+          {{ place() }}.
           <span class="st__muted">ID starts with {{ shortId(pending.id) }}</span>
         </span>
         <button
@@ -59,7 +91,7 @@
         <ng-icon name="lucideFolderSync" />
         <span class="st__request-text">
           <strong>{{ offer.deviceName }}</strong> wants to share
-          <strong>{{ offer.label }}</strong> with this PC.
+          <strong>{{ offer.label }}</strong> with {{ place() }}.
           @if (offer.encryption === 'password') {
             <span class="st__muted"
               >It is encrypted. Accept it on Syncthing’s own page, which can ask for the
@@ -331,6 +363,19 @@
         </p>
       }
       @if (newDeviceId().trim() === '') {
+        @for (machine of syncthing.known(); track machine.id) {
+          <button
+            type="button"
+            class="st__nearby"
+            [title]="machine.id"
+            (click)="
+              newDeviceId.set(machine.id);
+              newDeviceName.set(machine.name === 'This PC' ? 'PC' : machine.name)
+            "
+          >
+            <ng-icon name="lucideServer" />{{ machine.name }}
+          </button>
+        }
         @for (id of overview()?.nearbyIds ?? []; track id) {
           <button type="button" class="st__nearby" [title]="id" (click)="newDeviceId.set(id)">
             <ng-icon name="lucideMonitorSmartphone" />Nearby device, ID starts with
@@ -386,15 +431,32 @@
     </hlm-dialog-header>
     <form class="st__form" (ngSubmit)="addFolder()">
       <div class="st__field">
-        Folder on this PC
-        <div class="st__line">
-          <code class="st__id" [title]="newFolderPath()">{{
-            newFolderPath() || 'None chosen yet'
-          }}</code>
-          <button hlmBtn type="button" size="sm" variant="outline" (click)="chooseFolder()">
-            <ng-icon name="lucideFolderOpen" />Choose…
-          </button>
-        </div>
+        Folder on {{ place() }}
+        @if (remote()) {
+          <input
+            hlmInput
+            class="st__mono"
+            name="path"
+            aria-label="Folder path"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="~/Saves"
+            [(ngModel)]="newFolderPath"
+          />
+          <span class="st__muted">
+            Syncthing creates it if it is not there. Use an empty folder for saves that already
+            exist elsewhere.
+          </span>
+        } @else {
+          <div class="st__line">
+            <code class="st__id" [title]="newFolderPath()">{{
+              newFolderPath() || 'None chosen yet'
+            }}</code>
+            <button hlmBtn type="button" size="sm" variant="outline" (click)="chooseFolder()">
+              <ng-icon name="lucideFolderOpen" />Choose…
+            </button>
+          </div>
+        }
       </div>
       <label class="st__field">
         Name
@@ -402,8 +464,8 @@
       </label>
       @if (newFolderType() === 'receiveencrypted') {
         <p class="st__muted">
-          {{ offer()?.deviceName }} sends this folder encrypted. This PC will hold a copy it cannot
-          read.
+          {{ offer()?.deviceName }} sends this folder encrypted.
+          {{ remote()?.name ?? 'This PC' }} will hold a copy it cannot read.
         </p>
       } @else {
         <fieldset class="st__checks st__checks--stacked">
@@ -414,11 +476,11 @@
           </label>
           <label>
             <input type="radio" name="type" value="sendonly" [(ngModel)]="newFolderType" />
-            Send only. This PC ignores changes made elsewhere.
+            Send only. {{ remote()?.name ?? 'This PC' }} ignores changes made elsewhere.
           </label>
           <label>
             <input type="radio" name="type" value="receiveonly" [(ngModel)]="newFolderType" />
-            Receive only. Changes on this PC are not sent.
+            Receive only. Changes on {{ place() }} are not sent.
           </label>
         </fieldset>
       }
@@ -446,7 +508,7 @@
         <button hlmBtn type="button" variant="ghost" (click)="folderDialog.set(false)">
           Cancel
         </button>
-        <button hlmBtn type="submit" [disabled]="syncthing.busy() || newFolderPath() === ''">
+        <button hlmBtn type="submit" [disabled]="syncthing.busy() || newFolderPath().trim() === ''">
           {{ offer() ? 'Accept' : 'Add folder' }}
         </button>
       </hlm-dialog-footer>
@@ -454,6 +516,70 @@
   </hlm-dialog-content>
 </hlm-dialog>
 
+<hlm-dialog
+  [state]="remoteDialog() ? 'open' : 'closed'"
+  (closed)="remoteDialog.set(false)"
+  closeOnOutsidePointerEvents
+>
+  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[38rem] max-h-[85vh] overflow-y-auto">
+    <hlm-dialog-header>
+      <h2 hlmDialogTitle>Manage another machine</h2>
+    </hlm-dialog-header>
+    <form class="st__form" (ngSubmit)="addRemote()">
+      <p class="st__muted">
+        For a machine that runs its own Syncthing, such as a Raspberry Pi. In its Syncthing, open
+        Actions, then Settings. On the GUI tab, set a user and password and change the listen
+        address to 0.0.0.0:8384. The API key is on the General tab.
+      </p>
+      <label class="st__field">
+        Address
+        <input
+          hlmInput
+          class="st__mono"
+          name="address"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="192.168.1.50"
+          [(ngModel)]="remoteAddress"
+        />
+      </label>
+      <label class="st__field">
+        API key
+        <input
+          hlmInput
+          class="st__mono"
+          type="password"
+          name="key"
+          autocomplete="off"
+          [(ngModel)]="remoteKey"
+        />
+        <span class="st__muted">Stored encrypted on this PC, and only sent to that machine.</span>
+      </label>
+      @if (remoteProblem(); as problem) {
+        <p class="st__problem">{{ problem }}</p>
+      }
+      <hlm-dialog-footer>
+        <button hlmBtn type="button" variant="ghost" (click)="remoteDialog.set(false)">
+          Cancel
+        </button>
+        <button
+          hlmBtn
+          type="submit"
+          [disabled]="
+            syncthing.busy() || remoteAddress().trim() === '' || remoteKey().trim() === ''
+          "
+        >
+          Connect
+        </button>
+      </hlm-dialog-footer>
+    </form>
+  </hlm-dialog-content>
+</hlm-dialog>
+
 @if (settingsFor(); as target) {
-  <app-syncthing-settings [target]="target" (closed)="settingsFor.set(undefined)" />
+  <app-syncthing-settings
+    [target]="target"
+    [place]="place()"
+    (closed)="settingsFor.set(undefined)"
+  />
 }

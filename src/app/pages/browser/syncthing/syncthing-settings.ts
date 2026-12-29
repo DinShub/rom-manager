@@ -69,6 +69,8 @@ export class SyncthingSettings implements OnInit {
   readonly syncthing = inject(SyncthingService);
 
   readonly target = input.required<SettingsTarget>();
+  /** Whose settings these are, as it reads inside a sentence. */
+  readonly place = input('this PC');
   readonly closed = output();
 
   readonly open = signal(true);
@@ -134,7 +136,7 @@ export class SyncthingSettings implements OnInit {
       case 'folder':
         return `${target.settings.label} settings`;
       case 'pc':
-        return 'Settings for this PC';
+        return `Settings for ${this.place()}`;
     }
   }
 

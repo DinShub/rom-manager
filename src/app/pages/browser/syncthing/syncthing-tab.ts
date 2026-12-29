@@ -14,7 +14,6 @@ import { HlmDialogImports } from '@spartan-ng/helm/dialog';
 import { HlmInputImports } from '@spartan-ng/helm/input';
 
 import { fileNameOf } from '../../../../shared/library/paths';
-import { describePresence } from '../../../../shared/sync/sync-status';
 import type { NewFolderType } from '../../../../shared/sync/syncthing-api';
 import {
   describeDevice,
@@ -29,6 +28,7 @@ import type {
   SyncthingDeviceView,
   SyncthingFolderView,
 } from '../../../../shared/sync/syncthing-overview';
+import { describeConnection } from '../../../../shared/sync/syncthing-remote';
 import { formatFileSize } from '../../../core/library/game-details';
 import { SyncthingService } from '../../../core/sync/syncthing.service';
 import { ConfirmService } from '../../../core/ui/confirm.service';
@@ -66,8 +66,15 @@ export class SyncthingTab {
   readonly ready = computed(() => this.syncthing.presence()?.status === 'ready');
   readonly presenceLine = computed(() => {
     const presence = this.syncthing.presence();
-    return presence === undefined ? 'Looking for Syncthing…' : describePresence(presence);
+    return presence === undefined
+      ? 'Looking for Syncthing…'
+      : describeConnection(presence, this.overview()?.remote);
   });
+  readonly remote = computed(() =>
+    this.syncthing.remotes().find((entry) => entry.id === this.syncthing.target()),
+  );
+  /** The machine on screen, as it reads inside a sentence. */
+  readonly place = computed(() => this.remote()?.name ?? 'this PC');
   readonly myId = computed(() => {
     const presence = this.syncthing.presence();
     return presence?.status === 'ready' ? presence.myId : undefined;
@@ -91,6 +98,11 @@ export class SyncthingTab {
   readonly canAddDevice = computed(
     () => this.newDeviceId().trim() !== '' && this.newDeviceProblem() === undefined,
   );
+
+  readonly remoteDialog = signal(false);
+  readonly remoteAddress = signal('');
+  readonly remoteKey = signal('');
+  readonly remoteProblem = signal<string | undefined>(undefined);
 
   readonly folderDialog = signal(false);
   /** Set while accepting an offer, whose id and sender are not up for editing. */
@@ -142,6 +154,43 @@ export class SyncthingTab {
     window.open('https://syncthing.net/downloads/', '_blank', 'noopener');
   }
 
+  /* Other machines */
+
+  async switchTo(target?: string): Promise<void> {
+    this.expanded.set(undefined);
+    await this.syncthing.switchTo(target);
+  }
+
+  showAddRemote(): void {
+    this.remoteAddress.set('');
+    this.remoteKey.set('');
+    this.remoteProblem.set(undefined);
+    this.remoteDialog.set(true);
+  }
+
+  async addRemote(): Promise<void> {
+    this.remoteProblem.set(undefined);
+    const problem = await this.syncthing.addRemote(this.remoteAddress(), this.remoteKey());
+    this.remoteProblem.set(problem);
+    if (problem === undefined) {
+      this.expanded.set(undefined);
+      this.remoteDialog.set(false);
+      this.remoteKey.set('');
+    }
+  }
+
+  async forgetRemote(id: string, name: string): Promise<void> {
+    const confirmed = await this.#confirm.confirm({
+      header: `Disconnect ${name}?`,
+      message:
+        'Rom Manager forgets its address and key. Syncthing keeps running there, and nothing stops syncing.',
+      acceptLabel: 'Disconnect',
+    });
+    if (confirmed) {
+      await this.syncthing.forgetRemote(id);
+    }
+  }
+
   /* Devices */
 
   showAddDevice(pending?: PendingDevice): void {
@@ -169,7 +218,8 @@ export class SyncthingTab {
     const confirmed = await this.#confirm.confirm({
       header: `Remove ${device.name}?`,
       message:
-        'This PC stops syncing every folder with it. Files stay where they are on both devices.',
+        `${this.remote()?.name ?? 'This PC'} stops syncing every folder with it. ` +
+        'Files stay where they are on both devices.',
       acceptLabel: 'Remove',
       danger: true,
     });
@@ -223,7 +273,7 @@ export class SyncthingTab {
       kind: 'add-folder',
       ...(offer === undefined ? {} : { folderId: offer.id }),
       label: this.newFolderLabel().trim(),
-      path: this.newFolderPath(),
+      path: this.newFolderPath().trim(),
       type: this.newFolderType(),
       keepOldCopies: this.newFolderKeep(),
       deviceIds: this.newFolderDevices(),
@@ -237,7 +287,7 @@ export class SyncthingTab {
     const confirmed = await this.#confirm.confirm({
       header: `Stop syncing ${folder.label}?`,
       message:
-        `Syncthing forgets this folder on this PC. The files in ${folder.path} are not deleted.` +
+        `Syncthing forgets this folder on ${this.place()}. The files in ${folder.path} are not deleted.` +
         (folder.carriesSaves ? ' Your game saves sync through it, so they will stop syncing.' : ''),
       acceptLabel: 'Stop syncing',
       danger: true,

@@ -1060,32 +1060,60 @@ export function registerIpcHandlers({
     return { watching: false };
   });
 
-  handle(logger, 'syncthing:overview', () => syncthing.overview());
+  const syncthingTarget = (request: { target?: unknown } | undefined): string | undefined => {
+    const target = request?.target;
+    if (target !== undefined && (typeof target !== 'string' || target === '')) {
+      // Never read as "this PC": that would send the change to the wrong machine.
+      throw invalidRequest('A Syncthing target must be a device ID.');
+    }
+    return target;
+  };
+
+  handle(logger, 'syncthing:overview', (request) => syncthing.overview(syncthingTarget(request)));
 
   handle(logger, 'syncthing:act', (request) => {
-    const action = parseSyncthingAction(request);
+    const action = parseSyncthingAction(request?.action);
     if (action === undefined) {
       throw invalidRequest('syncthing:act requires a complete action.');
     }
-    return syncthing.act(action);
+    return syncthing.act(action, syncthingTarget(request));
   });
 
   handle(logger, 'syncthing:ignores', async (request) => {
     if (typeof request?.folderId !== 'string' || request.folderId.trim() === '') {
       throw invalidRequest('syncthing:ignores requires a folder id.');
     }
-    const lines = await syncthing.ignoreLines(request.folderId);
+    const lines = await syncthing.ignoreLines(request.folderId, syncthingTarget(request));
     return lines === undefined ? {} : { lines };
   });
 
-  handle(logger, 'syncthing:watch', () => {
-    syncthing.watch((overview) => broadcast('syncthing:changed', overview));
+  handle(logger, 'syncthing:watch', (request) => {
+    syncthing.watch(
+      (overview) => broadcast('syncthing:changed', overview),
+      syncthingTarget(request),
+    );
     return { watching: true };
   });
 
   handle(logger, 'syncthing:unwatch', () => {
     syncthing.unwatch();
     return { watching: false };
+  });
+
+  handle(logger, 'syncthing:remotes', async () => ({ remotes: await syncthing.remotes() }));
+
+  handle(logger, 'syncthing:add-remote', (request) => {
+    if (typeof request?.address !== 'string' || typeof request.apiKey !== 'string') {
+      throw invalidRequest('syncthing:add-remote requires an address and an API key.');
+    }
+    return syncthing.addRemote(request.address, request.apiKey);
+  });
+
+  handle(logger, 'syncthing:forget-remote', async (request) => {
+    if (typeof request?.id !== 'string') {
+      throw invalidRequest('syncthing:forget-remote requires a device ID.');
+    }
+    return { remotes: await syncthing.forgetRemote(request.id) };
   });
 
   handle(logger, 'sync:choose-directory', async (request, event) => {

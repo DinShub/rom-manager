@@ -30,6 +30,11 @@
   min-width: 0;
 }
 
+.st__switch {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
 .st__spacer {
   flex: 1 1 auto;
 }

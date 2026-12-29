@@ -1,6 +1,7 @@
 import { isAbsolutePath, pathKey } from '../library/paths';
 import { formatDeviceId, isValidDeviceId, sameDeviceId } from './device-id';
 import type { NewFolderType } from './syncthing-api';
+import type { SyncthingRemote } from './syncthing-remote';
 import type { SyncthingPresence } from './sync-status';
 
 /**
@@ -129,6 +130,8 @@ export interface PendingFolder {
 }
 
 export interface SyncthingOverview {
+  /** Whose Syncthing this is; absent for this PC's own. */
+  readonly remote?: SyncthingRemote;
   readonly presence: SyncthingPresence;
   /** This PC's own settings; its name is what the other devices see. */
   readonly pc?: PcSettings;
@@ -239,9 +242,17 @@ export interface OverviewAnswers {
   /** Device id → folder id → `db/completion`. */
   readonly completion: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly saves: {
-    readonly folderId?: string;
+    readonly folderIds: readonly string[];
     readonly directories: readonly string[];
   };
+}
+
+/** What a daemon calls itself, which other devices see when it is added. */
+export function readOwnName(config: unknown, myId: string): string | undefined {
+  const me = list(record(config)['devices'])
+    .map(record)
+    .find((device) => device['deviceID'] === myId);
+  return text(me?.['name']);
 }
 
 /** Folders and who they are shared with, before anything else is asked. */
@@ -304,7 +315,7 @@ export function buildOverview(answers: OverviewAnswers): SyncthingOverview {
           errorCount: Math.max(number(status['pullErrors']), fileErrors.length),
           keepsOldCopies: text(record(raw['versioning'])['type']) !== undefined,
           deviceIds: shares.find((share) => share.id === id)?.deviceIds ?? [],
-          carriesSaves: id === answers.saves.folderId || savesPaths.has(pathKey(path)),
+          carriesSaves: answers.saves.folderIds.includes(id) || savesPaths.has(pathKey(path)),
           settings: readFolderSettings(raw, id),
         },
       ];
@@ -815,7 +826,7 @@ function defined(fields: Record<string, unknown>): Record<string, unknown> {
 /** Why a pasted id cannot be added, or `undefined` when it can. */
 export function deviceIdProblem(
   id: string,
-  overview: Pick<SyncthingOverview, 'devices' | 'presence'>,
+  overview: Pick<SyncthingOverview, 'devices' | 'presence' | 'remote'>,
 ): string | undefined {
   if (!isValidDeviceId(id)) {
     return 'That is not a valid device ID. Check for a missing or mistyped character.';
@@ -826,7 +837,7 @@ export function deviceIdProblem(
     presence.myId !== undefined &&
     sameDeviceId(presence.myId, id)
   ) {
-    return "That is this PC's own ID. Use the one shown on the other device.";
+    return `That is ${overview.remote?.name ?? 'this PC'}'s own ID. Use the one shown on the other device.`;
   }
   const existing = overview.devices.find((device) => sameDeviceId(device.id, id));
   return existing === undefined ? undefined : `That device is already here, as "${existing.name}".`;

@@ -9,9 +9,9 @@
         {{ kind === 'folder' ? 'Name' : 'Nickname' }}
         <input hlmInput name="name" autocomplete="off" [(ngModel)]="draft.name" />
         @if (kind === 'pc') {
-          <span class="st__muted">What this PC is called when another device adds it.</span>
+          <span class="st__muted">What {{ place() }} is called when another device adds it.</span>
         } @else if (kind === 'device') {
-          <span class="st__muted">Shown on this PC only.</span>
+          <span class="st__muted">Shown on {{ place() }} only.</span>
         }
       </label>
 

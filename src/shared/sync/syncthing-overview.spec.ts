@@ -35,7 +35,7 @@ function overview(answers: Partial<OverviewAnswers> = {}): SyncthingOverview {
     folderStatus: { saves: { state: 'idle' } },
     folderErrors: {},
     completion: {},
-    saves: { directories: [] },
+    saves: { folderIds: [], directories: [] },
     ...answers,
   });
 }
@@ -52,7 +52,7 @@ describe('the Syncthing overview', () => {
 
   it('marks the folder the saves go to, however its path is written', () => {
     expect(overview().folders[0]?.carriesSaves).toBe(false);
-    const view = overview({ saves: { directories: ['d:/saves'] } });
+    const view = overview({ saves: { folderIds: [], directories: ['d:/saves'] } });
     expect(view.folders[0]?.carriesSaves).toBe(true);
   });
 

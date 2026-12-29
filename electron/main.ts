@@ -4,7 +4,7 @@
 // file's — so a statement at the top of this file is not actually first. The
 // banner is the only place in the output that is. See the comment there for why
 // the default of 4 was the wrong number for a scanner.
-import { app, BrowserWindow, Menu, net, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, net, safeStorage, session, shell } from 'electron';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -38,6 +38,7 @@ import { ScreenScraperClient } from './scrape/screenscraper-client';
 import { ScrapeStore } from './scrape/scrape-store';
 import { SyncStore } from './sync/sync-store';
 import { SyncthingConsole } from './sync/syncthing-console';
+import { SyncthingRemotes } from './sync/syncthing-remotes';
 import { SettingsStore } from './settings-store';
 import { createTaskManager } from './tasks';
 import { createUpdater, resolveUpdateAvailability } from './update/updater';
@@ -357,7 +358,12 @@ function bootstrap(): void {
     userDataPath,
     installer: retroarchInstaller,
   });
-  const syncthing = new SyncthingConsole({ sync, settings, logger });
+  const syncthing = new SyncthingConsole({
+    sync,
+    remotes: new SyncthingRemotes({ userDataPath, cipher: safeStorage, logger }),
+    settings,
+    logger,
+  });
   // §23.6: the kick when a managed session ends. Handed to the launch store as a
   // callback rather than a dependency, so a launch never waits on Syncthing and
   // the two can be built in either order.
