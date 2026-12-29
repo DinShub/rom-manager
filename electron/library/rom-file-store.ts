@@ -8,7 +8,7 @@ import {
 } from '../../src/shared/library/gamelist';
 import type { GamelistRemoval } from '../../src/shared/library/gamelist';
 import { readSystemGamelist } from '../../src/shared/library/gamelist-io';
-import { libraryLayout } from '../../src/shared/library/layout';
+import { resolveLibraryLayout } from '../../src/shared/library/layout';
 import type { GamelistLocation, LibraryLayout } from '../../src/shared/library/layout';
 import { planRomOperation } from '../../src/shared/library/file-ops';
 import type { RomOperationRequest, SystemGamelistPlan } from '../../src/shared/library/file-ops';
@@ -139,7 +139,7 @@ export class RomFileStore {
     }
 
     const location = (await this.#settings.read()).gamelistLocation;
-    const layout = libraryLayout(this.#fs, rootPath);
+    const layout = await resolveLibraryLayout(this.#fs, rootPath);
     const gamelistWrites = await this.#resolveGamelistWrites(layout, location, plan.gamelists);
 
     const report = await runFileTransaction(this.#fs, async (tx) => {
@@ -211,7 +211,7 @@ export class RomFileStore {
     }
 
     const location = (await this.#settings.read()).gamelistLocation;
-    const layout = libraryLayout(this.#fs, rootPath);
+    const layout = await resolveLibraryLayout(this.#fs, rootPath);
 
     const bySystem = new Map<string, GamelistRemoval[]>();
     for (const entry of entries) {

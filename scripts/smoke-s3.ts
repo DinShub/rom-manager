@@ -36,6 +36,7 @@ import { nodeLibraryFs } from '../electron/library/node-fs';
 import { watchLibrary } from '../electron/library/watcher';
 import { createLogger, flushLogs } from '../electron/logger';
 import { ThumbnailCache } from '../electron/media/thumbnails';
+import { libraryLayout } from '../src/shared/library/layout';
 import { mergeScan } from '../src/shared/library/library-index';
 import type { LibraryIndex } from '../src/shared/library/library-index';
 import { scanLibrary } from '../src/shared/library/scanner';
@@ -337,7 +338,7 @@ async function main(): Promise<void> {
     }
 
     const changes: string[][] = [];
-    const watcher = watchLibrary(root, {
+    const watcher = watchLibrary(libraryLayout(nodeLibraryFs, root), {
       logger: noopLogger,
       onChange: (systems) => changes.push([...systems]),
       debounceMs: 120,

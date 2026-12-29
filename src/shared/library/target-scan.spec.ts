@@ -78,20 +78,23 @@ describe('resolveTargetProfile — ES-DE joins (task 18.4)', () => {
   it('is per-file: a present ROM is skipped while its absent cover copies', () => {
     const plan = planOf([
       rom('Roms/gba/Zelda.gba', 'gba'),
-      media('Data/gba/covers/Zelda.png', 'gba'),
+      media('ES-DE/downloaded_media/gba/covers/Zelda.png', 'gba'),
     ]);
     const listing = listingOf({
-      '': { dirs: ['Roms', 'Data'] },
+      '': { dirs: ['Roms', 'ES-DE'] },
       Roms: { dirs: ['gba'] },
       'Roms/gba': { files: ['Zelda.gba'] },
-      Data: { dirs: ['gba'] },
-      'Data/gba': { dirs: ['covers'] },
-      'Data/gba/covers': { files: [] }, // no cover yet
+      'ES-DE': { dirs: ['downloaded_media'] },
+      'ES-DE/downloaded_media': { dirs: ['gba'] },
+      'ES-DE/downloaded_media/gba': { dirs: ['covers'] },
+      'ES-DE/downloaded_media/gba/covers': { files: [] }, // no cover yet
     });
     const profile = resolveTargetProfile('es-de', plan, listing);
     const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
 
-    expect(synced.files.map((file) => file.path)).toEqual(['Data/gba/covers/Zelda.png']);
+    expect(synced.files.map((file) => file.path)).toEqual([
+      'ES-DE/downloaded_media/gba/covers/Zelda.png',
+    ]);
     expect(diff.gamesNew).toBe(0); // the ROM is present, so the game is not "new"
     expect(diff.filesToCopy).toBe(1);
   });
@@ -116,7 +119,7 @@ describe('resolveTargetProfile — ES-DE joins (task 18.4)', () => {
       [
         {
           kind: 'gamelist',
-          path: 'gamelists/gba/gamelist.xml',
+          path: 'ES-DE/gamelists/gba/gamelist.xml',
           system: 'gba',
           basenames: ['Zelda'],
         },
@@ -271,13 +274,13 @@ describe('resolveTargetProfile — ES-DE real on-disk layout (§19.3)', () => {
     const plan = planOf(
       [
         rom('Roms/gba/Golden Sun (USA, Europe).gba', 'gba'),
-        media('Data/gba/covers/Golden Sun (USA, Europe).png', 'gba'),
+        media('ES-DE/downloaded_media/gba/covers/Golden Sun (USA, Europe).png', 'gba'),
         bios('scph5501.bin', 'psx'),
       ],
       [
         {
           kind: 'gamelist',
-          path: 'gamelists/gba/gamelist.xml',
+          path: 'ES-DE/gamelists/gba/gamelist.xml',
           system: 'gba',
           basenames: ['Golden Sun (USA, Europe)'],
         },
@@ -302,10 +305,10 @@ describe('resolveTargetProfile — ES-DE real on-disk layout (§19.3)', () => {
     });
   });
 
-  it('writes a genuinely new game into the card’s ES-DE folders, never a second Data/', () => {
+  it('writes a genuinely new game into the card’s ES-DE folders, never a second tree', () => {
     const plan = planOf([
       rom('Roms/gba/Metroid Fusion (USA).gba', 'gba'),
-      media('Data/gba/covers/Metroid Fusion (USA).png', 'gba'),
+      media('ES-DE/downloaded_media/gba/covers/Metroid Fusion (USA).png', 'gba'),
     ]);
     const profile = resolveTargetProfile('es-de', plan, esdeCard());
     const { plan: synced, diff } = applyTargetProfile(plan, profile, { overwrite: false });
@@ -315,5 +318,57 @@ describe('resolveTargetProfile — ES-DE real on-disk layout (§19.3)', () => {
       'ROMs/gba/Metroid Fusion (USA).gba',
       'ES-DE/downloaded_media/gba/covers/Metroid Fusion (USA).png',
     ]);
+  });
+
+  const syncOne = (listing: TargetListing) => {
+    const plan = planOf(
+      [
+        rom('Roms/gba/Zelda.gba', 'gba'),
+        media('ES-DE/downloaded_media/gba/covers/Zelda.png', 'gba'),
+      ],
+      [
+        {
+          kind: 'gamelist',
+          path: 'ES-DE/gamelists/gba/gamelist.xml',
+          system: 'gba',
+          basenames: ['Zelda'],
+        },
+      ],
+    );
+    const profile = resolveTargetProfile('es-de', plan, listing);
+    return applyTargetProfile(plan, profile, { overwrite: false }).plan;
+  };
+
+  it('repairs a card from an older export: Data/ + gamelists/ do not count as ES-DE folders', () => {
+    const synced = syncOne(
+      listingOf({
+        '': { dirs: ['Roms', 'Data', 'gamelists'] },
+        Roms: { dirs: ['gba'] },
+        'Roms/gba': { files: ['Zelda.gba'] },
+        Data: { dirs: ['gba'] },
+        'Data/gba': { dirs: ['covers'] },
+        'Data/gba/covers': { files: ['Zelda.png'] },
+        gamelists: { dirs: ['gba'] },
+        'gamelists/gba': { files: ['gamelist.xml'] },
+      }),
+    );
+    expect(synced.files.map((file) => file.path)).toEqual([
+      'ES-DE/downloaded_media/gba/covers/Zelda.png', // the ROM is already there
+    ]);
+    expect(synced.documents[0]?.path).toBe('ES-DE/gamelists/gba/gamelist.xml');
+  });
+
+  it('writes straight into a target that is itself the ES-DE folder', () => {
+    const synced = syncOne(
+      listingOf({
+        '': { dirs: ['downloaded_media', 'gamelists'] },
+        downloaded_media: { dirs: [] },
+        gamelists: { dirs: [] },
+      }),
+    );
+    expect(synced.files.map((file) => file.path)).toContain(
+      'downloaded_media/gba/covers/Zelda.png',
+    );
+    expect(synced.documents[0]?.path).toBe('gamelists/gba/gamelist.xml');
   });
 });

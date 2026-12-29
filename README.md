@@ -157,7 +157,9 @@ A **Play** action on any game runs it in an emulator:
 ### Export — ES-DE and muOS
 Produce a package another device can read directly, containing **ROMs + media +
 gamelists** (+ optional BIOS):
-- **ES-DE format** — the standard `Roms/` · `Data/<type>/` · `gamelists/` tree.
+- **ES-DE format** — `Roms/` plus an `ES-DE/` folder holding `downloaded_media/<system>/<type>/`
+  and `gamelists/`, which is where ES-DE itself keeps them. In **Cocoon**, choose that `ES-DE`
+  folder under *Settings → Library & Data → ES-DE Integration* and start the sync.
 - **muOS format** — the layout cheap ARM handhelds read (Anbernic RG35XX/40XX, TrimUI,
   Miyoo Flip…): `ROMS/` plus a `MUOS/info` catalogue, with folder names resolved through
   muOS's own alias index so cores auto-assign and artwork lands, a favourites collection,
@@ -299,6 +301,9 @@ so anything it writes stays directly consumable by ES-DE:
     └── …
 ```
 
+- A folder or card written by the **ES-DE export** opens as a library too: when `Data/` and
+  `gamelists/` are absent or empty and there is an `ES-DE/` folder, the app reads and writes
+  `ES-DE/downloaded_media/` and `ES-DE/gamelists/` instead.
 - Only **`Roms/`** is required to open a library. `Data/`, `gamelists/`, and `BIOS/` are
   created as needed.
 - A game's **ROM, its media, and its gamelist entry are joined by filename-without-

@@ -1,3 +1,4 @@
+import { EXPORT_DATA_DIRECTORY, EXPORT_GAMELISTS_DIRECTORY } from './export-plan';
 import type { ExportDocument, ExportFile, ExportFormat, ExportPlan } from './export-plan';
 import { normaliseMuosFolderKey, resolveMuosSystem } from '../muos/muos-systems';
 
@@ -17,10 +18,12 @@ import { normaliseMuosFolderKey, resolveMuosSystem } from '../muos/muos-systems'
  * The joins that decide "the same folder already lives here" (§19.3, §19.6):
  * - **ES-DE category folders** are matched against the card's *real* ES-DE
  *   layout, not only the app's internal one — media lives at
- *   `ES-DE/downloaded_media/` (ES-DE 3.x) as often as at `Data/`, gamelists at
- *   `ES-DE/gamelists/`, and BIOS at `Games/BIOS/` as often as `BIOS/`. Each
+ *   `ES-DE/downloaded_media/` or a bare `downloaded_media/`, gamelists beside it,
+ *   and BIOS at `Games/BIOS/` as often as `BIOS/`. Each
  *   category carries the locations a card might use, and sync writes into the one
- *   the card already has, so it never forks a second `Data/` beside the ES-DE tree.
+ *   the card already has, so it never forks a second tree. The `Data/` + `gamelists/`
+ *   that this app's exports used to write is *not* one of them: no frontend reads
+ *   it, so syncing such a card writes the real ES-DE folders instead.
  * - **muOS ROM folders** are matched by muOS's own **system equivalence**
  *   (`ROMS/gba` ≡ a card's `ROMS/GBA` ≡ `ROMS/nintendogba`, §18.2).
  * - within a resolved base, remaining segments (the `<system>`, the media type)
@@ -100,10 +103,15 @@ export interface TargetDiff {
  */
 interface CategoryLocation {
   readonly label: string;
-  /** The plan's own top segment(s) for this category, e.g. `Data` or `MUOS/info/name`. */
+  /** The plan's own top segment(s) for this category, e.g. `ES-DE/gamelists` or `MUOS/info/name`. */
   readonly canonical: string;
   /** Where a card might keep it, each a POSIX path (possibly multi-segment). */
   readonly candidates: readonly string[];
+  /**
+   * Candidates that only count when the card also has this other root folder —
+   * for a name too generic to identify the layout on its own.
+   */
+  readonly onlyBeside?: Readonly<Record<string, string>>;
   /** Only shown in the confirmation when the plan actually carries BIOS. */
   readonly biosOnly?: boolean;
   /** The ROM category whose child folder matches by muOS system equivalence. */
@@ -113,14 +121,21 @@ interface CategoryLocation {
 const CATEGORY_LOCATIONS: Readonly<Record<ExportFormat, readonly CategoryLocation[]>> = {
   'es-de': [
     { label: 'ROMs', canonical: 'Roms', candidates: ['Roms'] },
-    // ES-DE 3.x keeps media under `ES-DE/downloaded_media`; the app's own tree
-    // (§2) calls it `Data`. Either — plus a bare `downloaded_media` — is honoured.
+    // ES-DE keeps media under `ES-DE/downloaded_media`; a bare `downloaded_media`
+    // is honoured for a target that is itself the ES-DE folder.
     {
       label: 'Media',
-      canonical: 'Data',
-      candidates: ['ES-DE/downloaded_media', 'downloaded_media', 'Data'],
+      canonical: EXPORT_DATA_DIRECTORY,
+      candidates: ['ES-DE/downloaded_media', 'downloaded_media'],
     },
-    { label: 'Gamelists', canonical: 'gamelists', candidates: ['ES-DE/gamelists', 'gamelists'] },
+    // A bare `gamelists` alone is what this app's older exports left beside `Data/`;
+    // only next to `downloaded_media` is it a folder a frontend reads.
+    {
+      label: 'Gamelists',
+      canonical: EXPORT_GAMELISTS_DIRECTORY,
+      candidates: ['ES-DE/gamelists', 'gamelists'],
+      onlyBeside: { gamelists: 'downloaded_media' },
+    },
     // BIOS is the emulator's `system` dir, not ES-DE's — commonly `BIOS/`, but
     // `Games/BIOS/` on many Android/handheld cards. The populated one wins.
     {
@@ -292,8 +307,8 @@ interface ResolvedDir {
 
 /**
  * Resolves one of the plan's directories to the card. Its leading segments name a
- * category (`Data/…`, `ROMS/…`); that category's *base* is resolved to whichever
- * location the card actually uses, then the remaining segments walk under it.
+ * category (`ES-DE/gamelists/…`, `ROMS/…`); that category's *base* is
+ * resolved to whichever location the card actually uses, then the remaining segments walk under it.
  */
 function resolvePlanDir(
   format: ExportFormat,
@@ -337,6 +352,10 @@ function resolveCategoryBase(
 
   let best: { path: string; entries: number } | undefined;
   for (const candidate of category.candidates) {
+    const sibling = category.onlyBeside?.[candidate];
+    if (sibling !== undefined && !resolvePlainPath(listing, [sibling]).exists) {
+      continue;
+    }
     const resolved = resolvePlainPath(listing, candidate.split('/'));
     if (!resolved.exists) {
       continue;

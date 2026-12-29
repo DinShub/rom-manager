@@ -4,7 +4,7 @@ import { isDirectoryLike, isFileLike, pooledMap } from './fs';
 import type { DirectoryEntry, LibraryFs } from './fs';
 import type { GamelistEntry } from './gamelist';
 import { gamelistIndex, readSystemGamelist } from './gamelist-io';
-import { DEFAULT_GAMELIST_LOCATION, libraryLayout, systemLayout } from './layout';
+import { DEFAULT_GAMELIST_LOCATION, resolveLibraryLayout, systemLayout } from './layout';
 import type { GamelistLocation, LibraryLayout } from './layout';
 import { readMediaCatalog } from './media-resolver';
 import type { MediaCatalog } from './media-resolver';
@@ -59,7 +59,7 @@ export async function scanLibrary(fs: LibraryFs, options: ScanOptions): Promise<
   const now = options.now ?? ((): Date => new Date());
   const signal = options.signal;
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
-  const layout = libraryLayout(fs, options.rootPath);
+  const layout = await resolveLibraryLayout(fs, options.rootPath);
 
   const warnings: ScanWarning[] = [];
   const systems: SystemEntry[] = [];

@@ -15,7 +15,7 @@ import type {
 } from '../../src/shared/library/export-plan';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import { readSystemGamelist } from '../../src/shared/library/gamelist-io';
-import { libraryLayout } from '../../src/shared/library/layout';
+import { resolveLibraryLayout } from '../../src/shared/library/layout';
 import type { GamelistLocation } from '../../src/shared/library/layout';
 import { samePath } from '../../src/shared/library/paths';
 import { mergeNameJson } from '../../src/shared/muos/muos-plan';
@@ -355,7 +355,7 @@ async function filteredGamelistText(
   options: ExportRunOptions,
   gamelist: ExportGamelistDocument,
 ): Promise<string> {
-  const layout = libraryLayout(fs, options.rootPath);
+  const layout = await resolveLibraryLayout(fs, options.rootPath);
   const existing = await readSystemGamelist(fs, layout, gamelist.system, {
     location: options.gamelistLocation,
   });

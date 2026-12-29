@@ -2,6 +2,7 @@ import { identifyInventory } from '../bios/bios-inventory';
 import { collectionKey } from './collections';
 import { gameKey } from './library-index';
 import type { GameRef, IndexedGame, LibraryIndex } from './library-index';
+import { ESDE_GAMELISTS_DIRECTORY, ESDE_MEDIA_DIRECTORY } from './model';
 import { MEDIA_TYPES } from './media';
 import type { MediaType } from './media';
 import {
@@ -33,8 +34,8 @@ import { fileNameOf } from './paths';
  */
 
 /**
- * Which on-disk contract an export writes (§18). ES-DE's `Roms`/`Data`/
- * `gamelists` tree, or muOS's `ROMS` + `MUOS/info` tree — the same scope, target,
+ * Which on-disk contract an export writes (§18). ES-DE's `Roms` +
+ * `ES-DE/{downloaded_media,gamelists}` tree, or muOS's `ROMS` + `MUOS/info` tree — the same scope, target,
  * overwrite and progress machinery, only the layout and generated side files
  * differ, so both produce an {@link ExportPlan} and one executor runs it (§18.11).
  */
@@ -178,8 +179,14 @@ export interface ExportPlan {
 }
 
 export const EXPORT_ROMS_DIRECTORY = 'Roms';
-export const EXPORT_DATA_DIRECTORY = 'Data';
-export const EXPORT_GAMELISTS_DIRECTORY = 'gamelists';
+/**
+ * Media and gamelists go where ES-DE itself keeps them: its application data
+ * folder, `ES-DE/`. That is deliberately *not* the library's own `Data/` and
+ * `gamelists/` (§2) — nothing on a device looks for those names, so frontends
+ * that read an ES-DE folder (ES-DE, Cocoon) would find the ROMs but no artwork.
+ */
+export const EXPORT_DATA_DIRECTORY = ESDE_MEDIA_DIRECTORY;
+export const EXPORT_GAMELISTS_DIRECTORY = ESDE_GAMELISTS_DIRECTORY;
 export const EXPORT_BIOS_DIRECTORY = 'BIOS';
 const GAMELIST_FILE_NAME = 'gamelist.xml';
 

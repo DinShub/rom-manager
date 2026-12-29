@@ -150,7 +150,7 @@ export class ExportWizard {
 
   /** Dropdown options — cleaner than a wall of radio buttons for one-of-N choices. */
   readonly formatOptions: { label: string; value: ExportFormat }[] = [
-    { label: 'ES-DE — Roms / Data / gamelists tree', value: 'es-de' },
+    { label: 'ES-DE — Roms + ES-DE folder (also for Cocoon)', value: 'es-de' },
     { label: 'muOS — handheld (ROMS + catalogue art)', value: 'muos' },
   ];
   readonly targetOptions: { label: string; value: TargetKind }[] = [

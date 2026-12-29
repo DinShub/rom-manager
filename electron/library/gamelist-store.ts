@@ -2,7 +2,7 @@ import type { IpcError } from '../../src/shared/ipc/errors';
 import type { LibraryWriteFs } from '../../src/shared/library/fs';
 import { markManualFields } from '../../src/shared/library/gamelist';
 import { readSystemGamelist, writeSystemGamelist } from '../../src/shared/library/gamelist-io';
-import { libraryLayout } from '../../src/shared/library/layout';
+import { resolveLibraryLayout } from '../../src/shared/library/layout';
 import type { LibraryDiff } from '../../src/shared/library/diff';
 import { findGame } from '../../src/shared/library/library-index';
 import type { IndexedGame } from '../../src/shared/library/library-index';
@@ -75,7 +75,7 @@ export class GamelistStore {
     }
 
     const location = (await this.#settings.read()).gamelistLocation;
-    const layout = libraryLayout(this.#fs, rootPath);
+    const layout = await resolveLibraryLayout(this.#fs, rootPath);
     const existing = await readSystemGamelist(this.#fs, layout, system, { location });
     const metadata = withManualFields(game.metadata, request.metadata, request.manual === true);
 
@@ -154,7 +154,7 @@ export class GamelistStore {
     }
 
     const location = (await this.#settings.read()).gamelistLocation;
-    const layout = libraryLayout(this.#fs, rootPath);
+    const layout = await resolveLibraryLayout(this.#fs, rootPath);
 
     // Resolve each edit to a game and its final metadata, grouped by system —
     // one gamelist file per system, so one read and one write covers a whole

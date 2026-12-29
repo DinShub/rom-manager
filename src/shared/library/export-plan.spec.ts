@@ -70,10 +70,13 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
     const cover = media.find(
       (file) => file.mediaType === 'covers' && file.from === golden.media.covers,
     );
-    expect(cover?.path).toBe('Data/gba/covers/Golden Sun (USA, Europe).png');
+    expect(cover?.path).toBe('ES-DE/downloaded_media/gba/covers/Golden Sun (USA, Europe).png');
     // A differently-cased source keeps its own on-disk spelling in the export.
     expect(
-      media.some((file) => file.path === 'Data/gba/titlescreens/golden sun (usa, europe).png'),
+      media.some(
+        (file) =>
+          file.path === 'ES-DE/downloaded_media/gba/titlescreens/golden sun (usa, europe).png',
+      ),
     ).toBe(true);
 
     // ROM bytes are summed for the preview; media sizes are not indexed.
@@ -94,7 +97,7 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
       (entry) => entry.kind === 'gamelist' && entry.system === 'gba',
     );
     expect(gba?.kind).toBe('gamelist');
-    expect(gba?.path).toBe('gamelists/gba/gamelist.xml');
+    expect(gba?.path).toBe('ES-DE/gamelists/gba/gamelist.xml');
     if (gba?.kind === 'gamelist') {
       expect(gba.basenames).toContain('Golden Sun (USA, Europe)');
       expect(gba.basenames).toContain('Advance Wars (USA)');

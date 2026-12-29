@@ -1,5 +1,7 @@
 import type { LibraryFs } from './fs';
 import {
+  ESDE_GAMELISTS_DIRECTORY,
+  ESDE_MEDIA_DIRECTORY,
   GAMELIST_FILE_NAME,
   LIBRARY_BIOS_DIRECTORY,
   LIBRARY_DATA_DIRECTORY,
@@ -88,6 +90,7 @@ export function biosDirectoryFor(fs: LibraryFs, rootPath: string, biosPath?: str
     : fs.join(rootPath, LIBRARY_BIOS_DIRECTORY);
 }
 
+/** This app's own folder names, with no look at the disk — see {@link resolveLibraryLayout}. */
 export function libraryLayout(fs: LibraryFs, rootPath: string): LibraryLayout {
   return {
     rootPath,
@@ -95,6 +98,46 @@ export function libraryLayout(fs: LibraryFs, rootPath: string): LibraryLayout {
     dataPath: fs.join(rootPath, LIBRARY_DATA_DIRECTORY),
     gamelistsPath: fs.join(rootPath, LIBRARY_GAMELISTS_DIRECTORY),
   };
+}
+
+/**
+ * The layout a root actually uses: this app's `Data/` + `gamelists/`, or the
+ * `ES-DE/` folder an ES-DE export (§9) writes, so an exported card opens as a
+ * library with its artwork and metadata.
+ *
+ * The app's own folders win as soon as either holds anything. A PC library often
+ * has an ES-DE install beside it, and switching such a library over would hide
+ * the user's data and write into another program's folder. An unreadable folder
+ * counts as holding something, for the same reason.
+ */
+export async function resolveLibraryLayout(
+  fs: LibraryFs,
+  rootPath: string,
+): Promise<LibraryLayout> {
+  const own = libraryLayout(fs, rootPath);
+  const esde: LibraryLayout = {
+    ...own,
+    dataPath: fs.join(rootPath, ...ESDE_MEDIA_DIRECTORY.split('/')),
+    gamelistsPath: fs.join(rootPath, ...ESDE_GAMELISTS_DIRECTORY.split('/')),
+  };
+
+  const present = await Promise.all(
+    [esde.dataPath, esde.gamelistsPath].map(
+      async (directory) => (await fs.stat(directory).catch(() => undefined))?.kind === 'directory',
+    ),
+  );
+  if (!present.includes(true)) {
+    return own;
+  }
+  const used = await Promise.all(
+    [own.dataPath, own.gamelistsPath].map((directory) =>
+      fs.readDirectory(directory).then(
+        (entries) => entries.length > 0,
+        () => true,
+      ),
+    ),
+  );
+  return used.includes(true) ? own : esde;
 }
 
 export function systemLayout(

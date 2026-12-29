@@ -2,11 +2,7 @@ import { watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import path from 'node:path';
 
-import {
-  LIBRARY_DATA_DIRECTORY,
-  LIBRARY_GAMELISTS_DIRECTORY,
-  LIBRARY_ROMS_DIRECTORY,
-} from '../../src/shared/library/model';
+import type { LibraryLayout } from '../../src/shared/library/layout';
 import type { Logger } from '../logger';
 import { wasSelfWritten } from './self-writes';
 
@@ -50,7 +46,11 @@ export interface LibraryWatcher {
   close(): void;
 }
 
-export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): LibraryWatcher {
+export function watchLibrary(
+  layout: LibraryLayout,
+  options: LibraryWatcherOptions,
+): LibraryWatcher {
+  const { rootPath } = layout;
   const log = options.logger.child('watch');
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS;
   const watchers: FSWatcher[] = [];
@@ -89,7 +89,7 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
     if (relativePath !== null && wasSelfWritten(path.join(watchedDir, relativePath))) {
       return;
     }
-    // The first segment under `Roms/`, `Data/` or `gamelists/` is the system.
+    // The first segment under the ROM, media or gamelist folder is the system.
     const [system] = (relativePath ?? '').split(path.sep);
     if (system === undefined || system === '') {
       // An unattributable event (a rename at the top level, a null name).
@@ -106,12 +106,7 @@ export function watchLibrary(rootPath: string, options: LibraryWatcherOptions): 
     timer.unref?.();
   };
 
-  for (const directory of [
-    LIBRARY_ROMS_DIRECTORY,
-    LIBRARY_DATA_DIRECTORY,
-    LIBRARY_GAMELISTS_DIRECTORY,
-  ]) {
-    const target = path.join(rootPath, directory);
+  for (const target of [layout.romsPath, layout.dataPath, layout.gamelistsPath]) {
     try {
       const watcher = watch(target, { recursive: true, persistent: false }, (_event, name) =>
         record(target, typeof name === 'string' ? name : null),
