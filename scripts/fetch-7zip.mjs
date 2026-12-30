@@ -23,7 +23,17 @@
 
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,7 +84,9 @@ function findAll(dir, name, found = []) {
 const lock = JSON.parse(readFileSync(lockPath, 'utf8'));
 
 if (!force && staged(lock)) {
-  console.log(`[fetch-7zip] 7-Zip ${lock.version} already staged and verified in resources/7-Zip/.`);
+  console.log(
+    `[fetch-7zip] 7-Zip ${lock.version} already staged and verified in resources/7-Zip/.`,
+  );
   process.exit(0);
 }
 
@@ -117,11 +129,10 @@ try {
   mkdirSync(extractDir, { recursive: true });
   // `windowsVerbatimArguments` because msiexec wants TARGETDIR="path", not "TARGETDIR=path",
   // which is exactly what Node's own quoting would produce for a path containing spaces.
-  const msi = spawnSync(
-    'msiexec.exe',
-    ['/a', `"${msiPath}"`, '/qn', `TARGETDIR="${extractDir}"`],
-    { windowsVerbatimArguments: true, stdio: 'inherit' },
-  );
+  const msi = spawnSync('msiexec.exe', ['/a', `"${msiPath}"`, '/qn', `TARGETDIR="${extractDir}"`], {
+    windowsVerbatimArguments: true,
+    stdio: 'inherit',
+  });
   if (msi.status !== 0) fail(`msiexec /a failed with exit code ${msi.status}.`);
 
   // 4. Verify what came out, then stage it.

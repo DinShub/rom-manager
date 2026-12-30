@@ -53,7 +53,11 @@ import { nodeLibraryFs } from '../electron/library/node-fs';
 import { isMetered, resetMeteredCache } from '../electron/net/metered';
 import { SettingsStore } from '../electron/settings-store';
 import type { Logger } from '../electron/logger';
-import { FORCE_DEV_UPDATES_ENV, createUpdater, resolveUpdateAvailability } from '../electron/update/updater';
+import {
+  FORCE_DEV_UPDATES_ENV,
+  createUpdater,
+  resolveUpdateAvailability,
+} from '../electron/update/updater';
 import { describeUpdateState, resolveCheckDecision } from '../src/shared/app/update';
 import type { UpdateState } from '../src/shared/app/update';
 import type { LibraryDiff } from '../src/shared/library/diff';
@@ -174,7 +178,9 @@ async function waitUntil(
 }
 
 /** The raw PowerShell run, so the command itself is exercised, not just parsed. */
-function runRealProbe(timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runRealProbe(
+  timeoutMs: number,
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
@@ -273,7 +279,10 @@ async function checkDegradation(): Promise<void> {
   };
   let clock = 1_000_000;
   const now = (): number => clock;
-  check('the first call probes', (await isMetered({ probe: counting, now })) === true && probes === 1);
+  check(
+    'the first call probes',
+    (await isMetered({ probe: counting, now })) === true && probes === 1,
+  );
   await isMetered({ probe: counting, now });
   await isMetered({ probe: counting, now });
   check('two more calls inside the TTL reuse it', probes === 1, `${probes} spawn(s)`);
@@ -395,10 +404,23 @@ function filler(seed: string, size: number): Buffer {
 }
 
 /** `7z a` from inside `cwd`, so the archive holds bare names and no folder. */
-function sevenZipAdd(archive: string, cwd: string, names: readonly string[], password?: string): void {
+function sevenZipAdd(
+  archive: string,
+  cwd: string,
+  names: readonly string[],
+  password?: string,
+): void {
   execFileSync(
     SEVEN_ZIP_EXE,
-    ['a', '-t7z', '-bso0', '-bsp0', ...(password === undefined ? [] : [`-p${password}`]), archive, ...names],
+    [
+      'a',
+      '-t7z',
+      '-bso0',
+      '-bsp0',
+      ...(password === undefined ? [] : [`-p${password}`]),
+      archive,
+      ...names,
+    ],
     { cwd, stdio: ['ignore', 'ignore', 'pipe'] },
   );
 }
@@ -459,7 +481,10 @@ function buildRar(entries: readonly { name: string; bytes: Buffer }[]): Buffer {
 async function checkArchiveImport(work: string): Promise<void> {
   console.log('\nThe bundled 7-Zip console (§8.5.2, task 22.1)');
   check('7z.exe is in resources/7-Zip/', existsSync(SEVEN_ZIP_EXE));
-  check('7z.dll is beside it — RAR is a codec in the dll, not in the exe', existsSync(path.join(SEVEN_ZIP_DIR, '7z.dll')));
+  check(
+    '7z.dll is beside it — RAR is a codec in the dll, not in the exe',
+    existsSync(path.join(SEVEN_ZIP_DIR, '7z.dll')),
+  );
   if (!existsSync(SEVEN_ZIP_EXE)) {
     console.log('  · skipping the import checks: place the binaries first (see the folder README)');
     return;
@@ -497,9 +522,12 @@ async function checkArchiveImport(work: string): Promise<void> {
   await mkdir(userData, { recursive: true });
   const settings = new SettingsStore(userData, noopLogger);
   const indexes = new IndexStore(userData, noopLogger);
-  await indexes.save(mergeScan(undefined, await scanLibrary(nodeLibraryFs, { rootPath: root }), { revision: 'r1' }), {
-    durationMs: 0,
-  });
+  await indexes.save(
+    mergeScan(undefined, await scanLibrary(nodeLibraryFs, { rootPath: root }), { revision: 'r1' }),
+    {
+      durationMs: 0,
+    },
+  );
   const onPatched = (_root: string, _diff: LibraryDiff): void => {};
   const store = new ImportStore(nodeLibraryFs, indexes, settings, noopLogger, onPatched);
   const current = (): LibraryIndex => {
@@ -517,8 +545,15 @@ async function checkArchiveImport(work: string): Promise<void> {
   const romSeven = path.join(src, 'zero.7z');
   sevenZipAdd(romSeven, src, ['Metroid Zero Mission (USA).gba']);
   const sevenPlan = await store.plan({ rootPath: root, paths: [romSeven] });
-  check('the listing resolves one ready game', sevenPlan.summary.ready === 1, sevenPlan.items[0]?.detail ?? '');
-  check('read through the 7-Zip listing, with its CRC (§7.9)', sevenPlan.items[0]?.crc32 === crc32Hex(zeroBytes));
+  check(
+    'the listing resolves one ready game',
+    sevenPlan.summary.ready === 1,
+    sevenPlan.items[0]?.detail ?? '',
+  );
+  check(
+    'read through the 7-Zip listing, with its CRC (§7.9)',
+    sevenPlan.items[0]?.crc32 === crc32Hex(zeroBytes),
+  );
   const sevenResult = await store.import({ rootPath: root, paths: [romSeven] });
   check('it imports', sevenResult.added === 1 && sevenResult.failed === 0);
   const placed = path.join(roms, 'gba', 'Metroid Zero Mission (USA).gba');
@@ -545,7 +580,10 @@ async function checkArchiveImport(work: string): Promise<void> {
     `${discPlan.items.length} item(s)`,
   );
   const discResult = await store.import(discRequest);
-  check('it imports into a new psx system', discResult.added === 1 && discResult.systems.includes('psx'));
+  check(
+    'it imports into a new psx system',
+    discResult.added === 1 && discResult.systems.includes('psx'),
+  );
   check(
     'both tracks land together',
     existsSync(path.join(roms, 'psx', 'Ridge Racer (USA).cue')) &&
@@ -593,7 +631,10 @@ async function checkArchiveImport(work: string): Promise<void> {
   const rarResult = await store.import({ rootPath: root, paths: [rarPath] });
   check('it imports', rarResult.added === 1 && rarResult.failed === 0);
   const rarPlaced = path.join(roms, 'gba', 'Metroid Fusion (USA).gba');
-  check('the extracted ROM is byte-identical', existsSync(rarPlaced) && (await readFile(rarPlaced)).equals(fusionBytes));
+  check(
+    'the extracted ROM is byte-identical',
+    existsSync(rarPlaced) && (await readFile(rarPlaced)).equals(fusionBytes),
+  );
   check('the source .rar is untouched', existsSync(rarPath));
 }
 
@@ -607,7 +648,8 @@ async function checkArchiveImport(work: string): Promise<void> {
  */
 function realRetroArchDir(): string | undefined {
   const configured = process.env['ROM_MANAGER_REAL_RETROARCH']?.trim();
-  const candidate = configured !== undefined && configured !== '' ? configured : 'C:\\RetroArch-Win64';
+  const candidate =
+    configured !== undefined && configured !== '' ? configured : 'C:\\RetroArch-Win64';
   return existsSync(path.join(candidate, 'retroarch.exe')) ? candidate : undefined;
 }
 
@@ -616,14 +658,20 @@ async function installFingerprint(dir: string): Promise<string> {
   const cfg = path.join(dir, 'retroarch.cfg');
   const parts: string[] = [];
   if (existsSync(cfg)) {
-    parts.push(`retroarch.cfg=${createHash('sha256').update(await readFile(cfg)).digest('hex')}`);
+    parts.push(
+      `retroarch.cfg=${createHash('sha256')
+        .update(await readFile(cfg))
+        .digest('hex')}`,
+    );
   }
   const coresDir = path.join(dir, 'cores');
   if (existsSync(coresDir)) {
     const names = (await readdir(coresDir)).sort();
     for (const name of names) {
       const bytes = await readFile(path.join(coresDir, name)).catch(() => Buffer.alloc(0));
-      parts.push(`cores/${name}=${bytes.length}:${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`);
+      parts.push(
+        `cores/${name}=${bytes.length}:${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}`,
+      );
     }
   }
   return parts.join('\n');
@@ -658,11 +706,19 @@ async function checkRealRetroArch(work: string): Promise<void> {
     probe.verdict.code === 'ok',
     `${probe.verdict.code}${probe.facts.version === undefined ? '' : ` · ${probe.facts.version}`}`,
   );
-  check('it finds the cores folder and can write to it', probe.facts.hasCoresFolder && probe.facts.writable);
-  check('and lists the real cores', probe.cores.length > 0, probe.cores.map((core) => core.core).join(', '));
+  check(
+    'it finds the cores folder and can write to it',
+    probe.facts.hasCoresFolder && probe.facts.writable,
+  );
+  check(
+    'and lists the real cores',
+    probe.cores.length > 0,
+    probe.cores.map((core) => core.core).join(', '),
+  );
 
   // The audit over the systems this install could serve, with no download run.
-  const systems = probe.cores.length === 0 ? [] : ['nes', 'snes', 'gba', 'gb', 'megadrive', 'psx', 'n64'];
+  const systems =
+    probe.cores.length === 0 ? [] : ['nes', 'snes', 'gba', 'gb', 'megadrive', 'psx', 'n64'];
   const audit = auditCores(
     probe.cores,
     systems.map((system) => ({ system, games: 1 })),
@@ -671,13 +727,15 @@ async function checkRealRetroArch(work: string): Promise<void> {
   const uncovered = audit.rows.filter((row) => row.coverage === 'uncovered');
   check(
     'systems this install already serves are covered, and ask for no download',
-    covered.length > 0 && covered.every((row) => row.installed.length > 0 && row.download === undefined),
+    covered.length > 0 &&
+      covered.every((row) => row.installed.length > 0 && row.download === undefined),
     covered.map((row) => `${row.system}→${row.installed[0]}`).join(', ') || 'none',
   );
   check(
     'a system covered by an alternate counts, not just by the recommendation',
-    covered.some((row) => row.recommended !== undefined && !row.installed.includes(row.recommended)) ||
-      covered.length === audit.rows.length,
+    covered.some(
+      (row) => row.recommended !== undefined && !row.installed.includes(row.recommended),
+    ) || covered.length === audit.rows.length,
     covered
       .filter((row) => row.recommended !== undefined && !row.installed.includes(row.recommended))
       .map((row) => `${row.system}: has ${row.installed[0]}, recommends ${row.recommended}`)
@@ -707,7 +765,9 @@ async function checkRealRetroArch(work: string): Promise<void> {
     'and the write probe left nothing behind',
     !existsSync(path.join(dir, 'cores', '.rom-manager-write-probe')),
   );
-  console.log('  · not run here (writes into someone’s install): the core download and a real launch');
+  console.log(
+    '  · not run here (writes into someone’s install): the core download and a real launch',
+  );
 }
 
 async function main(): Promise<void> {

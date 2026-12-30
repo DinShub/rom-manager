@@ -144,9 +144,16 @@ export interface LocalHeaderInput {
   readonly method: number;
 }
 
-/** True when an entry's own size forces its records to 64-bit fields. */
+/**
+ * Room for what deflate adds to data it cannot shrink: a few bytes per block, so
+ * just over a megabyte at 4 GiB. An entry this close to the limit could pass it
+ * once compressed, and its size would be cut off.
+ */
+const DEFLATE_MARGIN = 16 * 1024 * 1024;
+
+/** True when an entry's size, or what it may compress to, forces its records to 64-bit fields. */
 export function entryNeedsZip64(uncompressedSize: number): boolean {
-  return uncompressedSize >= MAX_UINT32;
+  return uncompressedSize >= MAX_UINT32 - DEFLATE_MARGIN;
 }
 
 /**

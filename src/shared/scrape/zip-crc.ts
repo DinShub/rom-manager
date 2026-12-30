@@ -31,9 +31,9 @@ export interface ZipEntry {
   readonly encrypted: boolean;
   /**
    * Byte offset of this entry's local file header (task 13.4's in-process zip
-   * extraction reads the compressed bytes from just after it). The raw central
-   * value; a >4 GiB offset promoted into the ZIP64 extra is not resolved here,
-   * which the extractor's small `.zip` inputs (cores) never need.
+   * extraction reads the compressed bytes from just after it). An offset past
+   * 4 GiB is resolved from the ZIP64 extra, so an entry deep inside a large ROM
+   * archive is read from where it really is.
    */
   readonly localHeaderOffset: number;
 }
@@ -48,6 +48,12 @@ const MAX_UINT16 = 0xffff;
 const EOCD_MIN_SIZE = 22;
 /** The comment after the EOCD is a u16 length, so the record is within this window. */
 const EOCD_SEARCH_WINDOW = EOCD_MIN_SIZE + MAX_UINT16;
+/**
+ * The most central directory this will read into memory: about half a million
+ * entries, far past any ROM archive, and far short of the gigabytes a crafted
+ * record can claim.
+ */
+const MAX_CENTRAL_DIR_SIZE = 64 * 1024 * 1024;
 
 /** A file that is too small to hold even an empty archive is not a ZIP. */
 export function looksLikeZip(size: number): boolean {
@@ -76,21 +82,25 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
     let uncompressedSize = view.getUint32(cursor + 24, true) >>> 0;
     const method = view.getUint16(cursor + 10, true);
     const flags = view.getUint16(cursor + 8, true);
-    const localHeaderOffset = view.getUint32(cursor + 42, true) >>> 0;
+    let localHeaderOffset = view.getUint32(cursor + 42, true) >>> 0;
     const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
 
-    // Sizes over 4 GiB live in a ZIP64 extra, uncompressed first then
-    // compressed. For a ROM archive uncompressed ≥ compressed, so a promoted
-    // compressed size always travels with a promoted uncompressed one — the
-    // fixed +4/+12 offsets below hold.
-    if (uncompressedSize === MAX_UINT32 || compressedSize === MAX_UINT32) {
-      const extra = readZip64Extra(view, cursor + 46 + nameLength, extraLength);
-      if (extra.uncompressedSize !== undefined && uncompressedSize === MAX_UINT32) {
-        uncompressedSize = extra.uncompressedSize;
-      }
-      if (extra.compressedSize !== undefined && compressedSize === MAX_UINT32) {
-        compressedSize = extra.compressedSize;
-      }
+    // Values over 4 GiB live in a ZIP64 extra. Its fields are **conditional**
+    // (APPNOTE 4.5.3): only those whose header field holds the 0xffffffff
+    // sentinel are present, always in the order uncompressed size, compressed
+    // size, local-header offset — so where each one sits depends on which of
+    // the earlier ones were promoted. An entry past the 4 GiB mark of a big
+    // archive promotes only its offset, which is then the extra's first field.
+    const promoted = {
+      uncompressed: uncompressedSize === MAX_UINT32,
+      compressed: compressedSize === MAX_UINT32,
+      offset: localHeaderOffset === MAX_UINT32,
+    };
+    if (promoted.uncompressed || promoted.compressed || promoted.offset) {
+      const extra = readZip64Extra(view, cursor + 46 + nameLength, extraLength, promoted);
+      uncompressedSize = extra.uncompressedSize ?? uncompressedSize;
+      compressedSize = extra.compressedSize ?? compressedSize;
+      localHeaderOffset = extra.localHeaderOffset ?? localHeaderOffset;
     }
 
     entries.push({
@@ -115,7 +125,9 @@ export async function readZipCentralDirectory(reader: ByteReader): Promise<ZipEn
 export async function readInnerRomCrc(
   reader: ByteReader,
 ): Promise<{ name: string; crc32: string; size: number } | undefined> {
-  const files = (await readZipCentralDirectory(reader)).filter((entry) => !entry.name.endsWith('/'));
+  const files = (await readZipCentralDirectory(reader)).filter(
+    (entry) => !entry.name.endsWith('/'),
+  );
   if (files.length === 0) {
     return undefined;
   }
@@ -158,6 +170,12 @@ async function locateCentralDirectory(reader: ByteReader): Promise<CentralDirect
     }
   }
 
+  if (offset + size > reader.size) {
+    throw new Error('Corrupt zip: its central directory runs past the end of the file.');
+  }
+  if (size > MAX_CENTRAL_DIR_SIZE) {
+    throw new Error(`The zip's central directory is ${size} bytes, which is more than is read.`);
+  }
   return { offset, size };
 }
 
@@ -202,24 +220,52 @@ async function readZip64Eocd(
   };
 }
 
-/** Reads the uncompressed/compressed sizes from a central header's ZIP64 extra. */
+interface Zip64Values {
+  uncompressedSize?: number;
+  compressedSize?: number;
+  localHeaderOffset?: number;
+}
+
+/**
+ * Reads the promoted values from a central header's ZIP64 extra. Only the
+ * fields `promoted` names are present, in the spec's fixed order, so each is
+ * read from wherever the previous ones left the cursor — never a fixed offset.
+ */
 function readZip64Extra(
   view: DataView,
   start: number,
   length: number,
-): { uncompressedSize?: number; compressedSize?: number } {
+  promoted: {
+    readonly uncompressed: boolean;
+    readonly compressed: boolean;
+    readonly offset: boolean;
+  },
+): Zip64Values {
   let cursor = start;
-  const end = start + length;
+  const end = Math.min(start + length, view.byteLength);
   while (cursor + 4 <= end) {
     const id = view.getUint16(cursor, true);
     const size = view.getUint16(cursor + 2, true);
     if (id === ZIP64_EXTRA_ID) {
-      const result: { uncompressedSize?: number; compressedSize?: number } = {};
-      if (size >= 8) {
-        result.uncompressedSize = Number(view.getBigUint64(cursor + 4, true));
+      const result: Zip64Values = {};
+      let field = cursor + 4;
+      const fieldEnd = Math.min(field + size, end);
+      const next = (): number | undefined => {
+        if (field + 8 > fieldEnd) {
+          return undefined;
+        }
+        const value = Number(view.getBigUint64(field, true));
+        field += 8;
+        return value;
+      };
+      if (promoted.uncompressed) {
+        result.uncompressedSize = next();
       }
-      if (size >= 16) {
-        result.compressedSize = Number(view.getBigUint64(cursor + 12, true));
+      if (promoted.compressed) {
+        result.compressedSize = next();
+      }
+      if (promoted.offset) {
+        result.localHeaderOffset = next();
       }
       return result;
     }

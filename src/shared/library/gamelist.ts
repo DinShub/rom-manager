@@ -113,8 +113,9 @@ export interface ParsedGamelist {
   readonly document: XmlDocument;
   /**
    * True when the file is not well-formed XML, or its root is not `<gameList>`.
-   * The entries that were recovered are still usable; a write starts from a
-   * fresh document, and the `.bak` keeps whatever the file used to be.
+   * The entries that were recovered are still usable. A write over a file with
+   * no `<gameList>` at all is refused; one over a recovered file keeps the
+   * original in a backup no later write replaces (`gamelistBackupPath`).
    */
   readonly malformed: boolean;
 }
@@ -190,19 +191,129 @@ function detectNewline(text: string): '\r\n' | '\n' {
  */
 export function parseGamelist(text: string): ParsedGamelist {
   const document = parseXml(text);
-  const root = gamelistRootOf(document);
-  if (root === undefined) {
+  if (gamelistRootOf(document) === undefined) {
     return { entries: [], document, malformed: true };
   }
+  return {
+    entries: gamelistGames(document).map((game) => game.entry),
+    document,
+    malformed: document.malformed,
+  };
+}
 
-  const entries: GamelistEntry[] = [];
-  for (const game of childElements(root, GAMELIST_GAME_ELEMENT)) {
-    const entry = readGameElement(game);
+/**
+ * True when the document has a `<gameList>` to edit. A file with content and no
+ * root — UTF-16 read as bytes, a different XML format, a half-overwritten file —
+ * is not something a write may start over from: the writers refuse it rather
+ * than replace whatever it holds with a gamelist of their own (§6).
+ */
+export function hasGamelistRoot(document: XmlDocument): boolean {
+  return gamelistRootOf(document) !== undefined;
+}
+
+/** One `<game>` element with the entry it reads as. */
+export interface GamelistGame {
+  readonly entry: GamelistEntry;
+  readonly element: XmlElement;
+}
+
+/**
+ * Every `<game>` with a `<path>`, in file order, paired with its element — for
+ * a write that has to carry a game's unmanaged fields somewhere else (a ROM
+ * moved to another system, a game merged onto a card), which `entries` alone
+ * cannot do because it only holds what this app understands.
+ */
+export function gamelistGames(document: XmlDocument): GamelistGame[] {
+  const root = gamelistRootOf(document);
+  if (root === undefined) {
+    return [];
+  }
+  const games: GamelistGame[] = [];
+  for (const element of childElements(root, GAMELIST_GAME_ELEMENT)) {
+    const entry = readGameElement(element);
     if (entry !== undefined) {
-      entries.push(entry);
+      games.push({ entry, element });
     }
   }
-  return { entries, document, malformed: document.malformed };
+  return games;
+}
+
+/**
+ * The `<game>` a ROM's file name answers to: the exact `<path>` first, then the
+ * basename — but only when exactly one `<game>` has it, so a `.cue`/`.bin` pair
+ * cannot hand one ROM the other's entry. `undefined` when nothing matches or the
+ * match would be a guess.
+ */
+export function findGamelistGame(
+  games: readonly GamelistGame[],
+  fileName: string,
+): GamelistGame | undefined {
+  const wanted = comparablePath(gamelistPathValue(fileName));
+  const exact = games.find((game) => comparablePath(game.entry.path) === wanted);
+  if (exact !== undefined) {
+    return exact;
+  }
+  const basename = stemOf(fileName).toLowerCase();
+  const named = games.filter((game) => game.entry.basename.toLowerCase() === basename);
+  return named.length === 1 ? named[0] : undefined;
+}
+
+/**
+ * Pairs each ROM in a system folder with its `<game>` (§2.2, §6).
+ *
+ * The exact `<path>` wins. The basename fallback — which is what keeps a ROM
+ * re-encoded from `.zip` to `.7z` attached to its metadata — applies only when
+ * it cannot be a guess: one `<game>` answers to that basename, one ROM on disk
+ * has it, and no ROM already claimed that entry by its exact path. Disc tables
+ * list `.cue` *and* `.bin`, and a first-wins join used to hand `Game.cue` the
+ * `Game.bin` entry (often `<hidden>true</hidden>`), which a later edit of the
+ * `.cue` then wrote back as `./Game.cue`'s own.
+ *
+ * Returns the entry per ROM file name, in the order given; a ROM with no entry
+ * maps to `undefined`.
+ */
+export function joinGamelistEntries(
+  entries: readonly GamelistEntry[],
+  romFileNames: readonly string[],
+): Map<string, GamelistEntry | undefined> {
+  const byPath = new Map<string, GamelistEntry>();
+  const byBasename = new Map<string, GamelistEntry[]>();
+  for (const entry of entries) {
+    const path = comparablePath(entry.path);
+    if (!byPath.has(path)) {
+      byPath.set(path, entry);
+    }
+    const basename = entry.basename.toLowerCase();
+    byBasename.set(basename, [...(byBasename.get(basename) ?? []), entry]);
+  }
+  const romsPerBasename = new Map<string, number>();
+  for (const name of romFileNames) {
+    const basename = stemOf(name).toLowerCase();
+    romsPerBasename.set(basename, (romsPerBasename.get(basename) ?? 0) + 1);
+  }
+
+  const joined = new Map<string, GamelistEntry | undefined>();
+  const claimed = new Set<GamelistEntry>();
+  for (const name of romFileNames) {
+    const exact = byPath.get(comparablePath(gamelistPathValue(name)));
+    joined.set(name, exact);
+    if (exact !== undefined) {
+      claimed.add(exact);
+    }
+  }
+  for (const name of romFileNames) {
+    if (joined.get(name) !== undefined) {
+      continue;
+    }
+    const basename = stemOf(name).toLowerCase();
+    const candidates = byBasename.get(basename) ?? [];
+    const only = candidates.length === 1 ? candidates[0] : undefined;
+    if (only !== undefined && romsPerBasename.get(basename) === 1 && !claimed.has(only)) {
+      joined.set(name, only);
+      claimed.add(only);
+    }
+  }
+  return joined;
 }
 
 /** One `<game>` element → an entry, or `undefined` when it has no `<path>`. */
@@ -300,12 +411,29 @@ export interface GamelistWrite {
    * to `fileName`. Absent for an ordinary edit, where the two are the same.
    */
   readonly matchName?: string;
+  /**
+   * Match the existing `<game>` by its exact `<path>` only, never by basename.
+   * Set when another ROM in the system shares this one's basename: the fallback
+   * would then be choosing between two games' entries, and taking the sibling's
+   * is how one ROM's edit lands on another's metadata.
+   */
+  readonly exact?: boolean;
+  /**
+   * The same game's `<game>` from somewhere else — the system a ROM is moving
+   * out of, or the source gamelist of an export merged onto a card. A write
+   * that has to create a fresh element starts from its unmanaged elements and
+   * attributes (`altemulator`, `completed`, another tool's fields), so a game
+   * does not lose them just by changing file (§6: nothing is dropped).
+   */
+  readonly carry?: XmlElement;
 }
 
 /** A `<game>` to drop from the file — a deleted or moved-away ROM (§8.4). */
 export interface GamelistRemoval {
   /** The ROM's file name; the entry is matched by `<path>` first, basename next. */
   readonly fileName: string;
+  /** Match by exact `<path>` only — see {@link GamelistWrite.exact}. */
+  readonly exact?: boolean;
 }
 
 /** Writes and removals folded into a file in one pass (tasks 4.3, 8.2–8.4). */
@@ -351,7 +479,8 @@ export function applyGamelistChanges(document: XmlDocument, changes: GamelistCha
 
   // A document with no `<gameList>` is not repaired in place — grafting one
   // onto whatever else is there would make it worse — so the write starts
-  // fresh, and the `.bak` keeps the original.
+  // fresh. Only an *empty* one ever gets here from a writer: a file with
+  // content and no root is refused before this (`assertGamelistWritable`).
   const base = gamelistRootOf(document) === undefined ? emptyGamelistDocument() : document;
   const root = gamelistRootOf(base) ?? xmlElement(GAMELIST_ROOT_ELEMENT);
 
@@ -501,7 +630,12 @@ class WriteMatcher {
       const matchName = write.matchName ?? write.fileName;
       this.#byPath.set(comparablePath(gamelistPathValue(matchName)), index);
       const basename = stemOf(matchName).toLowerCase();
-      this.#byBasename.set(basename, this.#byBasename.has(basename) ? undefined : index);
+      // An exact-only write still marks its basename taken, so a sibling write
+      // cannot use the fallback to reach the entry it declined.
+      this.#byBasename.set(
+        basename,
+        this.#byBasename.has(basename) || write.exact === true ? undefined : index,
+      );
     });
   }
 
@@ -546,7 +680,10 @@ class RemovalMatcher {
     removals.forEach((removal, index) => {
       this.#byPath.set(comparablePath(gamelistPathValue(removal.fileName)), index);
       const basename = stemOf(removal.fileName).toLowerCase();
-      this.#byBasename.set(basename, this.#byBasename.has(basename) ? undefined : index);
+      this.#byBasename.set(
+        basename,
+        this.#byBasename.has(basename) || removal.exact === true ? undefined : index,
+      );
     });
   }
 
@@ -628,9 +765,32 @@ function writeGameElement(existing: XmlElement | undefined, write: GamelistWrite
     children.push(xmlElement(name, [xmlText(value)]));
   }
 
-  return existing === undefined
+  // The game's unmanaged fields from where it came from: all of them for a
+  // fresh element, and onto an existing one only the ones it lacks — what the
+  // destination already says about a field it shares is the destination's.
+  if (write.carry !== undefined) {
+    const present = new Set(
+      children.flatMap((child) => (child.kind === 'element' ? [child.name] : [])),
+    );
+    for (const child of write.carry.children) {
+      if (child.kind === 'element' && !MANAGED_ELEMENTS.has(child.name)) {
+        if (!present.has(child.name)) {
+          children.push(child);
+        }
+      } else if (child.kind === 'comment' && existing === undefined) {
+        children.push(child);
+      }
+    }
+  }
+
+  if (existing !== undefined) {
+    return withChildren(existing, children);
+  }
+  // A fresh element keeps the attributes the game had where it came from
+  // (`<game id="…" source="…">`), as an edited one keeps its own.
+  return write.carry === undefined
     ? xmlElement(GAMELIST_GAME_ELEMENT, children)
-    : withChildren(existing, children);
+    : withChildren({ ...write.carry, name: GAMELIST_GAME_ELEMENT }, children);
 }
 
 /**

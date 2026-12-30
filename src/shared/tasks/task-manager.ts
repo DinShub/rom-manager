@@ -179,6 +179,11 @@ export class TaskManager {
         this.#settle(task, { type: 'cancelled' });
         return;
       }
+      // A runner that rejected may have left work behind it — a sibling worker
+      // of the item that threw, still downloading and writing. Once the task is
+      // settled it leaves `#active` and nothing can cancel it any more, so its
+      // signal is aborted here, on the way out, for anything still listening.
+      task.controller.abort();
       const error = toIpcError(cause);
       this.#options.onFailure?.(task.handle, error);
       this.#settle(task, { type: 'failed', error });

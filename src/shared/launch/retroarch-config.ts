@@ -116,7 +116,9 @@ export function resolveConfigPath(root: string, value: string | undefined): stri
   if (isAbsolutePath(trimmed)) {
     // Kept verbatim, forward slashes and all: `D:/Emulators Stuff/BIOS` is what
     // RetroArch writes and what the filesystem accepts.
-    return stripTrailing(trimmed);
+    return /^[a-z]:[\\/]+$/i.test(trimmed)
+      ? trimmed.slice(0, 3) // `C:` alone would be the drive's current folder
+      : stripTrailing(trimmed);
   }
   return joinFrom(root, trimmed);
 }
@@ -138,7 +140,9 @@ export function coresDirFor(root: string, config?: RetroArchConfig): string {
  * `<root>/info`. Used for **labels only**; the `CORE_TABLE` join is untouched.
  */
 export function coreInfoDirFor(root: string, config?: RetroArchConfig): string {
-  return resolveConfigPath(root, configValue(config, 'libretro_info_path')) ?? joinFrom(root, 'info');
+  return (
+    resolveConfigPath(root, configValue(config, 'libretro_info_path')) ?? joinFrom(root, 'info')
+  );
 }
 
 /**
@@ -215,10 +219,20 @@ function joinFrom(base: string, rest: string): string {
   return right === '' ? left : `${left}${separator}${right}`;
 }
 
-/** RetroArch quotes its values; a bare one is taken as written. */
+/**
+ * RetroArch quotes its values; a bare one is taken as written.
+ *
+ * A quoted value is the text up to the **next** `"`, verbatim — RetroArch's own
+ * parser (`config_file_extract_value` in libretro-common) has no escape
+ * sequences at all. Treating `\\` as one would turn the UNC path
+ * `"\\NAS\retro\cores"` into `\NAS\retro\cores`, which Windows resolves against
+ * the current drive: cores installed where RetroArch never looks. An unclosed
+ * quote (a truncated line) keeps the rest of the line, as RetroArch does.
+ */
 function unquote(value: string): string {
-  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-    return value.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  if (!value.startsWith('"')) {
+    return value;
   }
-  return value;
+  const close = value.indexOf('"', 1);
+  return close === -1 ? value.slice(1) : value.slice(1, close);
 }

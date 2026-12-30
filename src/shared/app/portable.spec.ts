@@ -22,7 +22,14 @@ describe('portable-mode data resolver (§17, task 15.1)', () => {
 
   it('treats an empty or whitespace portable dir as absent', () => {
     for (const portableDir of ['', '   ']) {
-      expect(resolveUserDataDir({ portableDir, defaultUserData, dataDirName: PORTABLE_DATA_DIRNAME, probeWritable: alwaysWritable })).toEqual({
+      expect(
+        resolveUserDataDir({
+          portableDir,
+          defaultUserData,
+          dataDirName: PORTABLE_DATA_DIRNAME,
+          probeWritable: alwaysWritable,
+        }),
+      ).toEqual({
         dir: defaultUserData,
         mode: 'installed',
       });

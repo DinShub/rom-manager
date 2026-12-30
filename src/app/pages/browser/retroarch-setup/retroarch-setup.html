@@ -2,13 +2,18 @@
   [state]="open() ? 'open' : 'closed'"
   (closed)="onVisible(false)"
   closeOnOutsidePointerEvents
+  [holdOpenWhile]="running()"
 >
-  <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[44rem] max-h-[85vh] overflow-y-auto">
+  <hlm-dialog-content
+    *hlmDialogPortal
+    class="sm:!max-w-[44rem] max-h-[85vh] overflow-y-auto"
+    [showCloseButton]="!running()"
+  >
     <hlm-dialog-header>
       <h2 hlmDialogTitle>RetroArch cores</h2>
       <p hlmDialogDescription>
-        Point the app at your own RetroArch, and it fetches only the cores your library still
-        needs — never a second copy of one you already have.
+        Point the app at your own RetroArch, and it fetches only the cores your library still needs
+        — never a second copy of one you already have.
       </p>
     </hlm-dialog-header>
 
@@ -79,9 +84,9 @@
           <!-- §22.4: cores that live somewhere else, and RetroArch's own BIOS folder -->
           @if (movedCoresDir(); as coresDir) {
             <p class="ra__fact">
-              This install keeps its cores in <code>{{ coresDir }}</code>, as its
-              <code>retroarch.cfg</code> says. That is where they were counted, and where any
-              download goes.
+              This install keeps its cores in <code>{{ coresDir }}</code
+              >, as its <code>retroarch.cfg</code> says. That is where they were counted, and where
+              any download goes.
             </p>
           }
           @if (systemDirOffer(); as systemDir) {
@@ -90,10 +95,18 @@
               its own folder unless you say otherwise.
             </p>
             <div class="ra__row">
-              <button hlmBtn size="sm" variant="outline" [disabled]="busy()" (click)="adoptSystemDir()">
+              <button
+                hlmBtn
+                size="sm"
+                variant="outline"
+                [disabled]="busy()"
+                (click)="adoptSystemDir()"
+              >
                 <ng-icon name="lucideCheck" />Use that folder for BIOS
               </button>
-              <button hlmBtn size="sm" variant="ghost" (click)="dismissSystemDir()">Keep mine</button>
+              <button hlmBtn size="sm" variant="ghost" (click)="dismissSystemDir()">
+                Keep mine
+              </button>
             </div>
           }
 
@@ -104,7 +117,13 @@
               launches games perfectly well.
             </p>
             <div class="ra__row">
-              <button hlmBtn size="sm" variant="outline" [disabled]="busy()" (click)="useManagedInstead()">
+              <button
+                hlmBtn
+                size="sm"
+                variant="outline"
+                [disabled]="busy() || running()"
+                (click)="useManagedInstead()"
+              >
                 <ng-icon name="lucideCloudDownload" />Use the app-managed install instead
               </button>
               <!-- §22.3: offered beside the managed install, never instead of it -->
@@ -196,7 +215,9 @@
                       </hlm-select-trigger>
                       <hlm-select-content *hlmSelectPortal>
                         @for (option of row.row.options; track option) {
-                          <hlm-select-item [value]="option">{{ coreLabel(option) }}</hlm-select-item>
+                          <hlm-select-item [value]="option">{{
+                            coreLabel(option)
+                          }}</hlm-select-item>
                         }
                       </hlm-select-content>
                     </hlm-select>
@@ -222,8 +243,9 @@
           @if (unrecognised().length > 0) {
             <p class="ra__muted">
               {{ unrecognised().length }} installed
-              {{ unrecognised().length === 1 ? 'core is' : 'cores are' }} not in the app's table
-              ({{ unrecognised().join(', ') }}). They are left exactly as they are.
+              {{ unrecognised().length === 1 ? 'core is' : 'cores are' }} not in the app's table ({{
+                unrecognised().join(', ')
+              }}). They are left exactly as they are.
             </p>
           }
           @if (standaloneRows().length > 0) {
@@ -238,9 +260,9 @@
         <section class="ra__section ra__summary">
           <p class="ra__count">{{ summaryLine() }}</p>
           <p class="ra__muted">
-            Only the cores folder is written. An existing core is never replaced unless you ask,
-            and nothing else of yours is — your <code>retroarch.cfg</code> is read to find your
-            layout, never changed, and your playlists and saves aren't touched at all.
+            Only the cores folder is written. An existing core is never replaced unless you ask, and
+            nothing else of yours is — your <code>retroarch.cfg</code> is read to find your layout,
+            never changed, and your playlists and saves aren't touched at all.
           </p>
           @if (run(); as run) {
             @if (!run.finished()) {
@@ -262,7 +284,11 @@
         @if (audit()) {
           <button hlmBtn [disabled]="!canDownload()" (click)="install()">
             <ng-icon name="lucideCloudDownload" />
-            {{ plan().cores.length > 0 ? 'Download ' + plan().cores.length + ' cores' : 'Nothing to download' }}
+            {{
+              plan().cores.length > 0
+                ? 'Download ' + plan().cores.length + ' cores'
+                : 'Nothing to download'
+            }}
           </button>
         }
       }

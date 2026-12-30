@@ -154,7 +154,12 @@ describe('BIOS in the diff (task 12.4)', () => {
     biosPath: `${FIXTURE_ROOT}/BIOS`,
     scannedAt: '2026-07-22T12:00:00.000Z',
     files: [
-      { path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`, size: 524288, mtimeMs: 5, md5: '490f666e1afb15b7362b406ed1cea246' },
+      {
+        path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`,
+        size: 524288,
+        mtimeMs: 5,
+        md5: '490f666e1afb15b7362b406ed1cea246',
+      },
     ],
   };
 

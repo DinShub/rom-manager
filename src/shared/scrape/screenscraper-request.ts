@@ -173,7 +173,10 @@ export function gameSearchRequest(
 }
 
 /** The absolute URL to fetch — secrets included; do not log this. */
-export function scraperRequestUrl(request: ScraperRequest, baseUrl = SCREENSCRAPER_BASE_URL): string {
+export function scraperRequestUrl(
+  request: ScraperRequest,
+  baseUrl = SCREENSCRAPER_BASE_URL,
+): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(request.params)) {
     search.set(key, value);

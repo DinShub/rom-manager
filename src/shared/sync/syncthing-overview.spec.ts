@@ -56,6 +56,16 @@ describe('the Syncthing overview', () => {
     expect(view.folders[0]?.carriesSaves).toBe(true);
   });
 
+  it('does not mark the app’s own folder id when it syncs somewhere else', () => {
+    const view = overview({ saves: { folderIds: ['saves'], directories: ['E:/Elsewhere'] } });
+    expect(view.folders[0]?.carriesSaves).toBe(false);
+  });
+
+  it('marks the folder above the save directory', () => {
+    const view = overview({ saves: { folderIds: [], directories: ['D:/saves/file'] } });
+    expect(view.folders[0]?.carriesSaves).toBe(true);
+  });
+
   it('survives answers that never came', () => {
     const view = overview({ config: undefined, folderStatus: {} });
     expect(view.folders).toEqual([]);

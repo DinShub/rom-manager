@@ -9,6 +9,7 @@ import {
   mergeScan,
   parseLibraryIndex,
   patchIndex,
+  patchedGameKeys,
 } from './library-index';
 import type { IndexedGame, LibraryIndex } from './library-index';
 import type { ScanResult } from './model';
@@ -306,6 +307,74 @@ describe('mergeScan (incremental rescan)', () => {
     expect(next.games['snes']).toBeUndefined();
     expect(next.emptySystems).toContain('snes');
     expect(next.gameCount).toBe(8);
+  });
+});
+
+describe('mergeScan with patches made while it ran (review M4)', () => {
+  it('lets a game patched mid-scan keep its patch over what the scan read', async () => {
+    const fs = createFixtureLibrary();
+    const previous = await firstIndex(fs);
+    // The scan reads the disk first…
+    const scanned = await scan(fs);
+    // …then a scrape lands, patching the live index with what it just wrote.
+    const goldenSun = gameNamed(previous, 'gba', 'Golden Sun (USA, Europe)');
+    const scraped: IndexedGame = {
+      ...goldenSun,
+      metadata: { ...goldenSun.metadata, desc: 'Freshly scraped.' },
+      media: { ...goldenSun.media, marquees: `${FIXTURE_ROOT}/Data/gba/marquees/Golden Sun.png` },
+    };
+    const patch = { upsertGames: [scraped] };
+    const live = patchIndex(previous, patch, 'r1#1');
+
+    const next = mergeScan(live, scanned, {
+      revision: 'r2',
+      patchedDuringScan: { keys: new Set(patchedGameKeys(patch)), index: live },
+    });
+
+    expect(gameNamed(next, 'gba', 'Golden Sun (USA, Europe)').metadata.desc).toBe(
+      'Freshly scraped.',
+    );
+    expect(gameNamed(next, 'gba', 'Golden Sun (USA, Europe)').media.marquees).toBeDefined();
+    // Games nobody patched still take the scan's word for it.
+    expect(gameNamed(next, 'gba', 'Advance Wars (USA)')).toEqual(
+      gameNamed(mergeScan(live, scanned, { revision: 'r2' }), 'gba', 'Advance Wars (USA)'),
+    );
+  });
+
+  it('keeps a game imported after the scan listed its folder', async () => {
+    const fs = createFixtureLibrary();
+    const previous = await firstIndex(fs);
+    const scanned = await scan(fs);
+    const imported: IndexedGame = {
+      ...gameNamed(previous, 'gba', 'Advance Wars (USA)'),
+      basename: 'Mother 3 (Japan)',
+      romPath: `${FIXTURE_ROOT}/Roms/gba/Mother 3 (Japan).gba`,
+    };
+    const patch = { upsertGames: [imported] };
+    const live = patchIndex(previous, patch, 'r1#1');
+
+    const next = mergeScan(live, scanned, {
+      revision: 'r2',
+      patchedDuringScan: { keys: new Set(patchedGameKeys(patch)), index: live },
+    });
+
+    expect(next.games['gba']?.map((game) => game.basename)).toContain('Mother 3 (Japan)');
+  });
+
+  it('drops a game a patch removed mid-scan, even though the scan still saw it', async () => {
+    const fs = createFixtureLibrary();
+    const previous = await firstIndex(fs);
+    const scanned = await scan(fs);
+    const gone = gameNamed(previous, 'gba', 'Advance Wars (USA)');
+    const patch = { removeGames: [gone] };
+    const live = patchIndex(previous, patch, 'r1#1');
+
+    const next = mergeScan(live, scanned, {
+      revision: 'r2',
+      patchedDuringScan: { keys: new Set(patchedGameKeys(patch)), index: live },
+    });
+
+    expect(next.games['gba']?.map((game) => game.basename)).not.toContain('Advance Wars (USA)');
   });
 });
 

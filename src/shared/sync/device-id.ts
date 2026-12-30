@@ -196,10 +196,7 @@ export type DerivationCheck =
  * read), and the app must fall back to asking rather than write a device id
  * nobody will ever connect to.
  */
-export function checkDerivedId(
-  derived: string,
-  configuredIds: readonly string[],
-): DerivationCheck {
+export function checkDerivedId(derived: string, configuredIds: readonly string[]): DerivationCheck {
   if (configuredIds.some((id) => sameDeviceId(id, derived))) {
     return { status: 'confirmed', id: formatDeviceId(derived) };
   }

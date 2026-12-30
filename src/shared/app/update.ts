@@ -200,8 +200,7 @@ export type CheckSkipReason = 'automatic-off' | 'not-due' | 'metered';
 
 /** `shouldCheck` with its reasoning kept, so the UI can say what happened. */
 export type CheckDecision =
-  | { readonly check: true }
-  | { readonly check: false; readonly reason: CheckSkipReason };
+  { readonly check: true } | { readonly check: false; readonly reason: CheckSkipReason };
 
 /**
  * Whether an automatic check is due (§20.3), and if not, why (§22.1).
@@ -257,7 +256,8 @@ function isDue(lastCheckedAt: string | undefined, now: Date, schedule: CheckSche
 }
 
 /** `ok`, or the §20.4 refusal sentence — a refusal is a normal outcome here. */
-export type InstallVerdict = { readonly ok: true } | { readonly ok: false; readonly refusal: string };
+export type InstallVerdict =
+  { readonly ok: true } | { readonly ok: false; readonly refusal: string };
 
 export interface InstallGuardInput {
   readonly availability: UpdateAvailability;
@@ -299,8 +299,7 @@ export function canInstallNow(state: UpdateState, input: InstallGuardInput): Ins
   const games = input.gamesRunning.filter((name) => name.trim() !== '');
   if (games.length > 0) {
     const [first, ...rest] = games;
-    const subject =
-      rest.length === 0 ? `${first} is running` : `${games.length} games are running`;
+    const subject = rest.length === 0 ? `${first} is running` : `${games.length} games are running`;
     return {
       ok: false,
       refusal: `${subject} — close ${rest.length === 0 ? 'it' : 'them'} first; the update installs on the next quit either way.`,
@@ -382,6 +381,31 @@ export function updateVersion(state: UpdateState): string | undefined {
 /** True while the updater is busy — the three surfaces disable their buttons. */
 export function isUpdateBusy(state: UpdateState): boolean {
   return state.status === 'checking' || state.status === 'downloading';
+}
+
+/**
+ * Whether a check may run from this state — the guard *Check now*, the 6-hourly
+ * timer and the main process all share.
+ *
+ * `ready` refuses, like `downloading`. A downloaded update is armed to install on
+ * quit (`autoInstallOnAppQuit`), and a re-check replaced the `ready` state with
+ * whatever the feed said next: an `up-to-date` there told the user they were on
+ * the latest release while the downloaded one still installed on the next quit,
+ * and the *Restart now* action was gone. Nothing a check could learn is worth
+ * that — the update that is ready installs either way, and the next check after
+ * the restart sees anything newer.
+ *
+ * Deliberately not folded into {@link isUpdateBusy}: `ready` is not busy. The
+ * About dialog's one button is *Restart now* in that state, and the busy flag
+ * disables it and spins the Settings icon.
+ */
+export function canCheckForUpdates(state: UpdateState): boolean {
+  return (
+    state.status !== 'checking' &&
+    state.status !== 'downloading' &&
+    state.status !== 'ready' &&
+    state.status !== 'unavailable'
+  );
 }
 
 /** The release page for a version — the *Open release notes* link (§20.6). */

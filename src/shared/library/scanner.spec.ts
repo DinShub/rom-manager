@@ -1,6 +1,7 @@
 import type { TaskProgress } from '../ipc/tasks';
+import { libraryLayout } from './layout';
 import type { ScanResult } from './model';
-import { scanLibrary } from './scanner';
+import { readGameSurroundings, scanLibrary } from './scanner';
 import { FIXTURE_ROOT, createFixtureLibrary } from './testing/fixture-library';
 import { MemoryFs } from './testing/memory-fs';
 
@@ -290,6 +291,144 @@ describe('scanLibrary progress and control', () => {
       // Humanised on the way through: no raw errno, no full path.
       expect(warning?.message).toContain('gba');
       expect(warning?.message).not.toContain('EACCES');
+    });
+  });
+
+  describe('joining gamelist entries to ROMs (review H5)', () => {
+    function psxLibrary(gamelist: string): MemoryFs {
+      const fs = new MemoryFs();
+      fs.addFile(`${FIXTURE_ROOT}/Roms/psx/Game.cue`, { size: 100 });
+      fs.addFile(`${FIXTURE_ROOT}/Roms/psx/Game.bin`, { size: 1_000 });
+      fs.addFile(`${FIXTURE_ROOT}/gamelists/psx/gamelist.xml`, { content: gamelist });
+      return fs;
+    }
+
+    it('gives each ROM its own entry by exact path, never the sibling’s', async () => {
+      const fs = psxLibrary(
+        '<gameList>' +
+          '<game><path>./Game.bin</path><name>Track</name><hidden>true</hidden></game>' +
+          '<game><path>./Game.cue</path><name>The Game</name></game>' +
+          '</gameList>',
+      );
+
+      const games = (await scan(fs)).games['psx'] ?? [];
+
+      expect(games.find((game) => game.extension === '.cue')?.metadata).toEqual({
+        name: 'The Game',
+      });
+      expect(games.find((game) => game.extension === '.bin')?.metadata).toEqual({
+        name: 'Track',
+        hidden: true,
+      });
+    });
+
+    it('does not hand the `.cue` the `.bin`’s entry when only the `.bin` has one', async () => {
+      const fs = psxLibrary(
+        '<gameList><game><path>./Game.bin</path><name>Track</name><hidden>true</hidden></game></gameList>',
+      );
+
+      const games = (await scan(fs)).games['psx'] ?? [];
+
+      // Two ROMs answer to `Game`, so the basename fallback would be a guess.
+      expect(games.find((game) => game.extension === '.cue')?.metadata).toEqual({});
+      expect(games.find((game) => game.extension === '.bin')?.metadata).toMatchObject({
+        hidden: true,
+      });
+    });
+
+    it('still follows a ROM re-encoded under the same name when that is unambiguous', async () => {
+      const fs = new MemoryFs();
+      fs.addFile(`${FIXTURE_ROOT}/Roms/gba/Golden Sun.7z`, { size: 100 });
+      fs.addFile(`${FIXTURE_ROOT}/gamelists/gba/gamelist.xml`, {
+        content:
+          '<gameList><game><path>./Golden Sun.zip</path><name>Golden Sun</name></game></gameList>',
+      });
+
+      const games = (await scan(fs)).games['gba'] ?? [];
+
+      expect(games[0]?.metadata).toEqual({ name: 'Golden Sun' });
+    });
+  });
+
+  describe('games stored as folders (review M11)', () => {
+    function ps3Library(): MemoryFs {
+      const fs = new MemoryFs();
+      fs.addFile(`${FIXTURE_ROOT}/Roms/ps3/systeminfo.txt`, {
+        content: 'Supported file extensions:\n.ps3 .pkg\n',
+      });
+      fs.addFile(`${FIXTURE_ROOT}/Roms/ps3/Demon's Souls.ps3/PS3_GAME/PARAM.SFO`, { size: 10 });
+      fs.addFile(`${FIXTURE_ROOT}/Roms/ps3/Flower.pkg`, { size: 10 });
+      fs.addFile(`${FIXTURE_ROOT}/Data/ps3/covers/Demon's Souls.png`, { size: 10 });
+      fs.addFile(`${FIXTURE_ROOT}/gamelists/ps3/gamelist.xml`, {
+        content:
+          "<gameList><game><path>./Demon's Souls.ps3</path><name>Demon's Souls</name></game></gameList>",
+      });
+      return fs;
+    }
+
+    it('says so instead of leaving them invisible', async () => {
+      const result = await scan(ps3Library());
+
+      const warning = result.warnings.find((candidate) => candidate.code === 'folder-games');
+      expect(warning?.system).toBe('ps3');
+      expect(warning?.message).toContain('Demon');
+      // Not indexed yet: every file operation still assumes a ROM is a file.
+      expect(result.games['ps3']?.map((game) => game.basename)).toEqual(['Flower']);
+    });
+
+    it('never reports their art or their `<game>` as orphans to clean up', async () => {
+      const result = await scan(ps3Library());
+
+      expect(result.orphans.media).toEqual([]);
+      expect(result.orphans.gamelistEntries).toEqual([]);
+    });
+  });
+
+  describe('readGameSurroundings — one game placed outside a scan (review H1)', () => {
+    it('finds the `<game>` and the art already there for an imported ROM', async () => {
+      const fs = createFixtureLibrary();
+
+      const found = await readGameSurroundings(
+        fs,
+        libraryLayout(fs, FIXTURE_ROOT),
+        'gba',
+        'Golden Sun (USA, Europe).gba',
+        ['Advance Wars (USA).gba', 'Golden Sun (USA, Europe).gba'],
+      );
+
+      expect(found.metadata).toMatchObject({ name: 'Golden Sun', rating: 0.85, favorite: true });
+      expect(found.media.covers).toBe(
+        `${FIXTURE_ROOT}/Data/gba/covers/Golden Sun (USA, Europe).png`,
+      );
+      expect(found.mediaMtimeMs.covers).toEqual(expect.any(Number));
+    });
+
+    it('does not borrow a sibling ROM’s entry by basename', async () => {
+      const fs = createFixtureLibrary();
+
+      const found = await readGameSurroundings(
+        fs,
+        libraryLayout(fs, FIXTURE_ROOT),
+        'gba',
+        'Golden Sun (USA, Europe).zip',
+        ['Golden Sun (USA, Europe).gba'],
+      );
+
+      expect(found.metadata).toEqual({});
+    });
+
+    it('says nothing about metadata when the gamelist cannot be read', async () => {
+      const fs = createFixtureLibrary();
+
+      const found = await readGameSurroundings(
+        fs,
+        libraryLayout(fs, FIXTURE_ROOT),
+        'psx',
+        'Final Fantasy VII (USA) (Disc 1).chd',
+        [],
+      );
+
+      expect(found.metadata).toBeUndefined();
     });
   });
 

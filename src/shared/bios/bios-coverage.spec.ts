@@ -1,4 +1,8 @@
-import { deriveBiosCoverage, unsatisfiedBiosSystemCount } from './bios-coverage';
+import {
+  deriveBiosCoverage,
+  launchCoverageForSystem,
+  unsatisfiedBiosSystemCount,
+} from './bios-coverage';
 import type { BiosCoverage } from './bios-coverage';
 import type { BiosFile, BiosInventory } from './bios-inventory';
 
@@ -18,7 +22,12 @@ const REFERENCE: ReadonlyArray<readonly [string, number, string]> = [
 ];
 
 function file(name: string, size: number, md5?: string): BiosFile {
-  return { path: `D:\\Emulators Stuff\\BIOS\\${name}`, size, mtimeMs: 1, ...(md5 === undefined ? {} : { md5 }) };
+  return {
+    path: `D:\\Emulators Stuff\\BIOS\\${name}`,
+    size,
+    mtimeMs: 1,
+    ...(md5 === undefined ? {} : { md5 }),
+  };
 }
 
 function inventoryOf(...files: BiosFile[]): BiosInventory {
@@ -49,9 +58,9 @@ describe('deriveBiosCoverage against the real reference folder (§10.4, task 12.
     expect(dreamcast.satisfied).toBe(false);
     expect(dreamcast.missingRequired.map((entry) => entry.filename)).toEqual(['dc_flash.bin']);
     // dc_boot.bin is nonetheless present.
-    expect(dreamcast.entries.find((entry) => entry.requirement.filename === 'dc_boot.bin')?.status).toBe(
-      'present',
-    );
+    expect(
+      dreamcast.entries.find((entry) => entry.requirement.filename === 'dc_boot.bin')?.status,
+    ).toBe('present');
   });
 
   it('treats a missing GB/GBC/GBA BIOS as optional, never a gap', () => {
@@ -67,12 +76,16 @@ describe('deriveBiosCoverage against the real reference folder (§10.4, task 12.
 
 describe('group satisfaction (§10.4)', () => {
   it('is met by any one Sega CD member', () => {
-    const coverages = deriveBiosCoverage(inventoryOf(file('bios_CD_E.bin', 131072, 'e66fa1dc5820d254611fdcdba0662372')));
+    const coverages = deriveBiosCoverage(
+      inventoryOf(file('bios_CD_E.bin', 131072, 'e66fa1dc5820d254611fdcdba0662372')),
+    );
     expect(bySystem(coverages, 'segacd').satisfied).toBe(true);
   });
 
   it('is unmet when the group has no present member', () => {
-    const coverages = deriveBiosCoverage(inventoryOf(file('unrelated.bin', 4, 'abcabcabcabcabcabcabcabcabcabcab')));
+    const coverages = deriveBiosCoverage(
+      inventoryOf(file('unrelated.bin', 4, 'abcabcabcabcabcabcabcabcabcabcab')),
+    );
     expect(bySystem(coverages, 'segacd').satisfied).toBe(false);
   });
 });
@@ -92,21 +105,68 @@ describe('the Dreamcast pair — both required, no shared group (§10.4)', () =>
 
 describe('name/hash divergence in the coverage view (§10.4)', () => {
   it('counts a misnamed image as present — the bytes are there (with a nudge to rename)', () => {
-    const coverages = deriveBiosCoverage(inventoryOf(file('playstation.bin', 524288, '490f666e1afb15b7362b406ed1cea246')));
+    const coverages = deriveBiosCoverage(
+      inventoryOf(file('playstation.bin', 524288, '490f666e1afb15b7362b406ed1cea246')),
+    );
     const psx = bySystem(coverages, 'psx');
     expect(psx.satisfied).toBe(true);
-    const entry = psx.entries.find((candidate) => candidate.requirement.filename === 'scph5501.bin');
+    const entry = psx.entries.find(
+      (candidate) => candidate.requirement.filename === 'scph5501.bin',
+    );
     expect(entry?.status).toBe('misnamed');
     expect(entry?.presentAs).toBe('playstation.bin');
   });
 
   it('does not let a bad image satisfy a requirement', () => {
-    const coverages = deriveBiosCoverage(inventoryOf(file('scph5501.bin', 524288, 'ffffffffffffffffffffffffffffffff')));
+    const coverages = deriveBiosCoverage(
+      inventoryOf(file('scph5501.bin', 524288, 'ffffffffffffffffffffffffffffffff')),
+    );
     const psx = bySystem(coverages, 'psx');
     expect(psx.satisfied).toBe(false);
     expect(psx.entries.find((entry) => entry.requirement.filename === 'scph5501.bin')?.status).toBe(
       'bad',
     );
+  });
+});
+
+describe('launchCoverageForSystem — what a core can load (review 2026-12, M26)', () => {
+  it('does not let a misnamed image satisfy the launch, though the collection view counts it', () => {
+    const misnamed = inventoryOf(
+      file('playstation.bin', 524288, '490f666e1afb15b7362b406ed1cea246'),
+    );
+    expect(bySystem(deriveBiosCoverage(misnamed), 'psx').satisfied).toBe(true);
+
+    const launch = launchCoverageForSystem('psx', misnamed);
+    expect(launch.satisfied).toBe(false);
+    expect(launch.misnamed.map((entry) => entry.presentAs)).toEqual(['playstation.bin']);
+    expect(launch.missingRequired.map((entry) => entry.system)).toEqual(['psx']);
+  });
+
+  it('prefers a top-level copy over a subfolder one for the same requirement', () => {
+    const launch = launchCoverageForSystem(
+      'psx',
+      inventoryOf(
+        {
+          ...file('scph5501.bin', 524288, '490f666e1afb15b7362b406ed1cea246'),
+          path: 'D:\\Emulators Stuff\\BIOS\\psx\\scph5501.bin',
+        },
+        file('scph5501.bin', 524288, '490f666e1afb15b7362b406ed1cea246'),
+      ),
+    );
+    const entry = launch.entries.find(
+      (candidate) => candidate.requirement.filename === 'scph5501.bin',
+    );
+    expect(entry?.path).toBe('D:\\Emulators Stuff\\BIOS\\scph5501.bin');
+    expect(launch.unverifiedLocation).toEqual([]);
+  });
+
+  it('never lets a bad image through', () => {
+    const launch = launchCoverageForSystem(
+      'psx',
+      inventoryOf(file('scph5501.bin', 524288, 'ffffffffffffffffffffffffffffffff')),
+    );
+    expect(launch.satisfied).toBe(false);
+    expect(launch.misnamed).toEqual([]);
   });
 });
 

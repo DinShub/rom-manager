@@ -16,16 +16,29 @@ describe('classifyHttpStatus (§7.6)', () => {
     expect(classifyHttpStatus(403)).toMatchObject({ kind: 'auth', retryable: false });
     expect(classifyHttpStatus(404)).toMatchObject({ kind: 'not-found', retryable: false });
     expect(classifyHttpStatus(429)).toMatchObject({ kind: 'rate-limit', retryable: true });
-    expect(classifyHttpStatus(431)).toMatchObject({ kind: 'rate-limit', retryable: true });
     expect(classifyHttpStatus(430)).toMatchObject({ kind: 'quota', retryable: false });
     expect(classifyHttpStatus(503)).toMatchObject({ kind: 'server', retryable: true });
   });
 
+  it('keeps 431’s own message when its body mentions a quota', () => {
+    expect(classifyHttpStatus(431, 'Votre quota de roms non reconnues du jour')?.message).toContain(
+      'unrecognised',
+    );
+  });
+
+  it('reads 431 as the daily unrecognised-ROM quota, which halts the run', () => {
+    // Review M14: this spec used to assert `rate-limit`, so every remaining
+    // game retried four times against an answer that holds until tomorrow.
+    const error = classifyHttpStatus(431);
+    expect(error).toMatchObject({ kind: 'quota', retryable: false, status: 431 });
+    expect(error?.message).toContain('unrecognised');
+  });
+
   it('trusts a French error sentence over the status code', () => {
     // ScreenScraper sometimes flattens a quota error to a 200 or 500 body.
-    expect(classifyHttpStatus(200, 'Votre quota de scrape est dépassé pour aujourd’hui !')).toMatchObject(
-      { kind: 'quota', retryable: false },
-    );
+    expect(
+      classifyHttpStatus(200, 'Votre quota de scrape est dépassé pour aujourd’hui !'),
+    ).toMatchObject({ kind: 'quota', retryable: false });
     expect(classifyHttpStatus(500, 'API totalement fermée !')).toMatchObject({
       kind: 'maintenance',
       retryable: true,
@@ -69,7 +82,9 @@ describe('parseAccountInfo (7.1)', () => {
   });
 
   it('floors the thread allowance at 1 even when the field is missing or zero', () => {
-    expect(parseAccountInfo({ response: { ssuser: { id: 'x', maxthreads: '0' } } })?.maxThreads).toBe(1);
+    expect(
+      parseAccountInfo({ response: { ssuser: { id: 'x', maxthreads: '0' } } })?.maxThreads,
+    ).toBe(1);
     expect(parseAccountInfo({ response: { ssuser: { id: 'x' } } })?.maxThreads).toBe(1);
   });
 
@@ -155,7 +170,9 @@ describe('parseGame (§7.2)', () => {
   });
 
   it('reads the object-map name form older records use', () => {
-    const game = parseGame({ response: { jeu: { id: '7', nom: { nom_us: 'Sonic', nom_eu: 'Sonic EU' } } } })!;
+    const game = parseGame({
+      response: { jeu: { id: '7', nom: { nom_us: 'Sonic', nom_eu: 'Sonic EU' } } },
+    })!;
     expect(game.names).toContainEqual({ region: 'us', text: 'Sonic' });
     expect(game.names).toContainEqual({ region: 'eu', text: 'Sonic EU' });
   });
@@ -185,7 +202,9 @@ describe('parseMediaList', () => {
 describe('parseSystemList (7.19)', () => {
   it('pulls id and names for the platform-id table', () => {
     const systems = parseSystemList({
-      response: { systemes: [{ id: 12, noms: { nom_eu: 'Game Boy Advance', nom_us: 'Game Boy Advance' } }] },
+      response: {
+        systemes: [{ id: 12, noms: { nom_eu: 'Game Boy Advance', nom_us: 'Game Boy Advance' } }],
+      },
     });
     expect(systems[0]).toEqual({ id: 12, names: ['Game Boy Advance', 'Game Boy Advance'] });
   });

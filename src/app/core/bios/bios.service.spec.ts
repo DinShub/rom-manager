@@ -46,8 +46,10 @@ class FakeRun implements TaskRun {
   readonly finished = signal(false);
   cancelled = false;
 
+  #done!: (result: unknown) => void;
   #fail!: (cause: unknown) => void;
-  readonly completion = new Promise<unknown>((_resolve, reject) => {
+  readonly completion = new Promise<unknown>((resolve, reject) => {
+    this.#done = resolve;
     this.#fail = reject;
   });
 
@@ -58,6 +60,24 @@ class FakeRun implements TaskRun {
 
   finish(): void {
     (this.finished as ReturnType<typeof signal<boolean>>).set(true);
+  }
+
+  /** Finished and settled, as a real run is when its task completes. */
+  async complete(): Promise<void> {
+    (this.status as ReturnType<typeof signal<string>>).set('completed');
+    this.finish();
+    this.#done(undefined);
+    await this.completion;
+    await Promise.resolve();
+  }
+
+  /** Stopped at the user's request; the run rejects, as a real one does. */
+  async stop(): Promise<void> {
+    (this.status as ReturnType<typeof signal<string>>).set('cancelled');
+    this.finish();
+    this.#fail(new Error('Cancelled.'));
+    await this.completion.catch(() => undefined);
+    await Promise.resolve();
   }
 
   /** The scan failed — the task surface shows it; the service must not crash. */
@@ -223,6 +243,23 @@ describe('BiosService', () => {
       expect(tasks.started).toHaveLength(1);
     });
 
+    it('scans again afterwards when asked while one is running', async () => {
+      service.rescan();
+      service.rescan(); // the BIOS folder was changed in Settings meanwhile
+      await tasks.latest.complete();
+      expect(tasks.started).toHaveLength(2);
+    });
+
+    it('drops the scan of a library that is no longer open', () => {
+      service.autoScan();
+      const first = tasks.latest;
+      rootPath.set('E:\\Another Library');
+      service.autoScan();
+
+      expect(first.cancelled).toBe(true);
+      expect(tasks.started).toHaveLength(2);
+    });
+
     it('allows another once the running one has finished', () => {
       service.rescan();
       tasks.latest.finish();
@@ -270,6 +307,56 @@ describe('BiosService', () => {
     it('ignores a notice for a library that is not open', () => {
       ipc.emit('library:bios-changed', { rootPath: 'E:\\Someone Else' });
       expect(tasks.started).toHaveLength(0);
+    });
+
+    // The running scan may already have read past the file that changed, so
+    // dropping the notice left the inventory stale until something else
+    // happened to rescan (review 2026-12).
+    it('scans again after the running scan, for a change that arrived during it', async () => {
+      service.rescan();
+      ipc.emit('library:bios-changed', { rootPath: ROOT });
+      expect(tasks.started).toHaveLength(1);
+
+      await tasks.latest.complete();
+
+      expect(tasks.started).toHaveLength(2);
+    });
+
+    it('scans again only once, however many changes arrived during the scan', async () => {
+      service.rescan();
+      ipc.emit('library:bios-changed', { rootPath: ROOT });
+      ipc.emit('library:bios-changed', { rootPath: ROOT });
+
+      await tasks.latest.complete();
+      await tasks.latest.complete();
+
+      expect(tasks.started).toHaveLength(2);
+    });
+
+    it('does not scan again when nothing changed during the scan', async () => {
+      service.rescan();
+      await tasks.latest.complete();
+
+      expect(tasks.started).toHaveLength(1);
+    });
+
+    it('does not scan again after the user cancelled', async () => {
+      service.rescan();
+      ipc.emit('library:bios-changed', { rootPath: ROOT });
+
+      await tasks.latest.stop();
+
+      expect(tasks.started).toHaveLength(1);
+    });
+
+    it('does not scan a library that was closed meanwhile', async () => {
+      service.rescan();
+      ipc.emit('library:bios-changed', { rootPath: ROOT });
+      rootPath.set('E:\\Other Library');
+
+      await tasks.latest.complete();
+
+      expect(tasks.started).toHaveLength(1);
     });
   });
 

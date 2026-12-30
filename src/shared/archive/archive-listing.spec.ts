@@ -1,4 +1,8 @@
-import { parseSevenZipListing } from './archive-listing';
+import {
+  interpretSevenZipList,
+  isSevenZipPasswordError,
+  parseSevenZipListing,
+} from './archive-listing';
 
 /** A realistic `7z l -slt` capture: an archive header block, then two entries. */
 const SEVEN_ZIP_OUTPUT = `
@@ -68,6 +72,13 @@ describe('parseSevenZipListing (task 14.1)', () => {
     expect(listing.entries[1]).toMatchObject({ name: 'sub/rom.nes', isDirectory: false });
   });
 
+  it('marks a link, from its target or its Unix mode', () => {
+    const { entries } = parseSevenZipListing(
+      `----------\nPath = a.gba\nSize = 9\nAttributes = A_ lrwxrwxrwx\n\nPath = b.gba\nSize = 9\nSymbolic Link = C:/x\n\nPath = c.gba\nSize = 9\nAttributes = A_ -rw-r--r--\n`,
+    );
+    expect(entries.map((entry) => entry.isLink)).toEqual([true, true, undefined]);
+  });
+
   it('flags an encrypted member and the whole listing', () => {
     const listing = parseSevenZipListing(
       `----------\nPath = secret.gba\nSize = 100\nCRC = DEADBEEF\nEncrypted = +\n`,
@@ -79,5 +90,40 @@ describe('parseSevenZipListing (task 14.1)', () => {
   it('returns nothing for output without an entry section', () => {
     expect(parseSevenZipListing('not a listing at all').entries).toEqual([]);
     expect(parseSevenZipListing('').entries).toEqual([]);
+  });
+});
+
+describe('interpretSevenZipList — a locked archive is encrypted, not an error (M24)', () => {
+  // Captured from the bundled 7-Zip 26.02: `7z l -slt -p hdr.7z` on an archive
+  // made with `-mhe=on`, so even its file names are encrypted. Exit code 2.
+  const HEADER_ENCRYPTED_STDERR =
+    'ERROR: hdr.7z : Cannot open encrypted archive. Wrong password?\r\n\r\nERRORS:\r\nHeaders Error';
+
+  it('reports a header-encrypted archive as encrypted, with no members', () => {
+    expect(interpretSevenZipList(2, '', HEADER_ENCRYPTED_STDERR)).toEqual({
+      entries: [],
+      encrypted: true,
+    });
+  });
+
+  it('parses a clean listing as before', () => {
+    const listing = interpretSevenZipList(0, SEVEN_ZIP_OUTPUT, '');
+    expect(listing?.entries).toHaveLength(2);
+    expect(listing?.encrypted).toBe(false);
+  });
+
+  it('leaves any other failure to the caller to raise', () => {
+    expect(
+      interpretSevenZipList(2, '', 'ERROR: x.7z : Can not open the file as archive'),
+    ).toBeUndefined();
+    expect(interpretSevenZipList(null, '', '')).toBeUndefined();
+  });
+
+  it('recognises both of 7-Zip’s password failures', () => {
+    expect(isSevenZipPasswordError(HEADER_ENCRYPTED_STDERR)).toBe(true);
+    expect(
+      isSevenZipPasswordError('ERROR: Data Error in encrypted file. Wrong password? : game.bin'),
+    ).toBe(true);
+    expect(isSevenZipPasswordError('ERROR: There is not enough space on the disk')).toBe(false);
   });
 });

@@ -63,7 +63,9 @@ export class LaunchService {
   }
 
   /** Decides what a Play action should do next, without spawning anything (§11.5). */
-  async resolve(game: Pick<IndexedGame, 'system' | 'romPath'>): Promise<LaunchResolution | undefined> {
+  async resolve(
+    game: Pick<IndexedGame, 'system' | 'romPath'>,
+  ): Promise<LaunchResolution | undefined> {
     const request = this.#request(game);
     if (request === undefined) {
       return undefined;
@@ -141,13 +143,16 @@ export class LaunchService {
     if (dir === undefined) {
       return false;
     }
-    return this.configure({ retroarchDir: dir });
+    return this.configure({ retroarchDir: dir, retroarchSource: 'external' });
   }
 
   /** Native picker for a custom emulator executable (§11.1). */
   async chooseExecutable(system?: string): Promise<string | undefined> {
     try {
-      const result = await this.#ipc.invoke('launch:choose-executable', system === undefined ? {} : { system });
+      const result = await this.#ipc.invoke(
+        'launch:choose-executable',
+        system === undefined ? {} : { system },
+      );
       return result.path;
     } catch (cause) {
       this.#report('Could not choose an emulator', cause);
@@ -180,8 +185,13 @@ export class LaunchService {
   }
 
   /** Stores a verified install as the user's own (§21.2) — the confirm step. */
-  async useExternalRetroArch(installDir: string): Promise<boolean> {
-    return this.configure({ retroarchDir: installDir, retroarchSource: 'external' });
+  async useExternalRetroArch(installDir: string, exePath?: string): Promise<boolean> {
+    return this.configure({
+      retroarchDir: installDir,
+      retroarchSource: 'external',
+      // A renamed exe is remembered (M27); `retroarch.exe` itself is the default.
+      ...(exePath === undefined ? {} : { retroarchExe: exePath }),
+    });
   }
 
   /** Joins the install's cores to the library's systems (§21.3). */
@@ -245,7 +255,9 @@ export class LaunchService {
   #report(summary: string, cause: unknown): void {
     this.#errors.report(
       summary,
-      cause instanceof IpcCallError ? cause.toIpcError() : { code: 'unknown', message: 'Unexpected failure.' },
+      cause instanceof IpcCallError
+        ? cause.toIpcError()
+        : { code: 'unknown', message: 'Unexpected failure.' },
     );
   }
 }

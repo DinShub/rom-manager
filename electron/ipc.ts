@@ -11,6 +11,8 @@ import type {
   IpcRequest,
   IpcResponse,
 } from '../src/shared/ipc/contract';
+import { admitLibraryRoot } from '../src/shared/app/library-root';
+import { samePath } from '../src/shared/library/paths';
 import type { PortableMode } from '../src/shared/app/portable';
 import { canInstallNow } from '../src/shared/app/update';
 import { ipcFail, ipcOk, toIpcError } from '../src/shared/ipc/errors';
@@ -19,11 +21,11 @@ import { isTaskKind, taskKindLabel } from '../src/shared/ipc/tasks';
 import type { LibraryWriteFs } from '../src/shared/library/fs';
 import { importableExtensions } from '../src/shared/library/import-plan';
 import { findGame } from '../src/shared/library/library-index';
-import { samePath } from '../src/shared/library/paths';
 import { MEDIA_EXTENSIONS, isMediaType } from '../src/shared/library/media';
 import type { MediaType } from '../src/shared/library/media';
 import { checkGameFreshness } from '../src/shared/library/staleness';
 import { isLogLevel } from '../src/shared/logging/log-level';
+import { summariseForLog } from '../src/shared/logging/summarise';
 import type { LaunchSettingsPatch } from '../src/shared/launch/launch-settings';
 import {
   applySettingsPatch,
@@ -43,7 +45,7 @@ import type { IndexStore } from './library/index-store';
 import type { MediaFileStore } from './library/media-file-store';
 import type { RomFileStore } from './library/rom-file-store';
 import { openLibraryRoot } from './library/root';
-import { isInsideMediaRoot } from './media/protocol';
+import { isInsideMediaRoot, isServableMedia } from './media/protocol';
 import type { ThumbnailCache } from './media/thumbnails';
 import type { Logger } from './logger';
 import type { ScrapeStore } from './scrape/scrape-store';
@@ -51,6 +53,13 @@ import type { SyncStore } from './sync/sync-store';
 import type { SyncthingConsole } from './sync/syncthing-console';
 import type { SettingsStore } from './settings-store';
 import type { Updater } from './update/updater';
+
+/**
+ * Whether an invoke came from the app's own page. Set once by
+ * `registerIpcHandlers`; until then every sender is refused, so a handler can
+ * never answer before the rule exists.
+ */
+let isTrustedSender: (url: string) => boolean = () => false;
 
 /** Typed `ipcMain.handle` — the handler signature is derived from the contract. */
 function handle<C extends IpcChannel>(
@@ -64,14 +73,30 @@ function handle<C extends IpcChannel>(
   ipcMain.handle(
     channel,
     async (event, request: IpcRequest<C>): Promise<IpcResult<IpcResponse<C>>> => {
+      // Defence in depth (review 2026-12): the preload bridge goes wherever the
+      // window goes, and `launch:configure` + `launch:play` together run any
+      // exe. `will-navigate` already keeps the window on the app; this refuses
+      // a frame that is somewhere else anyway — a subframe, or a navigation
+      // that slipped past. A frame that is gone has no URL, and is refused too.
+      const senderUrl = event.senderFrame?.url;
+      if (
+        senderUrl === undefined ||
+        event.senderFrame?.parent !== null ||
+        !isTrustedSender(senderUrl)
+      ) {
+        logger.warn('Refused an IPC call from outside the app', { channel, senderUrl });
+        return ipcFail(invalidRequest('This call is only accepted from the app itself.'));
+      }
       try {
         return ipcOk(await handler(request, event));
       } catch (cause) {
         const error = toIpcError(cause);
-        // `cancelled` is a normal outcome, not a defect.
+        // `cancelled` is a normal outcome, not a defect. The request is
+        // summarised, not logged whole: a batch write is megabytes, and the log
+        // rotates at 2 MB, taking the history that would explain it along.
         logger.log(error.code === 'cancelled' ? 'debug' : 'error', `${channel} failed`, {
           error,
-          request,
+          request: summariseForLog(request),
         });
         return ipcFail(error);
       }
@@ -80,37 +105,26 @@ function handle<C extends IpcChannel>(
 }
 
 /**
- * The library root this path refers to, if the app knows it — otherwise
- * `undefined`.
+ * The library root a request names, if the user has chosen it (M32).
  *
- * "Knows it" means the currently open root or one of `recentRoots`, which are
- * the only paths the user has ever pointed the app at through a folder picker.
- * Matching is `samePath`, so case and trailing separators do not matter, and
- * the *stored* spelling is returned so everything downstream agrees on one form.
- *
- * A drive root is refused outright even if it somehow got into the list: making
- * `C:\` the media root would put the whole disk inside `isInsideMediaRoot`.
+ * One policy for both handlers that arm the media boundary — `open-root` and
+ * `read-index` — in `admitLibraryRoot`; see `src/shared/app/library-root.ts` for
+ * why drive roots are admitted and how the boundary is scoped for them.
  */
 async function knownLibraryRoot(
   settings: SettingsStore,
   requested: string,
+  picked: readonly string[] = [],
 ): Promise<string | undefined> {
-  const trimmed = requested.trim();
-  if (trimmed === '' || isDriveRoot(trimmed)) {
-    return undefined;
-  }
   const current = await settings.read();
-  const candidates = [
-    ...(current.libraryRoot === undefined ? [] : [current.libraryRoot]),
-    ...current.recentRoots,
-  ];
-  return candidates.find((candidate) => samePath(candidate, trimmed));
-}
-
-/** `C:\`, `D:/`, `/` — a root with nothing above it to bound anything. */
-function isDriveRoot(candidate: string): boolean {
-  const normalised = candidate.replace(/[\\/]+$/, '');
-  return normalised === '' || /^[A-Za-z]:$/.test(normalised);
+  return admitLibraryRoot(
+    requested,
+    {
+      ...(current.libraryRoot === undefined ? {} : { libraryRoot: current.libraryRoot }),
+      recentRoots: current.recentRoots,
+    },
+    picked,
+  );
 }
 
 function invalidRequest(message: string): IpcError {
@@ -224,7 +238,11 @@ export interface IpcDependencies {
   /** Starts or stops watching whichever root is open (task 3.13). */
   readonly onRootOpened: (rootPath: string) => void;
   /** Re-applies the `watchLibrary` setting to the open root after a change (10.1). */
+  /** A library was taken off the list; if it is the open one, it is open no more. */
+  readonly onRootForgotten: (rootPath: string) => void;
   readonly onWatchSettingChanged: () => void;
+  /** Whether a sender frame's URL is the app itself — every handler asks first. */
+  readonly isAppUrl: (url: string) => boolean;
 }
 
 export function registerIpcHandlers({
@@ -247,9 +265,19 @@ export function registerIpcHandlers({
   userDataPath,
   portable,
   onRootOpened,
+  onRootForgotten,
   onWatchSettingChanged,
+  isAppUrl,
 }: IpcDependencies): void {
+  isTrustedSender = isAppUrl;
   const rendererLog = logger.child('renderer');
+  /**
+   * The folder the native library picker last returned (M32). It is how a new
+   * library becomes known: `open-root` admits it, or a remembered root, and
+   * nothing else — so a folder can only arm the media boundary if the user
+   * chose it in a dialog the renderer cannot fake.
+   */
+  let pickedRoot: string | undefined;
 
   handle(logger, 'app:info', () => ({
     name: app.getName(),
@@ -366,14 +394,31 @@ export function registerIpcHandlers({
         : await dialog.showOpenDialog(owner, options);
 
     const [chosen] = result.filePaths;
-    return result.canceled || chosen === undefined ? {} : { path: chosen };
+    if (result.canceled || chosen === undefined) {
+      return {};
+    }
+    pickedRoot = chosen;
+    return { path: chosen };
   });
 
   handle(logger, 'library:open-root', async (request) => {
     if (request === null || typeof request !== 'object' || typeof request.path !== 'string') {
       throw invalidRequest('library:open-root requires a path.');
     }
-    const root = await openLibraryRoot(fs, request.path);
+    // M32: the same rule `read-index` applies, plus the folder just picked.
+    // This used to take any path with a `Roms/` subfolder and arm the media
+    // boundary on it — S6's `read-index` gate, reachable around the side.
+    const admitted = await knownLibraryRoot(
+      settings,
+      request.path,
+      pickedRoot === undefined ? [] : [pickedRoot],
+    );
+    if (admitted === undefined) {
+      throw invalidRequest(
+        'That folder has not been chosen as a library — pick it with “Choose library folder”.',
+      );
+    }
+    const root = await openLibraryRoot(fs, admitted);
     if (root.createdDirectories.length > 0) {
       logger.info('Created missing library folders', {
         root: root.path,
@@ -391,6 +436,10 @@ export function registerIpcHandlers({
     }
     // Forgetting a library means forgetting what we learned about it, too.
     await indexes.discard(request.path);
+    if (pickedRoot !== undefined && samePath(pickedRoot, request.path)) {
+      pickedRoot = undefined;
+    }
+    onRootForgotten(request.path);
     return settings.forgetRoot(request.path);
   });
 
@@ -408,6 +457,12 @@ export function registerIpcHandlers({
     // It cannot simply be removed — `library.service.ts` calls it at startup
     // without `open-root`, so it is how media serving is armed on launch. What
     // was missing is the check that the path is a library this app knows about.
+    //
+    // It no longer refuses a drive root (M32): `open-root` admitted one, so a
+    // dedicated ROM drive opened once and then 403'd every tile after each
+    // restart. The disk-wide boundary that refusal guarded against is closed
+    // where it lives instead — `setMediaRoot` scopes a drive root to its own
+    // `Roms`, `Data` and `BIOS`.
     const known = await knownLibraryRoot(settings, request.path);
     if (known === undefined) {
       throw invalidRequest('That folder is not one of this app’s libraries.');
@@ -770,7 +825,9 @@ export function registerIpcHandlers({
       buttonLabel: 'Use this emulator',
       properties: ['openFile'],
       filters: [
-        { name: 'Programs', extensions: ['exe', 'bat', 'cmd', 'com'] },
+        // No `.bat`/`.cmd`: Node refuses to spawn a batch file without a shell
+        // (CVE-2024-27980), and launches never go through one (§11.5).
+        { name: 'Programs', extensions: ['exe', 'com'] },
         { name: 'All files', extensions: ['*'] },
       ],
     };
@@ -903,8 +960,8 @@ export function registerIpcHandlers({
     // Same rule as the media protocol: the renderer may name files inside the
     // open library and nowhere else. Handing an arbitrary path to the shell is
     // how a manual-open action becomes an execute-anything action.
-    if (!isInsideMediaRoot(request.path)) {
-      throw invalidRequest('That file is not inside the open library.');
+    if (!(await isServableMedia(request.path))) {
+      throw invalidRequest('That is not a picture, video or manual in the open library.');
     }
 
     const error = await shell.openPath(request.path);

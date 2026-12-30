@@ -407,7 +407,10 @@ function verifyPng(file) {
   const buf = readFileSync(file);
   console.log(`\n${path.relative(root, file)} — ${buf.length} bytes`);
   console.log(`  head: ${hex(buf, 8)}`);
-  check('PNG signature 89 50 4e 47', buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47);
+  check(
+    'PNG signature 89 50 4e 47',
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47,
+  );
   check('non-trivial size (> 1 KB)', buf.length > 1024);
 }
 

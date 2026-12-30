@@ -6,10 +6,11 @@
   <!-- Rename (task 8.2) -->
   <hlm-dialog
     [state]="mode() === 'rename' ? 'open' : 'closed'"
-    (closed)="onVisible(false)"
+    (closed)="onClosed('rename')"
     closeOnOutsidePointerEvents
+    [holdOpenWhile]="busy()"
   >
-    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]" [showCloseButton]="!busy()">
       <hlm-dialog-header>
         <h2 hlmDialogTitle>Rename ROM</h2>
       </hlm-dialog-header>
@@ -56,10 +57,11 @@
   <!-- Move (task 8.3) -->
   <hlm-dialog
     [state]="mode() === 'move' ? 'open' : 'closed'"
-    (closed)="onVisible(false)"
+    (closed)="onClosed('move')"
     closeOnOutsidePointerEvents
+    [holdOpenWhile]="busy()"
   >
-    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]" [showCloseButton]="!busy()">
       <hlm-dialog-header>
         <h2 hlmDialogTitle>Move ROM to another system</h2>
       </hlm-dialog-header>
@@ -110,10 +112,11 @@
   <!-- Delete (task 8.4) -->
   <hlm-dialog
     [state]="mode() === 'delete' ? 'open' : 'closed'"
-    (closed)="onVisible(false)"
+    (closed)="onClosed('delete')"
     closeOnOutsidePointerEvents
+    [holdOpenWhile]="busy()"
   >
-    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]">
+    <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[32rem]" [showCloseButton]="!busy()">
       <hlm-dialog-header>
         <h2 hlmDialogTitle>Delete ROM</h2>
       </hlm-dialog-header>

@@ -28,6 +28,7 @@ import { LibraryStore } from '../../../core/library/library-store';
 import { LaunchService } from '../../../core/play/launch.service';
 import { ScraperService } from '../../../core/scrape/scraper.service';
 import { SyncService } from '../../../core/sync/sync.service';
+import { HoldOpenWhile } from '../../../core/ui/hold-open';
 import { NotificationService } from '../../../core/ui/notification.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
 import { RetroArchSetup } from '../retroarch-setup/retroarch-setup';
@@ -75,6 +76,7 @@ const GAMELIST_OPTIONS: readonly GamelistOption[] = [
     HlmButtonImports,
     HlmDialogImports,
     HlmInputImports,
+    HoldOpenWhile,
     NgIcon,
     RetroArchSetup,
     SavesSync,

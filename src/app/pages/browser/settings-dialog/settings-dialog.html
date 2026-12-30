@@ -10,10 +10,14 @@
     <ng-icon name="lucideSettings" />
   </button>
 
+  <!-- Held while a core install runs: a click on the cores dialog's backdrop
+       dismisses this one too, and closing it would destroy that install's
+       dialog — and its guard against a second install — with it (M35). -->
   <hlm-dialog
     [state]="open() ? 'open' : 'closed'"
     (closed)="onVisible(false)"
     closeOnOutsidePointerEvents
+    [holdOpenWhile]="retroarchSetup()?.running() ?? false"
   >
     <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[42rem] max-h-[85vh] overflow-y-auto">
       <hlm-dialog-header>
@@ -495,7 +499,10 @@
                   hlmBtn
                   size="sm"
                   variant="ghost"
-                  [disabled]="update.busy()"
+                  [disabled]="!update.canCheck()"
+                  [attr.title]="
+                    update.ready() ? 'An update is downloaded — restart to install it first' : null
+                  "
                   (click)="update.check()"
                 >
                   <ng-icon

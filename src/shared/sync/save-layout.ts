@@ -380,18 +380,16 @@ export function joinSavesToLibrary(
   }
 
   const matched = [...accumulated.values()]
-    .map(
-      (entry): GameSaves => ({
-        system: entry.system,
-        basename: entry.basename,
-        romPath: entry.romPath,
-        saveCount: entry.saveCount,
-        stateCount: entry.stateCount,
-        ...(entry.lastWrittenMs === undefined ? {} : { lastWrittenMs: entry.lastWrittenMs }),
-        bytes: entry.bytes,
-        coreFolders: [...entry.coreFolders].sort(compareNames),
-      }),
-    )
+    .map((entry): GameSaves => ({
+      system: entry.system,
+      basename: entry.basename,
+      romPath: entry.romPath,
+      saveCount: entry.saveCount,
+      stateCount: entry.stateCount,
+      ...(entry.lastWrittenMs === undefined ? {} : { lastWrittenMs: entry.lastWrittenMs }),
+      bytes: entry.bytes,
+      coreFolders: [...entry.coreFolders].sort(compareNames),
+    }))
     .sort((a, b) => compareNames(a.system, b.system) || compareNames(a.basename, b.basename));
 
   orphans.sort((a, b) => compareNames(a.fileName, b.fileName));

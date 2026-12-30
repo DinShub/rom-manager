@@ -17,7 +17,12 @@ const PSX_MD5 = '490f666e1afb15b7362b406ed1cea246';
 const PSX_SIZE = 524288;
 
 function file(name: string, size: number, md5?: string): BiosFile {
-  return { path: `D:\\Emulators Stuff\\BIOS\\${name}`, size, mtimeMs: 1_700_000_000_000, ...(md5 === undefined ? {} : { md5 }) };
+  return {
+    path: `D:\\Emulators Stuff\\BIOS\\${name}`,
+    size,
+    mtimeMs: 1_700_000_000_000,
+    ...(md5 === undefined ? {} : { md5 }),
+  };
 }
 
 describe('identifyBiosFile (§10.4 — the four states)', () => {
@@ -40,20 +45,24 @@ describe('identifyBiosFile (§10.4 — the four states)', () => {
   });
 
   it('bad: a requirement’s name but the wrong content', () => {
-    const identified = identifyBiosFile(file('scph5501.bin', PSX_SIZE, 'ffffffffffffffffffffffffffffffff'));
+    const identified = identifyBiosFile(
+      file('scph5501.bin', PSX_SIZE, 'ffffffffffffffffffffffffffffffff'),
+    );
     expect(identified.state).toBe('bad');
     // It is attributed to the BIOS it was standing in for.
     expect(identified.requirement?.filename).toBe('scph5501.bin');
   });
 
   it('bad even when the wrong content is also the wrong size', () => {
-    expect(identifyBiosFile(file('scph5501.bin', 4, 'ffffffffffffffffffffffffffffffff')).state).toBe(
-      'bad',
-    );
+    expect(
+      identifyBiosFile(file('scph5501.bin', 4, 'ffffffffffffffffffffffffffffffff')).state,
+    ).toBe('bad');
   });
 
   it('unknown: hashed, but its content and name match nothing', () => {
-    const identified = identifyBiosFile(file('mystery.bin', PSX_SIZE, 'abcabcabcabcabcabcabcabcabcabcab'));
+    const identified = identifyBiosFile(
+      file('mystery.bin', PSX_SIZE, 'abcabcabcabcabcabcabcabcabcabcab'),
+    );
     expect(identified.state).toBe('unknown');
     expect(identified.requirement).toBeUndefined();
   });
@@ -84,7 +93,10 @@ describe('identifyInventory', () => {
       scannedAt: '2026-07-26T00:00:00.000Z',
       files: [file('scph5501.bin', PSX_SIZE, PSX_MD5), file('junk.dat', 10)],
     };
-    expect(identifyInventory(inventory).map((entry) => entry.state)).toEqual(['present', 'unknown']);
+    expect(identifyInventory(inventory).map((entry) => entry.state)).toEqual([
+      'present',
+      'unknown',
+    ]);
     expect(identifyInventory(undefined)).toEqual([]);
   });
 });
@@ -109,7 +121,14 @@ describe('parseBiosInventory', () => {
   });
 
   it('rejects anything that is not a valid inventory', () => {
-    for (const junk of [undefined, null, 42, {}, { biosPath: 'x' }, { biosPath: 'x', scannedAt: 'y', files: 'no' }]) {
+    for (const junk of [
+      undefined,
+      null,
+      42,
+      {},
+      { biosPath: 'x' },
+      { biosPath: 'x', scannedAt: 'y', files: 'no' },
+    ]) {
       expect(parseBiosInventory(junk)).toBeUndefined();
     }
   });
@@ -157,9 +176,9 @@ describe('provenance — what a mismatch is allowed to mean (§22.5, task 24.1)'
     // Size is the stronger signal for *which* row; provenance breaks a tie.
     expect(pickImpersonated([verified, sized], 512)).toBe(sized);
     expect(pickImpersonated([sized, verified], 1024)).toBe(verified);
-    expect(pickImpersonated([requirement('listed'), requirement('verified')], 999)?.provenance).toBe(
-      'verified',
-    );
+    expect(
+      pickImpersonated([requirement('listed'), requirement('verified')], 999)?.provenance,
+    ).toBe('verified');
     expect(pickImpersonated([], 512)).toBeUndefined();
   });
 
@@ -212,11 +231,13 @@ describe('per-system subfolders (§22.6, task 24.3)', () => {
 
   it('reports nothing when each image is held once', () => {
     expect(
-      duplicateBiosFiles(identifyInventory({
-        biosPath: 'D:\\Emulators Stuff\\BIOS',
-        scannedAt: '2026-07-31T00:00:00.000Z',
-        files: [at(flat, PSX_MD5), at('D:\\Emulators Stuff\\BIOS\\other.bin', 'a'.repeat(32))],
-      })),
+      duplicateBiosFiles(
+        identifyInventory({
+          biosPath: 'D:\\Emulators Stuff\\BIOS',
+          scannedAt: '2026-07-31T00:00:00.000Z',
+          files: [at(flat, PSX_MD5), at('D:\\Emulators Stuff\\BIOS\\other.bin', 'a'.repeat(32))],
+        }),
+      ),
     ).toEqual([]);
   });
 
@@ -224,11 +245,13 @@ describe('per-system subfolders (§22.6, task 24.3)', () => {
     // Without hashes there is no evidence of anything — a shared name across two
     // folders is not it.
     expect(
-      duplicateBiosFiles(identifyInventory({
-        biosPath: 'D:\\Emulators Stuff\\BIOS',
-        scannedAt: '2026-07-31T00:00:00.000Z',
-        files: [at(flat), at(nested)],
-      })),
+      duplicateBiosFiles(
+        identifyInventory({
+          biosPath: 'D:\\Emulators Stuff\\BIOS',
+          scannedAt: '2026-07-31T00:00:00.000Z',
+          files: [at(flat), at(nested)],
+        }),
+      ),
     ).toEqual([]);
   });
 

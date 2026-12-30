@@ -86,9 +86,7 @@ export function isSyncConflictFile(name: string): boolean {
 /** A file Syncthing is still writing — indexing it would index half a ROM. */
 export function isSyncTempFile(name: string): boolean {
   const lower = name.toLowerCase();
-  return (
-    lower.endsWith(TEMP_SUFFIX) && TEMP_PREFIXES.some((prefix) => lower.startsWith(prefix))
-  );
+  return lower.endsWith(TEMP_SUFFIX) && TEMP_PREFIXES.some((prefix) => lower.startsWith(prefix));
 }
 
 /** Any file that belongs to Syncthing rather than to the user (§23.13). */

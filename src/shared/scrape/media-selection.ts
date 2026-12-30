@@ -39,7 +39,10 @@ function groupByType(game: ScrapedGame): Map<MediaType, ScrapedMedia[]> {
 }
 
 /** Orders candidates so the API's preferred source for the slot comes first. */
-function orderBySourcePreference(candidates: readonly ScrapedMedia[], type: MediaType): ScrapedMedia[] {
+function orderBySourcePreference(
+  candidates: readonly ScrapedMedia[],
+  type: MediaType,
+): ScrapedMedia[] {
   const preference = SS_MEDIA_TYPE_PREFERENCE[type];
   const rank = (media: ScrapedMedia): number => {
     const index = preference.indexOf(media.ssType);

@@ -114,9 +114,16 @@ async function main(): Promise<void> {
     dataDirName: PORTABLE_DATA_DIRNAME,
     probeWritable,
   });
-  check('an unwritable exe folder falls back', fallback.mode === 'portable-fallback', fallback.mode);
+  check(
+    'an unwritable exe folder falls back',
+    fallback.mode === 'portable-fallback',
+    fallback.mode,
+  );
   check('the fallback uses the default %APPDATA% location', fallback.dir === defaultUserData);
-  check('nothing was written under the unwritable target', !existsSync(path.join(blocker, PORTABLE_DATA_DIRNAME)));
+  check(
+    'nothing was written under the unwritable target',
+    !existsSync(path.join(blocker, PORTABLE_DATA_DIRNAME)),
+  );
 
   // ── B. Every store lands beside the exe (§17.3) ───────────────────────────
   console.log('\nall data beside the exe (one userData redirect moves every store):');
@@ -136,13 +143,19 @@ async function main(): Promise<void> {
   const scan = await scanLibrary(nodeLibraryFs, { rootPath: root });
   await indexes.save(mergeScan(undefined, scan, { revision: 'r1' }), { durationMs: 0 });
 
-  check('settings.json is written under ROM Manager Data', existsSync(path.join(userData, 'settings.json')));
+  check(
+    'settings.json is written under ROM Manager Data',
+    existsSync(path.join(userData, 'settings.json')),
+  );
   const indexDir = path.join(userData, 'indexes');
   check(
     'the library index is written under ROM Manager Data',
     existsSync(indexDir) && readdirSync(indexDir).some((name) => name.endsWith('.json')),
   );
-  check('the log file is written under ROM Manager Data', existsSync(path.join(userData, 'logs', 'main.log')));
+  check(
+    'the log file is written under ROM Manager Data',
+    existsSync(path.join(userData, 'logs', 'main.log')),
+  );
 
   // ── C. Broken-emulator recovery gate (§17.4, task 15.4) ───────────────────
   console.log('\nbroken-emulator recovery (real LaunchStore):');
@@ -171,7 +184,9 @@ async function main(): Promise<void> {
     ...current,
     launch: {
       defaultKind: 'custom',
-      emulators: { gba: { system: 'gba', kind: 'custom', executablePath: ghost, argsTemplate: '%ROM%' } },
+      emulators: {
+        gba: { system: 'gba', kind: 'custom', executablePath: ghost, argsTemplate: '%ROM%' },
+      },
     },
   }));
   const missingCustom = await playGba();
@@ -218,7 +233,10 @@ async function main(): Promise<void> {
   // C4 — a healthy custom emulator still launches (the gate did not break the ok path).
   const marker = path.join(work, 'played.txt');
   const emulatorScript = path.join(work, 'fake-emulator.js');
-  await writeFile(emulatorScript, `require('fs').writeFileSync(${JSON.stringify(marker)}, process.argv[2] ?? '');`);
+  await writeFile(
+    emulatorScript,
+    `require('fs').writeFileSync(${JSON.stringify(marker)}, process.argv[2] ?? '');`,
+  );
   await settings.update((current) => ({
     ...current,
     launch: {

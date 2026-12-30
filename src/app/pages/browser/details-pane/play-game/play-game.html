@@ -26,7 +26,8 @@
   <hlm-dialog
     [state]="open() ? 'open' : 'closed'"
     (closed)="onVisible(false)"
-    [closeOnOutsidePointerEvents]="phase() !== 'preparing'"
+    closeOnOutsidePointerEvents
+    [holdOpenWhile]="phase() === 'preparing'"
   >
     <hlm-dialog-content
       *hlmDialogPortal
@@ -138,7 +139,7 @@
           <div class="play__body">
             <div class="play__center play__error">
               <ng-icon name="lucideTriangleAlert" />
-              <span>This system needs a BIOS that is missing or invalid, so it will not boot.</span>
+              <span>This system needs a BIOS it cannot find, so it will not boot.</span>
             </div>
             @if (missingBios().length > 0) {
               <ul class="play__missing">
@@ -151,8 +152,19 @@
                   </li>
                 }
               </ul>
+              <small class="play__hint">Import it from the BIOS panel, then try again.</small>
             }
-            <small class="play__hint">Import it from the BIOS panel, then try again.</small>
+            @if (misnamedBios().length > 0) {
+              <ul class="play__missing">
+                @for (file of misnamedBios(); track file.path) {
+                  <li>
+                    <code>{{ file.path }}</code>
+                    <small>has to be called {{ file.requirement.filename }}</small>
+                  </li>
+                }
+              </ul>
+              <small class="play__hint">Use Fix name in the BIOS panel, then try again.</small>
+            }
           </div>
         }
 
@@ -165,7 +177,9 @@
             @if (outstandingSaves(); as saves) {
               <ul class="play__missing">
                 @for (file of saves.files; track file) {
-                  <li><code>{{ file }}</code></li>
+                  <li>
+                    <code>{{ file }}</code>
+                  </li>
                 }
               </ul>
             }

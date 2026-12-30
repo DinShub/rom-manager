@@ -67,7 +67,11 @@ export const CORE_TABLE: readonly CoreRecommendation[] = [
   { system: 'gbc', core: 'gambatte', alternates: ['sameboy'], note: 'BIOS optional' },
   { system: 'gba', core: 'mgba', alternates: ['vba_next', 'gpsp'], note: 'BIOS optional' },
   { system: 'nds', core: 'melonds', alternates: ['desmume'] },
-  { system: 'n3ds', standalonePreferred: true, note: 'Standalone Citra/Lime3DS — no libretro core' },
+  {
+    system: 'n3ds',
+    standalonePreferred: true,
+    note: 'Standalone Citra/Lime3DS — no libretro core',
+  },
 
   // --- Sega -------------------------------------------------------------------
   { system: 'mastersystem', core: 'genesis_plus_gx', alternates: ['picodrive'] },
@@ -78,13 +82,28 @@ export const CORE_TABLE: readonly CoreRecommendation[] = [
   { system: 'sega32x', core: 'picodrive' },
   { system: 'segacd', core: 'genesis_plus_gx', alternates: ['picodrive'], needsBios: true },
   { system: 'megacd', core: 'genesis_plus_gx', alternates: ['picodrive'], needsBios: true },
-  { system: 'saturn', core: 'mednafen_saturn', alternates: ['kronos', 'yabasanshiro'], needsBios: true },
+  {
+    system: 'saturn',
+    core: 'mednafen_saturn',
+    alternates: ['kronos', 'yabasanshiro'],
+    needsBios: true,
+  },
   { system: 'dreamcast', core: 'flycast', needsBios: true },
 
   // --- Sony -------------------------------------------------------------------
-  { system: 'psx', core: 'swanstation', alternates: ['mednafen_psx_hw', 'pcsx_rearmed'], needsBios: true },
+  {
+    system: 'psx',
+    core: 'swanstation',
+    alternates: ['mednafen_psx_hw', 'pcsx_rearmed'],
+    needsBios: true,
+  },
   { system: 'psp', core: 'ppsspp' },
-  { system: 'ps2', standalonePreferred: true, needsBios: true, note: 'Standalone PCSX2 — no mature libretro core' },
+  {
+    system: 'ps2',
+    standalonePreferred: true,
+    needsBios: true,
+    note: 'Standalone PCSX2 — no mature libretro core',
+  },
   { system: 'ps3', standalonePreferred: true, note: 'Standalone RPCS3' },
   { system: 'psvita', standalonePreferred: true, note: 'Standalone Vita3K' },
 

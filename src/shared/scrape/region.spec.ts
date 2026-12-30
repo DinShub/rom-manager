@@ -44,10 +44,18 @@ describe('regionChain (§7.3 table)', () => {
     expect(new Set(chain).size).toBe(chain.length);
   });
 
-  it('splices a configured chain in ahead of the universal tail', () => {
-    const chain = regionChain('Homebrew.nes', ['kr']);
-    expect(chain).toContain('kr');
-    expect(chain.indexOf('kr')).toBeLessThan(chain.indexOf('')); // before the region-less tail
+  it('puts a configured chain ahead of the fallback, after the filename’s own regions', () => {
+    // Review M13: the setting used to land *after* the fallback, which already
+    // holds us/wor/eu/jp, so choosing Europe changed nothing for an untagged ROM.
+    expect(regionChain('Homebrew.nes', ['eu']).slice(0, 4)).toEqual(['eu', 'wor', 'us', 'jp']);
+    expect(regionChain('Homebrew.nes', ['kr', 'jp']).slice(0, 4)).toEqual([
+      'kr',
+      'jp',
+      'us',
+      'wor',
+    ]);
+    // The filename still wins: a USA dump keeps USA art, then the user's choice.
+    expect(regionChain('Mario (USA).nes', ['eu']).slice(0, 3)).toEqual(['us', 'eu', 'wor']);
   });
 });
 
@@ -66,8 +74,9 @@ describe('normaliseRegionChain (task 10.1)', () => {
     for (const region of SELECTABLE_REGIONS) {
       expect(isSelectableRegion(region.code)).toBe(true);
     }
-    // A configured European preference reaches the chain a scrape actually uses.
-    expect(regionChain('Homebrew.nes', normaliseRegionChain(['eu']))).toContain('eu');
+    // A configured European preference reaches the chain a scrape actually uses
+    // — at the front, not merely somewhere in it.
+    expect(regionChain('Homebrew.nes', normaliseRegionChain(['EU']))[0]).toBe('eu');
   });
 });
 

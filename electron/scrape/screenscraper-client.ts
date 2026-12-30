@@ -87,7 +87,11 @@ export class ScreenScraperClient {
     if (account === undefined) {
       // A clean 200 with no user record means the account was not accepted.
       return {
-        error: { kind: 'auth', message: 'ScreenScraper did not accept the credentials.', retryable: false },
+        error: {
+          kind: 'auth',
+          message: 'ScreenScraper did not accept the credentials.',
+          retryable: false,
+        },
       };
     }
     return { account };
@@ -148,6 +152,7 @@ export class ScreenScraperClient {
     signal?: AbortSignal,
   ): Promise<{ json?: unknown; error?: ScraperError }> {
     let response: { status: number; text(): Promise<string> };
+    let body: string;
     // The caller's signal *and* a timeout, composed: cancelling the task still
     // cancels, and a server that accepts the connection then goes quiet no
     // longer holds its slot in the request queue for ever.
@@ -157,6 +162,9 @@ export class ScreenScraperClient {
       response = await this.#fetch(scraperRequestUrl(request, this.#baseUrl), {
         signal: combined,
       });
+      // Inside the try: a cancel or a stall halfway through the body is the same
+      // cancel or stall, not an empty answer.
+      body = await response.text();
     } catch (cause) {
       // A genuine cancellation must propagate as such — not be retried as a
       // network blip — so it is rethrown rather than turned into an error result.
@@ -182,10 +190,11 @@ export class ScreenScraperClient {
         request: describeScraperRequest(request, this.#baseUrl),
         cause: describe(cause),
       });
-      return { error: { kind: 'network', message: 'Could not reach ScreenScraper.', retryable: true } };
+      return {
+        error: { kind: 'network', message: 'Could not reach ScreenScraper.', retryable: true },
+      };
     }
 
-    const body = await response.text().catch(() => '');
     const httpError = classifyHttpStatus(response.status, body);
     if (httpError !== undefined) {
       this.#logger?.debug('ScreenScraper returned an error', {

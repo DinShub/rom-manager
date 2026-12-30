@@ -55,6 +55,33 @@ describe('TaskManager', () => {
     );
   });
 
+  it('aborts a failed task’s signal, so work it left running sees the stop', async () => {
+    // Review H3: a batch whose runner rejected while sibling workers were
+    // still busy. The task settled `failed` and left the active map, so nothing
+    // could cancel those workers — they went on writing to the library.
+    const { events, manager } = collect();
+    let observed: TaskContext | undefined;
+    let leftoverSawAbort = false;
+    manager.register('diagnostics:selftest', async (context) => {
+      observed = context;
+      // Work the runner started and did not wait for.
+      context.signal.addEventListener('abort', () => {
+        leftoverSawAbort = true;
+      });
+      throw new Error('one game failed');
+    });
+
+    manager.start({ kind: 'diagnostics:selftest' });
+    await flush();
+
+    expect(observed?.signal.aborted).toBe(true);
+    expect(leftoverSawAbort).toBe(true);
+    // Still reported as the failure it was — aborting on the way out is not a
+    // cancellation the user asked for.
+    expect(events.map((event) => event.type)).toEqual(['started', 'failed']);
+    expect(manager.activeCount).toBe(0);
+  });
+
   it('cancels a running task, aborts its signal and stops further progress', async () => {
     const { events, manager } = collect();
     let observed: TaskContext | undefined;

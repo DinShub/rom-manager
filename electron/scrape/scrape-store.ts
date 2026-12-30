@@ -4,13 +4,15 @@ import type { GameRef, IndexedGame } from '../../src/shared/library/library-inde
 import type { MediaType } from '../../src/shared/library/media';
 import type { SystemEntry } from '../../src/shared/library/model';
 import { extensionOf, fileNameOf } from '../../src/shared/library/paths';
-import { deriveScrapeState } from '../../src/shared/library/scrape-state';
+import { hashUpserts } from '../../src/shared/scrape/hash';
 import { matchGame } from '../../src/shared/scrape/match';
 import type { GameLookup } from '../../src/shared/scrape/match';
 import type { MatchRequest } from '../../src/shared/scrape/match';
 import { mediaTargetExtension, selectMedia } from '../../src/shared/scrape/media-selection';
 import { languageChain, pickByPreference, regionChain } from '../../src/shared/scrape/region';
-import { planScrape, scrapedMetadata } from '../../src/shared/scrape/scrape-merge';
+import { ScrapeQueue } from '../../src/shared/scrape/request-queue';
+import { executeScrape, shouldMarkUnmatched } from '../../src/shared/scrape/scrape-execute';
+import { scrapedMetadata } from '../../src/shared/scrape/scrape-merge';
 import type { ScrapeMode } from '../../src/shared/scrape/scrape-merge';
 import { screenScraperPlatformId } from '../../src/shared/scrape/platform-map';
 import { hasMemberAccount } from '../../src/shared/scrape/screenscraper-credentials';
@@ -73,6 +75,12 @@ export interface ScrapeGameOptions {
   readonly regionChainConfig?: readonly string[];
   /** How to run a `jeuInfos` call — queue-wrapped for a batch, direct otherwise. */
   readonly lookup: GameLookup;
+  /**
+   * The batch's request queue, so media downloads share its thread allowance,
+   * backoff and halt with the data calls (review M15). Absent for a single
+   * interactive scrape, which gets a short-lived queue of its own.
+   */
+  readonly queue?: ScrapeQueue;
   readonly signal?: AbortSignal;
 }
 
@@ -169,9 +177,8 @@ export class ScrapeStore {
 
     const { game, systemId } = context;
     const { crc } = await this.#ensureHashed(request.rootPath, game);
-    const outcome = await matchGame(
-      this.#matchRequest(game, systemId, crc),
-      (query) => this.#deps.client.gameInfo(credentials, query),
+    const outcome = await matchGame(this.#matchRequest(game, systemId, crc), (query) =>
+      this.#deps.client.gameInfo(credentials, query),
     );
     if (outcome.kind === 'error') {
       return { outcome: 'error', message: outcome.error.message };
@@ -186,10 +193,14 @@ export class ScrapeStore {
     return {
       outcome: 'matched',
       matchedVia: outcome.via,
-      gameName: pickByPreference(outcome.game.names, region, (n) => n.region)?.text ?? game.basename,
+      gameName:
+        pickByPreference(outcome.game.names, region, (n) => n.region)?.text ?? game.basename,
       offered: selection.offered,
       existingMedia: Object.keys(game.media) as MediaType[],
-      metadataPreview: scrapedMetadata(outcome.game, { regionChain: region, languageChain: languageChain() }),
+      metadataPreview: scrapedMetadata(outcome.game, {
+        regionChain: region,
+        languageChain: languageChain(),
+      }),
     };
   }
 
@@ -211,12 +222,21 @@ export class ScrapeStore {
       return { matched: false, ...empty, message: 'ScreenScraper has no match for this ROM.' };
     }
 
-    const summary = await this.#executeScrape(request.rootPath, systemEntry, game, candidate, credentials, {
-      mediaTypes: request.mediaTypes,
-      ...(request.mode === undefined ? {} : { mode: request.mode }),
-      ...(request.replaceMediaTypes === undefined ? {} : { replaceMediaTypes: request.replaceMediaTypes }),
-      lookup: (query) => this.#deps.client.gameInfo(credentials, query),
-    });
+    const { gone: _gone, ...summary } = await this.#executeScrape(
+      request.rootPath,
+      systemEntry,
+      game,
+      candidate,
+      credentials,
+      {
+        mediaTypes: request.mediaTypes,
+        ...(request.mode === undefined ? {} : { mode: request.mode }),
+        ...(request.replaceMediaTypes === undefined
+          ? {}
+          : { replaceMediaTypes: request.replaceMediaTypes }),
+        lookup: (query) => this.#deps.client.gameInfo(credentials, query),
+      },
+    );
     return { matched: true, ...summary };
   }
 
@@ -228,9 +248,16 @@ export class ScrapeStore {
     }
     const context = await this.#context(request.rootPath, request.system, request.romPath);
     const systemId = 'error' in context ? undefined : context.systemId;
-    const { games, error } = await this.#deps.client.searchGames(credentials, request.term, systemId);
+    const { games, error } = await this.#deps.client.searchGames(
+      credentials,
+      request.term,
+      systemId,
+    );
     if (error !== undefined && games.length === 0) {
-      return { candidates: [], message: error.kind === 'not-found' ? 'No matches found.' : error.message };
+      return {
+        candidates: [],
+        message: error.kind === 'not-found' ? 'No matches found.' : error.message,
+      };
     }
     const region =
       'error' in context
@@ -241,7 +268,9 @@ export class ScrapeStore {
         .filter((candidate) => Number.isFinite(Number(candidate.gameId)))
         .map((candidate) => ({
           gameId: Number(candidate.gameId),
-          name: pickByPreference(candidate.names, region, (n) => n.region)?.text ?? `Game ${candidate.gameId}`,
+          name:
+            pickByPreference(candidate.names, region, (n) => n.region)?.text ??
+            `Game ${candidate.gameId}`,
         })),
     };
   }
@@ -281,12 +310,38 @@ export class ScrapeStore {
       return { status: 'error', ...empty, error: outcome.error, message: outcome.error.message };
     }
     if (outcome.kind === 'unmatched') {
-      await this.#markUnmatched(rootPath, game);
-      return { status: 'unmatched', ...empty, message: outcome.reason };
+      if (await this.#markUnmatched(rootPath, game)) {
+        return { status: 'unmatched', ...empty, message: outcome.reason };
+      }
+      // Already scraped — usually fixed by hand — so a miss changes nothing.
+      return {
+        status: 'skipped',
+        ...empty,
+        message: `${outcome.reason} Its existing scrape was kept.`,
+      };
     }
 
-    const summary = await this.#executeScrape(rootPath, systemEntry, game, outcome.game, credentials, options);
+    const { gone, ...summary } = await this.#executeScrape(
+      rootPath,
+      systemEntry,
+      game,
+      outcome.game,
+      credentials,
+      options,
+    );
+    if (gone) {
+      return { status: 'failed', matchedVia: outcome.via, ...summary };
+    }
     const changed = summary.filledFields.length > 0 || summary.downloaded.length > 0;
+    if (!changed && summary.failedMedia.length > 0) {
+      // Wanted, and not one arrived: "skipped" would say nothing was missing.
+      return {
+        status: 'failed',
+        matchedVia: outcome.via,
+        ...summary,
+        message: `Could not download ${summary.failedMedia.join(', ')}.`,
+      };
+    }
     return { status: changed ? 'scraped' : 'skipped', matchedVia: outcome.via, ...summary };
   }
 
@@ -301,7 +356,13 @@ export class ScrapeStore {
     return (await this.#deps.settings.read()).scraperRegionChain;
   }
 
-  /** Downloads the planned media and writes the metadata; patches the index. */
+  /**
+   * Downloads the chosen media and writes the metadata; patches the index.
+   *
+   * The sequencing — and above all, re-planning against the game as it is at
+   * each write rather than as it was when the scrape began (review M16) — lives
+   * in `executeScrape`; this only supplies the real effects.
+   */
   async #executeScrape(
     rootPath: string,
     systemEntry: SystemEntry,
@@ -309,94 +370,104 @@ export class ScrapeStore {
     candidate: ScrapedGame,
     credentials: Parameters<ScreenScraperClient['userInfo']>[0],
     options: Omit<ScrapeGameOptions, 'lookup'> & { lookup?: GameLookup },
-  ): Promise<Omit<ScrapeGameOutcome, 'status' | 'matchedVia' | 'error'>> {
-    // Reaching here means the game matched, so any earlier `unmatched` verdict is
-    // stale — clear it to a content-derived state before the writes, or
-    // `deriveScrapeState` would preserve the verdict and the fix would never show
-    // (§7.2). Only games actually flagged pay this extra patch.
-    if (game.scrapeState === 'unmatched') {
-      await this.#patch(rootPath, {
-        ...game,
-        scrapeState: deriveScrapeState(game.metadata, game.media, undefined),
-      });
-    }
-
+  ): Promise<
+    Omit<ScrapeGameOutcome, 'status' | 'matchedVia' | 'error'> & { readonly gone: boolean }
+  > {
     const region = regionChain(
       fileNameOf(game.romPath),
       options.regionChainConfig ?? (await this.#configuredRegionChain()),
     );
     const selection = selectMedia(candidate, { regionChain: region, types: options.mediaTypes });
-    const plan = planScrape(
-      { metadata: game.metadata, media: game.media },
+    const signal = options.signal;
+    // Media goes through the request queue like every data call (review M15),
+    // so a 429 backs off and a 430 halts instead of silently failing the slot.
+    // A batch hands in its own queue, which also counts these against the
+    // account's thread allowance; a single interactive apply gets a short-lived
+    // one that retries once and gives up on the first outage, since a person is
+    // watching a dialog for it.
+    const queue =
+      options.queue ??
+      new ScrapeQueue({
+        concurrency: 1,
+        maxRetries: 1,
+        outageHaltAfter: 1,
+        ...(signal === undefined ? {} : { signal }),
+      });
+
+    const result = await executeScrape(
       candidate,
       selection.chosen,
       {
         regionChain: region,
         languageChain: languageChain(),
         ...(options.mode === undefined ? {} : { mode: options.mode }),
-        ...(options.replaceMediaTypes === undefined ? {} : { replaceMediaTypes: options.replaceMediaTypes }),
+        ...(options.replaceMediaTypes === undefined
+          ? {}
+          : { replaceMediaTypes: options.replaceMediaTypes }),
+      },
+      {
+        currentGame: () => this.#currentGame(rootPath, game.system, game.romPath),
+        fetchMedia: async (_type, media) => {
+          const url = mediaDownloadUrl(media.url, credentials);
+          const fetched = await queue.run(async () => {
+            const outcome = await fetchMediaBytes(
+              url,
+              this.#deps.mediaFetch,
+              signal === undefined ? {} : { signal },
+            );
+            return outcome.bytes !== undefined
+              ? { value: outcome.bytes }
+              : {
+                  error: outcome.error ?? {
+                    kind: 'unknown',
+                    message: 'The media download failed.',
+                    retryable: false,
+                  },
+                };
+          });
+          return {
+            ...(fetched.value === undefined ? {} : { bytes: fetched.value }),
+            ...(fetched.error === undefined ? {} : { error: fetched.error }),
+          };
+        },
+        installMedia: (current, type, media, bytes) =>
+          installMediaBytes({
+            mediaPath: systemEntry.mediaPath,
+            type,
+            basename: current.basename,
+            extension: mediaTargetExtension(media),
+            bytes,
+          }),
+        writeMetadata: async (current, plan) => {
+          await this.#deps.gamelists.writeMetadata({
+            rootPath,
+            system: current.system,
+            romPath: current.romPath,
+            metadata: plan,
+            manual: false,
+          });
+        },
+        updateGame: (target, update) => this.#updateGame(rootPath, target, update),
+        ...(signal === undefined ? {} : { signal }),
       },
     );
-
-    const downloaded: MediaType[] = [];
-    const failedMedia: MediaType[] = [];
-    const newMedia: Partial<Record<MediaType, string>> = {};
-    const newMtimes: Partial<Record<MediaType, number>> = {};
-
-    for (const [type, media] of Object.entries(plan.mediaToDownload) as [MediaType, ScrapedGame['media'][number]][]) {
-      options.signal?.throwIfAborted();
-      const url = mediaDownloadUrl(media.url, credentials);
-      const result = await fetchMediaBytes(url, this.#deps.mediaFetch, options.signal);
-      if (result.error !== undefined || result.bytes === undefined) {
-        failedMedia.push(type);
-        continue;
-      }
-      const installed = await installMediaBytes({
-        mediaPath: systemEntry.mediaPath,
-        type,
-        basename: game.basename,
-        extension: mediaTargetExtension(media),
-        bytes: result.bytes,
-      });
-      newMedia[type] = installed.path;
-      newMtimes[type] = installed.mtimeMs;
-      downloaded.push(type);
-    }
-
-    // Metadata first: it writes the gamelist and patches the index (§6). The
-    // media patch below reads the current index, which — thanks to the store's
-    // serialised read-modify-write — already reflects this write.
-    if (plan.metadataChanged) {
-      await this.#deps.gamelists.writeMetadata({
-        rootPath,
-        system: game.system,
-        romPath: game.romPath,
-        metadata: plan.metadata,
-        manual: false,
-      });
-    }
-
-    if (downloaded.length > 0) {
-      const current = (await this.#currentGame(rootPath, game.system, game.romPath)) ?? game;
-      const media = { ...current.media, ...newMedia };
-      const mediaMtimeMs = { ...current.mediaMtimeMs, ...newMtimes };
-      const updated: IndexedGame = {
-        ...current,
-        media,
-        mediaMtimeMs,
-        scrapeState: deriveScrapeState(current.metadata, media, current.scrapeState),
-      };
-      await this.#patch(rootPath, updated);
-    }
 
     this.#logger.info('Scraped a game', {
       system: game.system,
       basename: game.basename,
-      filled: plan.filledFields,
-      downloaded,
-      failedMedia,
+      filled: result.filledFields,
+      downloaded: result.downloaded,
+      failedMedia: result.failedMedia,
+      ...(result.gone ? { gone: true } : {}),
     });
-    return { filledFields: plan.filledFields, downloaded, skippedMedia: plan.skippedMedia, failedMedia };
+    return {
+      filledFields: result.filledFields,
+      downloaded: result.downloaded,
+      skippedMedia: result.skippedMedia,
+      failedMedia: result.failedMedia,
+      gone: result.gone,
+      ...(result.gone ? { message: 'The game left the library while it was being scraped.' } : {}),
+    };
   }
 
   /** The candidate for an apply: a manual pick by id, the cached match, or a re-match. */
@@ -407,7 +478,10 @@ export class ScrapeStore {
     credentials: Parameters<ScreenScraperClient['userInfo']>[0],
   ): Promise<ScrapedGame | undefined> {
     if (request.gameId !== undefined) {
-      const result = await this.#deps.client.gameInfo(credentials, { systemId, gameId: request.gameId });
+      const result = await this.#deps.client.gameInfo(credentials, {
+        systemId,
+        gameId: request.gameId,
+      });
       return result.game;
     }
     const cached = this.#matchCache.get(this.#cacheKey(request.rootPath, game.romPath));
@@ -454,26 +528,79 @@ export class ScrapeStore {
       });
       return {};
     }
-    await this.#patch(rootPath, { ...game, hashes: { ...(game.hashes ?? {}), crc32: crc } });
-    return { crc };
-  }
-
-  /** Records a scraper miss in the index so needs-attention shows it (7.18). */
-  async #markUnmatched(rootPath: string, game: IndexedGame): Promise<void> {
-    if (game.scrapeState === 'unmatched') {
-      return;
-    }
-    await this.#patch(rootPath, { ...game, scrapeState: 'unmatched' });
-  }
-
-  async #patch(rootPath: string, game: IndexedGame): Promise<void> {
-    const diff = await this.#deps.indexes.patch(rootPath, { upsertGames: [game] });
+    // Only the hash, onto the entry as it is after the (possibly long) read —
+    // never the snapshot it started from, which would revert anything written
+    // to the game meanwhile (review M16).
+    const diff = await this.#deps.indexes.patch(rootPath, (index) => {
+      const upsertGames = hashUpserts(index, [
+        {
+          system: game.system,
+          romPath: game.romPath,
+          romSize: game.romSize,
+          romMtimeMs: game.romMtimeMs,
+          crc32: crc,
+        },
+      ]);
+      return upsertGames.length === 0 ? undefined : { upsertGames };
+    });
     if (diff !== undefined) {
       this.#deps.onPatched(rootPath, diff);
     }
+    return { crc };
   }
 
-  async #currentGame(rootPath: string, system: string, romPath: string): Promise<IndexedGame | undefined> {
+  /**
+   * Records a scraper miss in the index so needs-attention shows it (7.18).
+   * Returns whether the game is flagged now: a game already scraped — typically
+   * one the user fixed by manual search — is left as it is (review M17), and
+   * the flag goes onto the current entry rather than the scrape's snapshot.
+   */
+  async #markUnmatched(rootPath: string, game: IndexedGame): Promise<boolean> {
+    let flagged = false;
+    await this.#updateGame(rootPath, game, (current) => {
+      if (current.scrapeState === 'unmatched') {
+        flagged = true;
+        return undefined;
+      }
+      if (!shouldMarkUnmatched(current)) {
+        return undefined;
+      }
+      flagged = true;
+      return { ...current, scrapeState: 'unmatched' };
+    });
+    return flagged;
+  }
+
+  /**
+   * Changes one game as the index holds it at that moment. Returns false when it
+   * has left the index: a game removed meanwhile is never put back.
+   */
+  async #updateGame(
+    rootPath: string,
+    game: IndexedGame,
+    update: (current: IndexedGame) => IndexedGame | undefined,
+  ): Promise<boolean> {
+    let found = false;
+    const diff = await this.#deps.indexes.patch(rootPath, (index) => {
+      const current = findGame(index, game.system, game.romPath);
+      if (current === undefined) {
+        return undefined;
+      }
+      found = true;
+      const next = update(current);
+      return next === undefined ? undefined : { upsertGames: [next] };
+    });
+    if (diff !== undefined) {
+      this.#deps.onPatched(rootPath, diff);
+    }
+    return found;
+  }
+
+  async #currentGame(
+    rootPath: string,
+    system: string,
+    romPath: string,
+  ): Promise<IndexedGame | undefined> {
     const index = await this.#deps.indexes.load(rootPath);
     return index === undefined ? undefined : findGame(index, system, romPath);
   }

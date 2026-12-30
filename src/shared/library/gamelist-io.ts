@@ -4,6 +4,7 @@ import {
   applyGamelistChanges,
   detectGamelistStyle,
   emptyGamelistDocument,
+  hasGamelistRoot,
   parseGamelist,
   serializeGamelist,
 } from './gamelist';
@@ -15,7 +16,10 @@ import {
   gamelistPathFor,
 } from './layout';
 import type { GamelistLocation, LibraryLayout } from './layout';
-import { samePath } from './paths';
+import { basenameSiblings } from './library-index';
+import type { IndexedGame, LibraryIndex } from './library-index';
+import type { GameMetadata } from './model';
+import { fileNameOf, samePath } from './paths';
 import type { XmlDocument } from './xml';
 
 /**
@@ -104,18 +108,85 @@ export async function readSystemGamelist(
   return { system, path, entries: [], malformed: false };
 }
 
-/** Entries by basename, case-folded for Windows; the first spelling wins. */
-export function gamelistIndex(
-  entries: readonly GamelistEntry[],
-): ReadonlyMap<string, GamelistEntry> {
-  const byBasename = new Map<string, GamelistEntry>();
-  for (const entry of entries) {
-    const key = entry.basename.toLowerCase();
-    if (!byBasename.has(key)) {
-      byBasename.set(key, entry);
+/**
+ * Refuses a write that would destroy what the file holds (§6), with an `io`
+ * error that says why:
+ *
+ * - the file exists but could not be read, so there is nothing to carry over;
+ * - the file has content but no `<gameList>` — a format or an encoding this
+ *   app cannot read. Writing would replace all of it with a gamelist of one
+ *   game, and the second write after that would replace the `.bak` too.
+ *
+ * An empty file is fine: there is nothing in it to lose.
+ */
+export function assertGamelistWritable(existing: SystemGamelist): void {
+  const where = existing.sourcePath ?? existing.path;
+  if (existing.unreadable !== undefined) {
+    const error: IpcError = {
+      code: 'io',
+      message: `Cannot write ${where}: the existing file could not be read.`,
+      details: existing.unreadable,
+    };
+    throw error;
+  }
+  if (
+    existing.document !== undefined &&
+    (existing.text ?? '').trim() !== '' &&
+    !hasGamelistRoot(existing.document)
+  ) {
+    const error: IpcError = {
+      code: 'io',
+      message:
+        `Cannot write ${where}: it has no <gameList> this app can read, so it was left ` +
+        'untouched. Open it in a text editor to check its format and encoding.',
+    };
+    throw error;
+  }
+}
+
+/**
+ * Where the previous version of a gamelist goes before a write replaces it.
+ *
+ * Normally `gamelist.xml.bak`, one generation deep. A file that had to be
+ * *recovered* is different: the write keeps only what parsed, so its original
+ * bytes are the only copy of the rest — and the very next write would replace
+ * a plain `.bak` with this write's own output. So a malformed original gets a
+ * backup of its own under the first free `gamelist.xml.malformed[-N].bak`,
+ * which no later write reuses, and the ordinary `.bak` (likely the last good
+ * version) is left as it was.
+ */
+export async function gamelistBackupPath(
+  fs: LibraryFs,
+  path: string,
+  malformed: boolean,
+): Promise<string> {
+  if (!malformed) {
+    return `${path}.bak`;
+  }
+  for (let attempt = 1; ; attempt++) {
+    const candidate = attempt === 1 ? `${path}.malformed.bak` : `${path}.malformed-${attempt}.bak`;
+    if ((await fs.stat(candidate)) === undefined) {
+      return candidate;
     }
   }
-  return byBasename;
+}
+
+/**
+ * The gamelist write that saves `metadata` as `game`'s (§6). When another ROM
+ * in the system shares the basename, the write may only update `game`'s own
+ * `<path>`: editing or launching `Game.cue` must not rewrite `Game.bin`'s
+ * `<game>` — hidden flag and all — into the `.cue`'s (review H5).
+ */
+export function gameMetadataWrite(
+  index: LibraryIndex,
+  game: IndexedGame,
+  metadata: GameMetadata,
+): GamelistWrite {
+  return {
+    fileName: fileNameOf(game.romPath),
+    metadata,
+    ...(basenameSiblings(index, game).length > 0 ? { exact: true } : {}),
+  };
 }
 
 export interface WriteGamelistOptions {
@@ -158,15 +229,7 @@ export async function writeSystemGamelist(
 ): Promise<GamelistWriteResult> {
   const location = options.location ?? DEFAULT_GAMELIST_LOCATION;
   const existing = options.existing ?? (await readSystemGamelist(fs, layout, system, { location }));
-
-  if (existing.unreadable !== undefined) {
-    const error: IpcError = {
-      code: 'io',
-      message: `Cannot write ${existing.sourcePath ?? existing.path}: the existing file could not be read.`,
-      details: existing.unreadable,
-    };
-    throw error;
-  }
+  assertGamelistWritable(existing);
 
   const directory = gamelistDirectoryFor(fs, layout, system, location);
   const path = gamelistPathFor(fs, layout, system, location);
@@ -181,10 +244,10 @@ export async function writeSystemGamelist(
   // Only the configured file is ever replaced; a legacy copy is imported from
   // and then left exactly as it was (§6).
   const replacing = existing.sourcePath !== undefined && samePath(existing.sourcePath, path);
-  const backupPath = `${path}.bak`;
+  const backupPath = replacing ? await gamelistBackupPath(fs, path, existing.malformed) : undefined;
 
   await fs.ensureDirectory(directory);
-  if (replacing && existing.text !== undefined) {
+  if (backupPath !== undefined && existing.text !== undefined) {
     await fs.writeTextFile(backupPath, existing.text);
   }
   await fs.writeTextFile(path, contents);
@@ -192,7 +255,7 @@ export async function writeSystemGamelist(
   const stats = await fs.stat(path).catch(() => undefined);
   return {
     path,
-    ...(replacing ? { backupPath } : {}),
+    ...(backupPath === undefined ? {} : { backupPath }),
     bytes: contents.length,
     ...(stats === undefined ? {} : { mtimeMs: stats.mtimeMs }),
     created: !replacing,

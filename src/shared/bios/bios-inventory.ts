@@ -136,9 +136,7 @@ export interface DuplicateBios {
  * compared by content and are never reported — a name collision across two
  * folders is not evidence of anything (§10.3).
  */
-export function duplicateBiosFiles(
-  identified: readonly IdentifiedBiosFile[],
-): DuplicateBios[] {
+export function duplicateBiosFiles(identified: readonly IdentifiedBiosFile[]): DuplicateBios[] {
   const byHash = new Map<string, IdentifiedBiosFile[]>();
   for (const entry of identified) {
     const md5 = entry.file.md5;

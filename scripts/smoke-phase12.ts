@@ -78,8 +78,13 @@ function coverage(inventory: BiosInventory | undefined, system: string) {
 
 async function main(): Promise<void> {
   if (!(await exists(REAL_BIOS))) {
-    console.error(`Reference BIOS folder not found at ${REAL_BIOS}. Set ROM_BIOS_PATH to override.`);
-    process.exitCode = 1;
+    // Only a path someone asked for is an error; a machine without the reference
+    // files (CI) skips, like the suites that find no Syncthing or RetroArch.
+    const asked = process.env['ROM_BIOS_PATH'] !== undefined;
+    console.log(
+      `${asked ? '' : 'SKIP: '}Reference BIOS folder not found at ${REAL_BIOS}. Set ROM_BIOS_PATH to override.`,
+    );
+    process.exitCode = asked ? 1 : 0;
     return;
   }
   const realFiles = readdirSync(REAL_BIOS, { withFileTypes: true })
@@ -120,7 +125,11 @@ async function main(): Promise<void> {
       `${present.length} present, ${scanned.summary.misnamed} misnamed, ` +
       `${scanned.summary.bad} bad, ${scanned.summary.unknown} unknown`,
   );
-  check('every reference file is recognised as present', present.length === realFiles.length, `${present.length}/${realFiles.length}`);
+  check(
+    'every reference file is recognised as present',
+    present.length === realFiles.length,
+    `${present.length}/${realFiles.length}`,
+  );
   check('the scan patched the index', patches.length >= 1);
 
   // ── 2. Coverage (§10.4) ───────────────────────────────────────────────────
@@ -177,16 +186,22 @@ async function main(): Promise<void> {
   // fs first — the store deliberately refuses to delete a *recognised* file
   // (checked below) — so the import is a genuine add.
   await rm(path.join(biosDir, 'gba_bios.bin'), { force: true });
-  const imported = await bios.import({ rootPath: root, sourcePath: path.join(REAL_BIOS, 'gba_bios.bin') });
+  const imported = await bios.import({
+    rootPath: root,
+    sourcePath: path.join(REAL_BIOS, 'gba_bios.bin'),
+  });
   check(
     'import places a recognised file under its canonical name',
-    imported.requirement.filename === 'gba_bios.bin' && (await exists(path.join(biosDir, 'gba_bios.bin'))),
+    imported.requirement.filename === 'gba_bios.bin' &&
+      (await exists(path.join(biosDir, 'gba_bios.bin'))),
   );
 
   // Import refuses an unknown hash.
   check(
     'import refuses a file matching no known hash',
-    await refuses(() => bios.import({ rootPath: root, sourcePath: path.join(biosDir, 'notes.txt') })),
+    await refuses(() =>
+      bios.import({ rootPath: root, sourcePath: path.join(biosDir, 'notes.txt') }),
+    ),
   );
 
   // Fix name: make a misnamed image whose canonical name is absent, then fix it.

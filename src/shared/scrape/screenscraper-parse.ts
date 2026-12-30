@@ -1,9 +1,5 @@
 import { isMediaType } from '../library/media';
-import {
-  SCREENSCRAPER_RATING_MAX,
-  SS_MEDIA_TYPE_MAP,
-  normaliseTag,
-} from './screenscraper';
+import { SCREENSCRAPER_RATING_MAX, SS_MEDIA_TYPE_MAP, normaliseTag } from './screenscraper';
 import type {
   LangText,
   RegionText,
@@ -37,7 +33,10 @@ import type {
  * everything to `200` or `500`.
  */
 export function classifyHttpStatus(status: number, body?: string): ScraperError | undefined {
-  const fromBody = body === undefined ? undefined : classifyBody(body);
+  // A 431 says exactly what it is; its body mentions a quota too, and would swap
+  // its own message for the other quota's.
+  const fromBody =
+    body === undefined || status === UNRECOGNISED_QUOTA_STATUS ? undefined : classifyBody(body);
   if (fromBody !== undefined) {
     return { ...fromBody, status };
   }
@@ -48,6 +47,16 @@ export function classifyHttpStatus(status: number, body?: string): ScraperError 
   return { kind, status, message: statusMessage(kind, status), retryable: isRetryable(kind) };
 }
 
+/**
+ * `431` is ScreenScraper's *other* daily quota: too many ROMs it could not
+ * recognise today ("nettoyez vos roms et revenez demain"). It was read as a
+ * momentary thread limit, so every remaining game backed off and retried four
+ * times against an answer that cannot change before tomorrow, and the run never
+ * halted (review M14). It is a quota — it stops the run — with its own message,
+ * because the remedy (fix the unrecognised ROMs) is not the 430 one.
+ */
+const UNRECOGNISED_QUOTA_STATUS = 431;
+
 function statusKind(status: number): ScraperErrorKind {
   switch (status) {
     case 400:
@@ -57,10 +66,10 @@ function statusKind(status: number): ScraperErrorKind {
       return 'auth';
     case 404:
       return 'not-found';
-    case 429:
-    case 431: // thread allowance momentarily exceeded — ease off and retry
+    case 429: // thread allowance momentarily exceeded — ease off and retry
       return 'rate-limit';
     case 430: // the day's request quota is spent
+    case UNRECOGNISED_QUOTA_STATUS: // the day's unrecognised-ROM quota is spent
       return 'quota';
     case 423:
     case 426:
@@ -78,10 +87,18 @@ function classifyBody(body: string): Omit<ScraperError, 'status'> | undefined {
     return undefined;
   }
   if (/quota|dépass|depass|exceeded|limite/.test(text) && /jour|day|scrape|requ/.test(text)) {
-    return { kind: 'quota', message: 'Your ScreenScraper request quota for today is used up.', retryable: false };
+    return {
+      kind: 'quota',
+      message: 'Your ScreenScraper request quota for today is used up.',
+      retryable: false,
+    };
   }
   if (/ferm|closed|maintenance|indisponible/.test(text)) {
-    return { kind: 'maintenance', message: 'ScreenScraper is closed or under maintenance.', retryable: true };
+    return {
+      kind: 'maintenance',
+      message: 'ScreenScraper is closed or under maintenance.',
+      retryable: true,
+    };
   }
   if (/login|identifiant|mot de passe|password|erreur.*(dev|membre)/.test(text)) {
     return { kind: 'auth', message: 'ScreenScraper rejected the credentials.', retryable: false };
@@ -98,7 +115,9 @@ function statusMessage(kind: ScraperErrorKind, status: number): string {
     case 'rate-limit':
       return 'ScreenScraper is throttling requests; easing off.';
     case 'quota':
-      return 'Your ScreenScraper request quota for today is used up.';
+      return status === UNRECOGNISED_QUOTA_STATUS
+        ? 'ScreenScraper’s daily limit on unrecognised ROMs is used up; try again tomorrow.'
+        : 'Your ScreenScraper request quota for today is used up.';
     case 'maintenance':
       return 'ScreenScraper is closed or under maintenance.';
     case 'server':
@@ -208,7 +227,13 @@ export function parseMediaList(value: unknown): ScrapedMedia[] {
     const mapped = ssType === undefined ? undefined : SS_MEDIA_TYPE_MAP[ssType];
     // A media whose ScreenScraper type maps to no library slot is of no use —
     // there is nowhere to store it — so it is dropped rather than carried.
-    if (record === undefined || url === undefined || url === '' || mapped === undefined || !isMediaType(mapped)) {
+    if (
+      record === undefined ||
+      url === undefined ||
+      url === '' ||
+      mapped === undefined ||
+      !isMediaType(mapped)
+    ) {
       continue;
     }
     media.push({

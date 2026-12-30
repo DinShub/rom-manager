@@ -99,7 +99,10 @@ function runProbe(timeoutMs = METERED_PROBE_TIMEOUT_MS): Promise<MeteredProbeRes
         }
         // `execFile` reports a timeout as a kill (`killed`/`SIGTERM`) and a
         // missing executable as an `ENOENT`-shaped error with no code.
-        const failure = error as NodeJS.ErrnoException & { code?: number | string; killed?: boolean };
+        const failure = error as NodeJS.ErrnoException & {
+          code?: number | string;
+          killed?: boolean;
+        };
         const killed = failure.killed === true || child.killed;
         resolve({
           stdout,

@@ -46,7 +46,11 @@ export function contentSecurityPolicy({ mediaScheme, development = false }: CspO
     `img-src 'self' data: blob: ${mediaScheme}:`,
     `media-src 'self' ${mediaScheme}:`,
     `font-src 'self' data:`,
-    `connect-src 'self' https: ${mediaScheme}:${development ? ' ws: http://localhost:4200' : ''}`,
+    // The renderer makes no network calls of its own: ScreenScraper, Syncthing
+    // and the update feed are all reached from the main process over IPC. So
+    // `https:` — any host on the internet — was a grant nothing used, and the
+    // one place a later injection would have reached out from.
+    `connect-src 'self' ${mediaScheme}:${development ? ' ws: http://localhost:4200' : ''}`,
     `object-src 'none'`,
     `frame-src 'none'`,
     `base-uri 'self'`,

@@ -64,7 +64,11 @@ for (const [label, regex] of forbidden) {
 }
 
 if (failures > 0) {
-  console.error(`\nPhase 19 smoke gate FAILED: ${failures} PrimeNG residue(s) across ${files.length} files.`);
+  console.error(
+    `\nPhase 19 smoke gate FAILED: ${failures} PrimeNG residue(s) across ${files.length} files.`,
+  );
   process.exit(1);
 }
-console.log(`\n✔ Phase 19 smoke gate passed — no PrimeNG residue across ${files.length} renderer files.`);
+console.log(
+  `\n✔ Phase 19 smoke gate passed — no PrimeNG residue across ${files.length} renderer files.`,
+);

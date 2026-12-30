@@ -57,12 +57,27 @@ export class BiosService {
   /** The root a background BIOS scan has already been kicked for, so it runs once. */
   #autoScanned: string | undefined;
 
+  /**
+   * The library a BIOS change arrived for while a scan was already running.
+   * That scan may have passed the file before it changed, so one more runs
+   * when it finishes — rather than the change being dropped until something
+   * else happens to rescan (review 2026-12).
+   */
+  #changedDuringScan: string | undefined;
+  /** The library the running scan is for. */
+  #scanRoot: string | undefined;
+
   constructor() {
     // A BIOS file dropped in behind the app's back triggers a rescan (task 12.4).
     this.#ipc.listen('library:bios-changed', (notice) => {
-      if (this.#isOpen(notice.rootPath)) {
-        this.rescan();
+      if (!this.#isOpen(notice.rootPath)) {
+        return;
       }
+      if (this.scanning()) {
+        this.#changedDuringScan = notice.rootPath;
+        return;
+      }
+      this.rescan();
     });
   }
 
@@ -82,14 +97,38 @@ export class BiosService {
   /** Rescans the BIOS folder as a cancellable task (task 12.3). */
   rescan(): void {
     const rootPath = this.#store.rootPath();
-    if (rootPath === undefined || this.scanning()) {
-      // One at a time; the store patches itself from the task's `library:patched`.
+    if (rootPath === undefined) {
       return;
     }
+    if (this.scanning()) {
+      // One at a time; the store patches itself from the task's `library:patched`.
+      if (samePath(this.#scanRoot ?? '', rootPath)) {
+        // Asked for again — the BIOS folder may have been changed meanwhile, and
+        // the running scan is still reading the old one.
+        this.#changedDuringScan = rootPath;
+        return;
+      }
+      void this.scan()?.cancel(); // another library's: nobody is waiting for it
+    }
+    this.#scanRoot = rootPath;
     const run = this.#tasks.start('library:scan-bios', { rootPath });
     this.scan.set(run);
-    // A failure surfaces as the task's own error toast; nothing to do here.
-    run.completion.catch(() => undefined);
+    this.#changedDuringScan = undefined;
+    // A failure surfaces as the task's own error toast; nothing to do here
+    // beyond picking up a change that arrived while it ran.
+    // Not after a cancel: the user asked for scanning to stop.
+    const settled = (): void => {
+      const changed = this.#changedDuringScan;
+      if (
+        this.scan() === run &&
+        run.status() !== 'cancelled' &&
+        changed !== undefined &&
+        this.#isOpen(changed)
+      ) {
+        this.rescan();
+      }
+    };
+    run.completion.then(settled, settled);
   }
 
   cancelScan(): void {

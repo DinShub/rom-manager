@@ -54,7 +54,9 @@ export function describePresence(presence: SyncthingPresence): string {
 }
 
 /** True when the app can talk to the daemon at all. */
-export function isReady(presence: SyncthingPresence): presence is Extract<SyncthingPresence, { status: 'ready' }> {
+export function isReady(
+  presence: SyncthingPresence,
+): presence is Extract<SyncthingPresence, { status: 'ready' }> {
   return presence.status === 'ready';
 }
 
@@ -162,9 +164,7 @@ export interface ConflictListingEntry {
  * standing in as the same entry — because the copy is the user's only remaining
  * save, and dropping it from the list is how it gets deleted by accident.
  */
-export function findSaveConflicts(
-  listing: readonly ConflictListingEntry[],
-): SaveConflict[] {
+export function findSaveConflicts(listing: readonly ConflictListingEntry[]): SaveConflict[] {
   const byName = new Map(listing.map((entry) => [entry.fileName.toLowerCase(), entry]));
   const conflicts: SaveConflict[] = [];
   for (const entry of listing) {
@@ -209,7 +209,8 @@ export function findSaveConflicts(
  */
 export function describeSaveConflict(conflict: SaveConflict): string {
   const mine = `${formatBytes(conflict.mine.sizeBytes)}, ${formatWhen(conflict.mine.mtimeMs)}`;
-  const theirsWho = conflict.theirs.device === undefined ? 'the other device' : conflict.theirs.device;
+  const theirsWho =
+    conflict.theirs.device === undefined ? 'the other device' : conflict.theirs.device;
   const theirs = `${formatBytes(conflict.theirs.sizeBytes)}, ${formatWhen(conflict.theirs.mtimeMs)}`;
   return (
     `${conflict.basename}: this PC's copy (${mine}) and ${theirsWho}'s (${theirs}). ` +
@@ -271,7 +272,9 @@ export function summariseTransfer(input: TransferInput): TransferSummary {
     return {
       state: 'transferring',
       line: `Syncing ${needFiles} ${needFiles === 1 ? 'file' : 'files'} with ${who}…`,
-      ...(percent === undefined ? {} : { percent: Math.max(0, Math.min(100, Math.round(percent))) }),
+      ...(percent === undefined
+        ? {}
+        : { percent: Math.max(0, Math.min(100, Math.round(percent))) }),
     };
   }
   return { state: 'in-sync', line: `Saves are in sync with ${who}.` };
@@ -355,5 +358,7 @@ function formatBytes(bytes: number): string {
 
 function formatWhen(mtimeMs: number): string {
   const date = new Date(mtimeMs);
-  return Number.isFinite(date.getTime()) ? date.toISOString().replace('T', ' ').slice(0, 16) : 'unknown time';
+  return Number.isFinite(date.getTime())
+    ? date.toISOString().replace('T', ' ').slice(0, 16)
+    : 'unknown time';
 }

@@ -115,7 +115,12 @@ export function planScrape(
     }
   }
 
-  const { download, skipped } = planMedia(existing.media, chosenMedia, mode, options.replaceMediaTypes);
+  const { download, skipped } = planMedia(
+    existing.media,
+    chosenMedia,
+    mode,
+    options.replaceMediaTypes,
+  );
 
   return {
     metadata,
@@ -182,7 +187,11 @@ function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /** Assigns a resolved value to the right-typed metadata field. */
-function assignField(metadata: GameMetadata, field: (typeof FILLABLE_FIELDS)[number], value: unknown): void {
+function assignField(
+  metadata: GameMetadata,
+  field: (typeof FILLABLE_FIELDS)[number],
+  value: unknown,
+): void {
   if (field === 'rating') {
     metadata.rating = value as number;
   } else {

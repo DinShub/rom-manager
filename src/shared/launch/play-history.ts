@@ -54,6 +54,43 @@ export function emptyPlayHistory(): PlayHistory {
 }
 
 /**
+ * What to do when `play-history.json` could not be loaded (review 2026-12).
+ *
+ * The store used to treat *every* failure as "no history yet": it cached an
+ * empty one, and the next finished session was written over the real file —
+ * a locked or briefly unreadable file cost the user their entire history.
+ *
+ * - `start-empty` — the file does not exist (`ENOENT`): a first run.
+ * - `set-aside` — the file was read but is not JSON. It is renamed to
+ *   {@link corruptPlayHistoryName} first, so its bytes survive for the user
+ *   (or a support request) and only then does an empty history replace it.
+ * - `refuse` — anything else (`EBUSY`, `EPERM`, `EISDIR`…): the file may be
+ *   perfectly good. Shown as empty for now, never cached, and an append
+ *   **fails** rather than overwrite what could not be read.
+ */
+export type PlayHistoryRecovery = 'start-empty' | 'set-aside' | 'refuse';
+
+export function playHistoryRecovery(failure: {
+  /** The read's errno code, when it was the read that failed. */
+  readonly code?: string;
+  /** True when the bytes were read but did not parse. */
+  readonly unparsable?: boolean;
+}): PlayHistoryRecovery {
+  if (failure.unparsable === true) {
+    return 'set-aside';
+  }
+  return failure.code === 'ENOENT' ? 'start-empty' : 'refuse';
+}
+
+/**
+ * `play-history.json` → `play-history.json.corrupt-2026-12-03T20-30-00-000Z` —
+ * a name that sorts by time and is valid on Windows (no `:`).
+ */
+export function corruptPlayHistoryName(fileName: string, now: Date): string {
+  return `${fileName}.corrupt-${now.toISOString().replace(/[:.]/g, '-')}`;
+}
+
+/**
  * Coerces anything at all into a valid history — a hand-mangled or truncated
  * file degrades to whatever rows survive, like every other store (§20.5). A row
  * missing its identity or its timing is dropped; nothing here throws.
@@ -161,12 +198,20 @@ export interface PlayTotal {
 
 /** Totals per game, longest-played first. */
 export function totalsByGame(sessions: readonly PlaySession[]): PlayTotal[] {
-  return totalsBy(sessions, (session) => session.romPath.toLowerCase(), (session) => session.basename);
+  return totalsBy(
+    sessions,
+    (session) => session.romPath.toLowerCase(),
+    (session) => session.basename,
+  );
 }
 
 /** Totals per system, longest-played first. */
 export function totalsBySystem(sessions: readonly PlaySession[]): PlayTotal[] {
-  return totalsBy(sessions, (session) => session.system, (session) => session.system);
+  return totalsBy(
+    sessions,
+    (session) => session.system,
+    (session) => session.system,
+  );
 }
 
 /**
@@ -174,8 +219,10 @@ export function totalsBySystem(sessions: readonly PlaySession[]): PlayTotal[] {
  * computed from the session's own timestamp — no locale, no timezone database.
  */
 export function totalsByWeek(sessions: readonly PlaySession[]): PlayTotal[] {
-  return totalsBy(sessions, (session) => isoWeekOf(session.startedAt), (session) =>
-    isoWeekOf(session.startedAt),
+  return totalsBy(
+    sessions,
+    (session) => isoWeekOf(session.startedAt),
+    (session) => isoWeekOf(session.startedAt),
   );
 }
 
@@ -184,7 +231,10 @@ function totalsBy(
   keyOf: (session: PlaySession) => string,
   labelOf: (session: PlaySession) => string,
 ): PlayTotal[] {
-  const groups = new Map<string, { sessions: number; totalMs: number; last: string; label: string }>();
+  const groups = new Map<
+    string,
+    { sessions: number; totalMs: number; last: string; label: string }
+  >();
   for (const session of sessions) {
     const key = keyOf(session);
     const existing = groups.get(key);

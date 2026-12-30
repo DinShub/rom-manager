@@ -12,8 +12,8 @@
   <hlm-dialog
     [state]="open() ? 'open' : 'closed'"
     (closed)="onVisible(false)"
-    [closeOnOutsidePointerEvents]="!running()"
-    [disableClose]="running()"
+    closeOnOutsidePointerEvents
+    [holdOpenWhile]="running()"
   >
     <hlm-dialog-content *hlmDialogPortal class="sm:!max-w-[46rem]" [showCloseButton]="!running()">
       <hlm-dialog-header>
@@ -181,9 +181,7 @@
             <hlm-progress [value]="percent() === undefined ? null : (percent() ?? 0)">
               <hlm-progress-indicator />
             </hlm-progress>
-            <small role="status" aria-live="polite">{{
-              progressMessage() ?? 'Importing…'
-            }}</small>
+            <small role="status" aria-live="polite">{{ progressMessage() ?? 'Importing…' }}</small>
           </div>
         } @else if (result(); as result) {
           <div class="import__result">

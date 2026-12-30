@@ -55,10 +55,26 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
       expect(config.values['libretro_direc']).toBeUndefined();
     });
 
-    it('unescapes a quoted quote and a quoted backslash', () => {
-      const config = parseRetroArchConfig('a = "say \\"hi\\""\nb = "C:\\\\Games"');
-      expect(config.values['a']).toBe('say "hi"');
-      expect(config.values['b']).toBe('C:\\Games');
+    // This used to assert the opposite — that `\\` and `\"` were escapes. They
+    // are not: RetroArch's parser takes the text between the quotes verbatim
+    // and stops at the next `"`, so unescaping turned a UNC path into a
+    // drive-relative one (review 2026-12, M21).
+    it('takes a quoted value verbatim — backslashes are not escapes', () => {
+      const config = parseRetroArchConfig('b = "C:\\\\Games"\nc = "D:\\Emu\\"');
+      expect(config.values['b']).toBe('C:\\\\Games');
+      expect(config.values['c']).toBe('D:\\Emu\\');
+    });
+
+    it('keeps a UNC libretro_directory a UNC path', () => {
+      const config = parseRetroArchConfig('libretro_directory = "\\\\NAS\\retro\\cores"');
+      expect(config.values['libretro_directory']).toBe('\\\\NAS\\retro\\cores');
+      expect(coresDirFor(root, config)).toBe('\\\\NAS\\retro\\cores');
+    });
+
+    it('ends a quoted value at the next quote, as RetroArch does', () => {
+      const config = parseRetroArchConfig('a = "say "hi""\nb = "unterminated');
+      expect(config.values['a']).toBe('say ');
+      expect(config.values['b']).toBe('unterminated');
     });
 
     it('ignores junk rather than failing the file', () => {
@@ -166,6 +182,11 @@ describe('reading retroarch.cfg (§22.4, task 23.1)', () => {
       expect(resolveConfigPath(root, '')).toBeUndefined();
       expect(resolveConfigPath(root, '  ')).toBeUndefined();
       expect(resolveConfigPath(root, 'DEFAULT')).toBeUndefined();
+    });
+
+    it('keeps a drive root absolute', () => {
+      expect(resolveConfigPath(root, 'D:\\')).toBe('D:\\');
+      expect(resolveConfigPath(root, 'D:/BIOS/')).toBe('D:/BIOS');
     });
 
     it('compares folders the way Windows does', () => {

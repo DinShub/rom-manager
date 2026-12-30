@@ -1,4 +1,10 @@
-import { filterGamelist, planBiosFiles, planExport, resolveExportGames } from './export-plan';
+import {
+  exportTargetConflict,
+  filterGamelist,
+  planBiosFiles,
+  planExport,
+  resolveExportGames,
+} from './export-plan';
 import { mergeScan } from './library-index';
 import type { IndexedGame, LibraryIndex } from './library-index';
 import { scanLibrary } from './scanner';
@@ -93,9 +99,7 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
     expect(plan.systems.length).toBe(
       index.systems.filter((s) => (index.games[s.key] ?? []).length > 0).length,
     );
-    const gba = plan.documents.find(
-      (entry) => entry.kind === 'gamelist' && entry.system === 'gba',
-    );
+    const gba = plan.documents.find((entry) => entry.kind === 'gamelist' && entry.system === 'gba');
     expect(gba?.kind).toBe('gamelist');
     expect(gba?.path).toBe('ES-DE/gamelists/gba/gamelist.xml');
     if (gba?.kind === 'gamelist') {
@@ -121,6 +125,63 @@ describe('planExport — the ES-DE tree (task 9.2)', () => {
     expect(gamelists[0]?.kind === 'gamelist' ? gamelists[0].basenames : []).toEqual([
       'Golden Sun (USA, Europe)',
     ]);
+  });
+});
+
+describe('exportTargetConflict (review M7)', () => {
+  const fs = createFixtureLibrary();
+  const gamelists = { mode: 'gamelists' } as const;
+
+  it('refuses the library’s own folder, its ROM folder, and anything holding them', () => {
+    for (const path of [
+      FIXTURE_ROOT,
+      `${FIXTURE_ROOT}/`,
+      `${FIXTURE_ROOT}/Roms`,
+      `${FIXTURE_ROOT}/roms/gba`,
+      `${FIXTURE_ROOT}/gamelists`,
+      `${FIXTURE_ROOT}/ES-DE`,
+      'L:/',
+    ]) {
+      expect(exportTargetConflict(fs, FIXTURE_ROOT, gamelists, { kind: 'folder', path })).toMatch(
+        /overlaps this library/,
+      );
+    }
+    expect(
+      exportTargetConflict(fs, FIXTURE_ROOT, gamelists, {
+        kind: 'zip',
+        path: `${FIXTURE_ROOT}/Roms/gba/export.zip`,
+      }),
+    ).toBeDefined();
+  });
+
+  it('sees through other spellings of the same folder', () => {
+    for (const path of [
+      `${FIXTURE_ROOT}/./Roms`,
+      `${FIXTURE_ROOT}/tmp/../ES-DE`,
+      `${FIXTURE_ROOT}//Roms//gba`,
+      `${FIXTURE_ROOT}\\tmp\\..\\Roms`,
+      `${FIXTURE_ROOT}/ES-DE/downloaded_media`,
+    ]) {
+      expect(
+        exportTargetConflict(fs, FIXTURE_ROOT, gamelists, { kind: 'folder', path }),
+      ).toBeDefined();
+    }
+  });
+
+  it('follows the gamelist folder wherever the setting puts it', () => {
+    const custom = { mode: 'custom', path: 'X:/shared-gamelists' } as const;
+
+    expect(
+      exportTargetConflict(fs, FIXTURE_ROOT, custom, { kind: 'sync', path: 'X:/shared-gamelists' }),
+    ).toBeDefined();
+  });
+
+  it('allows a card, or a folder beside the library', () => {
+    for (const path of ['E:/', 'L:/library-export', `${FIXTURE_ROOT}/Exports`]) {
+      expect(
+        exportTargetConflict(fs, FIXTURE_ROOT, gamelists, { kind: 'folder', path }),
+      ).toBeUndefined();
+    }
   });
 });
 
@@ -164,11 +225,31 @@ describe('planExport — BIOS (§10.7, task 12.8)', () => {
     files: [
       // psx has games in the fixture; segacd does not — yet its BIOS still ships
       // in a whole-library export (§10.7).
-      { path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`, size: 524288, mtimeMs: 1, md5: '490f666e1afb15b7362b406ed1cea246' },
-      { path: `${FIXTURE_ROOT}/BIOS/bios_CD_U.bin`, size: 131072, mtimeMs: 2, md5: '2efd74e3232ff260e371b99f84024f7f' },
+      {
+        path: `${FIXTURE_ROOT}/BIOS/scph5501.bin`,
+        size: 524288,
+        mtimeMs: 1,
+        md5: '490f666e1afb15b7362b406ed1cea246',
+      },
+      {
+        path: `${FIXTURE_ROOT}/BIOS/bios_CD_U.bin`,
+        size: 131072,
+        mtimeMs: 2,
+        md5: '2efd74e3232ff260e371b99f84024f7f',
+      },
       // A misnamed PlayStation image and a corrupt one under a real name.
-      { path: `${FIXTURE_ROOT}/BIOS/ps1-eu.bin`, size: 524288, mtimeMs: 3, md5: '32736f17079d0b2b7024407c39bd3050' },
-      { path: `${FIXTURE_ROOT}/BIOS/gba_bios.bin`, size: 16384, mtimeMs: 4, md5: 'ffffffffffffffffffffffffffffffff' },
+      {
+        path: `${FIXTURE_ROOT}/BIOS/ps1-eu.bin`,
+        size: 524288,
+        mtimeMs: 3,
+        md5: '32736f17079d0b2b7024407c39bd3050',
+      },
+      {
+        path: `${FIXTURE_ROOT}/BIOS/gba_bios.bin`,
+        size: 16384,
+        mtimeMs: 4,
+        md5: 'ffffffffffffffffffffffffffffffff',
+      },
     ],
   };
 
@@ -195,7 +276,11 @@ describe('planExport — BIOS (§10.7, task 12.8)', () => {
   });
 
   it('scopes BIOS to the exported systems (§10.7)', async () => {
-    const plan = planExport(await withBios(), { kind: 'systems', systems: ['psx'] }, { includeBios: true });
+    const plan = planExport(
+      await withBios(),
+      { kind: 'systems', systems: ['psx'] },
+      { includeBios: true },
+    );
     const bios = plan.files.filter((file) => file.role === 'bios').map((file) => file.path);
     // Only psx BIOS — a favourites-only PS1 export ships scph5501.bin, not the Sega CD set.
     expect(bios).toContain('BIOS/scph5501.bin');
@@ -203,7 +288,11 @@ describe('planExport — BIOS (§10.7, task 12.8)', () => {
   });
 
   it('exports a misnamed image under its canonical name so the package is usable', async () => {
-    const plan = planExport(await withBios(), { kind: 'systems', systems: ['psx'] }, { includeBios: true });
+    const plan = planExport(
+      await withBios(),
+      { kind: 'systems', systems: ['psx'] },
+      { includeBios: true },
+    );
     const misnamed = plan.files.find((file) => file.from.endsWith('ps1-eu.bin'));
     expect(misnamed?.path).toBe('BIOS/scph5502.bin');
   });
@@ -282,7 +371,9 @@ describe('a collection as an export scope (§22.7, task 25.3)', () => {
         continue;
       }
       games[system] = list.map((game, position) =>
-        position === 0 ? { ...game, metadata: { ...game.metadata, collections: ['Beat these'] } } : game,
+        position === 0
+          ? { ...game, metadata: { ...game.metadata, collections: ['Beat these'] } }
+          : game,
       );
       tagged += 1;
     }

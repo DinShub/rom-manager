@@ -61,7 +61,13 @@ describe('device ids (§23.11, task 27.8)', () => {
   });
 
   it('rejects anything of the wrong length or alphabet', () => {
-    for (const bad of ['', 'nope', RAMP_ID.slice(0, 40), `${RAMP_ID}A`, RAMP_ID.replace('A', '1')]) {
+    for (const bad of [
+      '',
+      'nope',
+      RAMP_ID.slice(0, 40),
+      `${RAMP_ID}A`,
+      RAMP_ID.replace('A', '1'),
+    ]) {
       expect(isValidDeviceId(bad)).toBe(false);
     }
   });
@@ -83,7 +89,11 @@ describe('reading a certificate off the card (§23.12)', () => {
 
   it('treats a missing or half-written cert.pem as a normal state, not an error', () => {
     // Falls back to §23.11's paste rather than failing the pairing flow.
-    for (const junk of ['', 'not a certificate', '-----BEGIN CERTIFICATE-----\n\n-----END CERTIFICATE-----']) {
+    for (const junk of [
+      '',
+      'not a certificate',
+      '-----BEGIN CERTIFICATE-----\n\n-----END CERTIFICATE-----',
+    ]) {
       expect(derFromPem(junk)).toBeUndefined();
     }
   });

@@ -60,7 +60,9 @@ function check(label: string, condition: boolean, detail = ''): void {
 }
 
 /** A throwaway library seeded from the real one's smallest system, if there is one. */
-async function seedLibrary(work: string): Promise<{ root: string; system: string; source?: string }> {
+async function seedLibrary(
+  work: string,
+): Promise<{ root: string; system: string; source?: string }> {
   const root = path.join(work, 'lib');
   const roms = path.join(root, 'Roms');
   await mkdir(roms, { recursive: true });
@@ -193,7 +195,9 @@ async function main(): Promise<void> {
   const derived = deriveCollections(Object.values(current().games).flat());
   check(
     'the collection is derived from the games themselves',
-    derived.some((collection) => collection.name === 'Everything' && collection.gameCount === edits.length),
+    derived.some(
+      (collection) => collection.name === 'Everything' && collection.gameCount === edits.length,
+    ),
     derived.map((collection) => `${collection.name}:${collection.gameCount}`).join(', '),
   );
   check(
@@ -206,10 +210,7 @@ async function main(): Promise<void> {
     'the stored form is one element per game',
     (storedText.match(/<rommanager-collections>/g) ?? []).length === edits.length,
   );
-  check(
-    'and parses back to the same names',
-    parseCollections('Everything').length === 1,
-  );
+  check('and parses back to the same names', parseCollections('Everything').length === 1);
 
   // ── 3. play-history.json (§22.8, tasks 25.4–25.5) ─────────────────────────
   console.log('\nplay history (§22.8):');
@@ -218,7 +219,10 @@ async function main(): Promise<void> {
   const history = new PlayHistoryStore(historyDir, noopLogger);
   const historyFile = path.join(historyDir, PLAY_HISTORY_FILE);
 
-  check('a first read of a missing file is an empty history', (await history.read()).sessions.length === 0);
+  check(
+    'a first read of a missing file is an empty history',
+    (await history.read()).sessions.length === 0,
+  );
   check('and writes nothing to disk', !existsSync(historyFile));
 
   const session = {
@@ -242,7 +246,11 @@ async function main(): Promise<void> {
     `${afterShort.sessions.length} row(s)`,
   );
 
-  await history.append({ ...session, startedAt: '2026-07-31T20:00:00.000Z', durationMs: 20 * 60_000 });
+  await history.append({
+    ...session,
+    startedAt: '2026-07-31T20:00:00.000Z',
+    durationMs: 20 * 60_000,
+  });
   const reloaded = await new PlayHistoryStore(historyDir, noopLogger).read();
   check('a fresh store reads what was written', reloaded.sessions.length === 2);
   const mine = sessionsFor(reloaded, root);
@@ -260,7 +268,9 @@ async function main(): Promise<void> {
   );
 
   await rm(work, { recursive: true, force: true }).catch(() => {});
-  console.log(failures === 0 ? '\nPhase 25 smoke: all checks passed.' : `\n${failures} check(s) FAILED.`);
+  console.log(
+    failures === 0 ? '\nPhase 25 smoke: all checks passed.' : `\n${failures} check(s) FAILED.`,
+  );
   process.exit(failures === 0 ? 0 : 1);
 }
 

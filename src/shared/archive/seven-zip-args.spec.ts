@@ -7,9 +7,18 @@ describe('7-Zip / tar args (§8.5.2, §16.8)', () => {
       'C:\\dl\\RetroArch.7z',
       '-oC:\\RA',
       '-y',
+      '-p',
       '-bso0',
       '-bsp0',
     ]);
+  });
+
+  it('gives an empty password up front, so an encrypted archive fails instead of prompting (M24)', () => {
+    // Without `-p`, 7-Zip waits on "Enter password" forever. The bare switch —
+    // nothing glued to it — is the empty password.
+    expect(sevenZipExtractArgs('a.7z', 'out')).toContain('-p');
+    expect(sevenZipListArgs('a.7z')).toContain('-p');
+    expect(sevenZipListArgs('a.7z').at(-1)).toBe('a.7z');
   });
 
   it('keeps a path with spaces as one argument (no shell quoting)', () => {
@@ -19,7 +28,7 @@ describe('7-Zip / tar args (§8.5.2, §16.8)', () => {
   });
 
   it('lists technically for the import parser', () => {
-    expect(sevenZipListArgs('a.7z')).toEqual(['l', '-slt', 'a.7z']);
+    expect(sevenZipListArgs('a.7z')).toEqual(['l', '-slt', '-p', 'a.7z']);
   });
 
   it('builds the bsdtar fallback (extracts into the working directory, no -C)', () => {

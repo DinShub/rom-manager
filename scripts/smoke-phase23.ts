@@ -35,10 +35,7 @@ import { RetroArchInstaller } from '../electron/launch/retroarch-install';
 import { SettingsStore } from '../electron/settings-store';
 import { ZipWriter } from '../electron/zip/zip-writer';
 import { labelFor } from '../src/shared/launch/core-info';
-import {
-  elevatedMoveScript,
-  planElevatedInstall,
-} from '../src/shared/launch/elevated-install';
+import { elevatedMoveScript, planElevatedInstall } from '../src/shared/launch/elevated-install';
 import type { StagedCore } from '../src/shared/launch/elevated-install';
 import { coreDllName } from '../src/shared/launch/retroarch';
 import {
@@ -170,9 +167,10 @@ async function makeInstall(
     launch: { ...current.launch, retroarchDir: root, retroarchSource: 'external' as const },
   }));
   const installer = new RetroArchInstaller({
-    fetch: (options.fetch ?? (async () => {
-      throw new Error('no network in this section');
-    })) as never,
+    fetch: (options.fetch ??
+      (async () => {
+        throw new Error('no network in this section');
+      })) as never,
     settings,
     userDataPath: userData,
     logger: noopLogger,
@@ -188,25 +186,36 @@ async function main(): Promise<void> {
   console.log('\nA moved libretro_directory (§22.4) — the live bug');
   const movedCores = path.join(work, 'elsewhere', 'my cores');
   await mkdir(movedCores, { recursive: true });
+  // Written the way RetroArch writes them: the path verbatim between quotes.
+  // This used to double every backslash, which only "worked" because the
+  // parser wrongly unescaped them (review 2026-12, M21).
   const moved = await makeInstall(work, 'moved-install', {
-    config: `video_driver = "vulkan"\nlibretro_directory = "${movedCores.replace(/\\/g, '\\\\')}"\nsystem_directory = "${path.join(work, 'my-bios').replace(/\\/g, '\\\\')}"\n`,
+    config: `video_driver = "vulkan"\nlibretro_directory = "${movedCores}"\nsystem_directory = "${path.join(work, 'my-bios')}"\n`,
     coresIn: movedCores,
     cores: ['mgba', 'snes9x'],
   });
   await mkdir(path.join(work, 'my-bios'), { recursive: true });
 
   const movedProbe = await moved.installer.probeInstall(path.join(moved.root, 'retroarch.exe'));
-  check('the install verifies rather than reading as empty', movedProbe.verdict.code === 'ok', movedProbe.verdict.code);
-  check('its cores folder is the configured one', movedProbe.coresDir === movedCores, movedProbe.coresDir);
+  check(
+    'the install verifies rather than reading as empty',
+    movedProbe.verdict.code === 'ok',
+    movedProbe.verdict.code,
+  );
+  check(
+    'its cores folder is the configured one',
+    movedProbe.coresDir === movedCores,
+    movedProbe.coresDir,
+  );
   check(
     'and the cores in it are found',
-    movedProbe.cores.map((core) => core.core).sort().join(',') === 'mgba,snes9x',
+    movedProbe.cores
+      .map((core) => core.core)
+      .sort()
+      .join(',') === 'mgba,snes9x',
     movedProbe.cores.map((core) => core.core).join(', '),
   );
-  check(
-    'listInstalledCores agrees',
-    (await moved.installer.listInstalledCores()).length === 2,
-  );
+  check('listInstalledCores agrees', (await moved.installer.listInstalledCores()).length === 2);
   check(
     'a core path points into the moved folder, not <root>/cores',
     (await moved.installer.coreDllPath('mgba')) === path.join(movedCores, coreDllName('mgba')),
@@ -236,7 +245,11 @@ async function main(): Promise<void> {
     tokenProbe.coresDir === path.join(token.root, 'cores'),
     tokenProbe.coresDir,
   );
-  check('so the core there is found', tokenProbe.cores.length === 1, tokenProbe.cores[0]?.core ?? '(none)');
+  check(
+    'so the core there is found',
+    tokenProbe.cores.length === 1,
+    tokenProbe.cores[0]?.core ?? '(none)',
+  );
   check(
     'and :\\info resolves the same way',
     coreInfoDirFor(token.root, parseRetroArchConfig('libretro_info_path = ":\\info"')) ===
@@ -251,10 +264,7 @@ async function main(): Promise<void> {
     labelFor('mgba', labels) === 'Nintendo - Game Boy Advance (mGBA)',
     labelFor('mgba', labels),
   );
-  check(
-    'a core with no info file keeps its basename',
-    labelFor('quicknes', labels) === 'quicknes',
-  );
+  check('a core with no info file keeps its basename', labelFor('quicknes', labels) === 'quicknes');
 
   const plain = await makeInstall(work, 'plain-install', { cores: ['mgba', 'nestopia'] });
   const plainProbe = await plain.installer.probeInstall(path.join(plain.root, 'retroarch.exe'));
@@ -303,8 +313,11 @@ async function main(): Promise<void> {
 
   const target = await makeInstall(work, 'elevated-install', {
     cores: ['nestopia'],
-    fetch: (_url: string, init?: { signal?: AbortSignal }) =>
-      fetch(`http://127.0.0.1:${port}/core.zip`, init),
+    // Answered as the buildbot, since a redirect to this machine is refused.
+    fetch: async (url: string, init?: { signal?: AbortSignal }) => {
+      const { ok, status, headers, body } = await fetch(`http://127.0.0.1:${port}/core.zip`, init);
+      return { ok, status, headers, body, url };
+    },
   });
   const before = await snapshot(target.root);
   const stagedCore = await target.installer.stageCore('mgba');
@@ -323,9 +336,18 @@ async function main(): Promise<void> {
   const plan = planElevatedInstall(targetCores, [
     stagedCore as StagedCore,
     // Already installed and not marked Replace: must be skipped, elevated or not.
-    { core: 'nestopia', stagedPath: 'ignored', fileName: coreDllName('nestopia'), present: true },
+    {
+      core: 'nestopia',
+      stagedPath: 'ignored',
+      fileName: coreDllName('nestopia'),
+      present: true,
+      sha256: '',
+    },
   ]);
-  check('the plan moves the new core only', plan.moves.length === 1 && plan.moves[0]?.core === 'mgba');
+  check(
+    'the plan moves the new core only',
+    plan.moves.length === 1 && plan.moves[0]?.core === 'mgba',
+  );
   check(
     'and skips the one already installed (§21.4 holds under elevation)',
     plan.skipped.length === 1 && plan.skipped[0]?.reason === 'already-installed',
@@ -333,7 +355,9 @@ async function main(): Promise<void> {
 
   // A declined UAC prompt: nothing written, downloads kept.
   const declined = await moveCoresElevated(plan, {
-    run: async () => ({ code: 1, stderr: 'Start-Process : The operation was canceled by the user.' }),
+    // The launcher exits 1223 (ERROR_CANCELLED) on a declined prompt, read from
+    // the Win32 error number rather than the localised message (review 2026-12).
+    run: async () => ({ code: 1223, stderr: '' }),
   });
   check('a declined prompt is reported as declined, not failed', declined.status === 'declined');
   check(

@@ -16,6 +16,7 @@ import { IpcService } from '../../../core/ipc/ipc.service';
 import type { TaskRun } from '../../../core/ipc/task.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { ScraperService } from '../../../core/scrape/scraper.service';
+import { HoldOpenWhile } from '../../../core/ui/hold-open';
 import { NotificationService } from '../../../core/ui/notification.service';
 import { ViewPreferencesService } from '../../../core/ui/view-preferences';
 
@@ -41,6 +42,7 @@ type Scope = 'selected' | 'system' | 'library';
     HlmDialogImports,
     HlmProgressImports,
     HlmToggleGroupImports,
+    HoldOpenWhile,
   ],
   templateUrl: './scrape-batch.html',
   styleUrl: './scrape-batch.scss',

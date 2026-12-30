@@ -3,7 +3,16 @@ import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
-import { sevenZipExtractArgs, sevenZipListArgs, tarExtractArgs } from '../../src/shared/archive/seven-zip-args';
+import {
+  interpretSevenZipList,
+  isSevenZipPasswordError,
+} from '../../src/shared/archive/archive-listing';
+import type { ArchiveListing } from '../../src/shared/archive/archive-listing';
+import {
+  sevenZipExtractArgs,
+  sevenZipListArgs,
+  tarExtractArgs,
+} from '../../src/shared/archive/seven-zip-args';
 import type { Logger } from '../logger';
 
 /**
@@ -20,6 +29,9 @@ import type { Logger } from '../logger';
  * wins; a caller override (`ROM_MANAGER_7ZIP`) is honoured first, for a smoke
  * test or a user who keeps 7-Zip somewhere unusual.
  */
+
+/** The most listing text kept from 7-Zip: hundreds of thousands of members. */
+const MAX_LISTING_BYTES = 64 * 1024 * 1024;
 
 export interface ExtractArchiveOptions {
   readonly signal?: AbortSignal;
@@ -63,8 +75,19 @@ export async function extractArchive(
       if (isMissingExecutable(cause)) {
         continue; // this extractor is not on this machine — try the next
       }
+      if (options.signal?.aborted === true) {
+        throw cause; // cancelled, not failed — the next extractor must not start over
+      }
+      if (cause instanceof ArchivePasswordError) {
+        // No other extractor has the password either; trying bsdtar next only
+        // buries the real reason under "This does not look like a tar archive".
+        throw cause;
+      }
       lastError = cause;
-      options.logger?.warn('An extractor failed', { with: extractor.label, cause: describe(cause) });
+      options.logger?.warn('An extractor failed', {
+        with: extractor.label,
+        cause: describe(cause),
+      });
     }
   }
   throw new Error(
@@ -111,9 +134,17 @@ export function sevenZipConsoles(): SevenZipConsole[] {
     list.push({ label: 'override 7-Zip', exe: override.trim(), requireFile: true });
   }
   if (typeof process.resourcesPath === 'string' && process.resourcesPath !== '') {
-    list.push({ label: 'bundled 7-Zip', exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'), requireFile: true });
+    list.push({
+      label: 'bundled 7-Zip',
+      exe: path.join(process.resourcesPath, '7-Zip', '7z.exe'),
+      requireFile: true,
+    });
   }
-  list.push({ label: 'dev 7-Zip', exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'), requireFile: true });
+  list.push({
+    label: 'dev 7-Zip',
+    exe: path.join(process.cwd(), 'resources', '7-Zip', '7z.exe'),
+    requireFile: true,
+  });
   list.push({ label: '7z (PATH)', exe: '7z' });
   list.push({ label: '7za (PATH)', exe: '7za' });
   return list;
@@ -133,29 +164,43 @@ function resolveExtractors(): Extractor[] {
 }
 
 /**
- * Lists an archive's members with the 7-Zip console (`l -slt`), for import's
- * peek phase (task 14.1) — the raw stdout for `parseSevenZipListing`. Only
- * `.7z`/`.rar` come here (`.zip` is read in-process from its central directory),
- * and it needs a real 7-Zip console: bsdtar cannot produce the `-slt` format.
- * Throws when none is available, or when the archive cannot be read.
+ * Lists an archive's members with the 7-Zip console (`l -slt -p`), for import's
+ * peek phase (task 14.1). Only `.7z`/`.rar` come here (`.zip` is read in-process
+ * from its central directory), and it needs a real 7-Zip console: bsdtar cannot
+ * produce the `-slt` format. An archive that needs a password comes back as the
+ * `encrypted` listing (M24); throws when no console is available, or when the
+ * archive cannot be read for any other reason.
  */
 export async function listWithSevenZip(
   archivePath: string,
   options: ExtractArchiveOptions = {},
-): Promise<string> {
+): Promise<ArchiveListing> {
   let lastError: unknown;
   for (const console of sevenZipConsoles()) {
     if (console.requireFile === true && !existsSync(console.exe)) {
       continue;
     }
     try {
-      return await runList(console.exe, archivePath, options);
+      const listing = await runList(console.exe, archivePath, options);
+      // A link can point anywhere, and what is moved into the library next would
+      // follow it. No ROM archive needs one.
+      const link = listing.entries.find((entry) => entry.isLink === true);
+      if (link !== undefined) {
+        throw new ArchiveLinkError(link.name);
+      }
+      return listing;
     } catch (cause) {
+      if (options.signal?.aborted === true || cause instanceof ArchiveLinkError) {
+        throw cause;
+      }
       if (isMissingExecutable(cause)) {
         continue;
       }
       lastError = cause;
-      options.logger?.warn('A 7-Zip listing failed', { with: console.label, cause: describe(cause) });
+      options.logger?.warn('A 7-Zip listing failed', {
+        with: console.label,
+        cause: describe(cause),
+      });
     }
   }
   throw new Error(
@@ -165,17 +210,33 @@ export async function listWithSevenZip(
   );
 }
 
-/** Spawns `7z l -slt`, resolving with captured stdout on a clean exit. */
-function runList(exe: string, archivePath: string, options: ExtractArchiveOptions): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
+/**
+ * Spawns `7z l -slt -p`, resolving with the interpreted listing. stdin is
+ * `ignore`, not a pipe: belt and braces with `-p`, so no prompt 7-Zip might
+ * still print can wait on input that will never come.
+ */
+function runList(
+  exe: string,
+  archivePath: string,
+  options: ExtractArchiveOptions,
+): Promise<ArchiveListing> {
+  return new Promise<ArchiveListing>((resolve, reject) => {
     const child = spawn(exe, sevenZipListArgs(archivePath), {
       windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
-    let stdout = '';
+    const stdout: Buffer[] = [];
+    let listed = 0;
     let stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+      listed += chunk.length;
+      if (listed > MAX_LISTING_BYTES) {
+        child.kill();
+        reject(new Error('The archive lists more files than can be read.'));
+        return;
+      }
+      stdout.push(chunk);
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       if (stderr.length < 4096) {
@@ -184,8 +245,9 @@ function runList(exe: string, archivePath: string, options: ExtractArchiveOption
     });
     child.on('error', reject);
     child.on('close', (code) => {
-      if (code === 0) {
-        resolve(stdout);
+      const listing = interpretSevenZipList(code, Buffer.concat(stdout).toString('utf8'), stderr);
+      if (listing !== undefined) {
+        resolve(listing);
       } else {
         reject(new Error(`7-Zip list exited with code ${code ?? 'null'}: ${stderr.trim()}`));
       }
@@ -204,6 +266,8 @@ function run(
     const { args, cwd } = extractor.plan(archivePath, destDir);
     const child = spawn(extractor.exe, args, {
       windowsHide: true,
+      // Never a pipe nobody writes to: a password prompt would wait on it forever (M24).
+      stdio: ['ignore', 'ignore', 'pipe'],
       ...(cwd === undefined ? {} : { cwd }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -217,11 +281,31 @@ function run(
     child.on('close', (code) => {
       if (code === 0) {
         resolve();
+      } else if (isSevenZipPasswordError(stderr)) {
+        reject(new ArchivePasswordError());
       } else {
-        reject(new Error(`${extractor.label} exited with code ${code ?? 'null'}: ${stderr.trim()}`));
+        reject(
+          new Error(`${extractor.label} exited with code ${code ?? 'null'}: ${stderr.trim()}`),
+        );
       }
     });
   });
+}
+
+/** The archive holds a link, which is refused whichever console listed it. */
+class ArchiveLinkError extends Error {
+  constructor(name: string) {
+    super(`The archive holds a link (${name}) rather than a file, so it was not read.`);
+    this.name = 'ArchiveLinkError';
+  }
+}
+
+/** 7-Zip said the archive needs a password (M24) — final, whichever extractor is next. */
+class ArchivePasswordError extends Error {
+  constructor() {
+    super('The archive is password-protected, so it cannot be extracted.');
+    this.name = 'ArchivePasswordError';
+  }
 }
 
 function isMissingExecutable(cause: unknown): boolean {

@@ -26,6 +26,11 @@ describe('verifying an existing RetroArch install (§21.2, task 21.1)', () => {
     expect(verdict.notes).toEqual([]);
   });
 
+  it('keeps the separator of an install at the top of a drive', () => {
+    // `C:` alone means the drive's current folder, not its root.
+    expect(verifyRetroArch(facts({ exePath: 'C:\\retroarch.exe' })).installDir).toBe('C:\\');
+  });
+
   it('refuses when there is no cores folder — nowhere to put a core (§21.2)', () => {
     const verdict = verifyRetroArch(facts({ hasCoresFolder: false }));
     expect(verdict.code).toBe('no-cores-folder');
@@ -46,6 +51,17 @@ describe('verifying an existing RetroArch install (§21.2, task 21.1)', () => {
     expect(verdict.accepted).toBe(true);
     expect(verdict.canInstallCores).toBe(true);
     expect(verdict.notes.map((note) => note.kind)).toContain('renamed');
+  });
+
+  it('refuses a batch file \u2014 it could never be spawned, so storing it is a trap (M22)', () => {
+    for (const fileName of ['retroarch.bat', 'START.CMD']) {
+      const verdict = verifyRetroArch(
+        facts({ fileName, exePath: `C:\\Games\\RetroArch\\${fileName}` }),
+      );
+      expect(verdict.code, fileName).toBe('script');
+      expect(verdict.accepted).toBe(false);
+      expect(verdict.reason).toMatch(/batch file/i);
+    }
   });
 
   it('is indifferent to the exe name\u2019s case', () => {

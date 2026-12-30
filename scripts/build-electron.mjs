@@ -23,7 +23,9 @@ function readDevKey() {
   let devpassword = process.env.SCREENSCRAPER_DEVPASSWORD ?? '';
   if (devid === '' || devpassword === '') {
     try {
-      const local = JSON.parse(readFileSync(new URL('../screenscraper.dev.json', import.meta.url), 'utf8'));
+      const local = JSON.parse(
+        readFileSync(new URL('../screenscraper.dev.json', import.meta.url), 'utf8'),
+      );
       devid = devid || (typeof local.devid === 'string' ? local.devid : '');
       devpassword = devpassword || (typeof local.devpassword === 'string' ? local.devpassword : '');
     } catch {

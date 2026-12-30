@@ -137,7 +137,10 @@ function biosInventory(root: string) {
 
 async function loadIndex(root: string, userData: string): Promise<IndexStore> {
   const scan = await scanLibrary(nodeLibraryFs, { rootPath: root });
-  const index: LibraryIndex = { ...mergeScan(undefined, scan, { revision: 'r1' }), bios: biosInventory(root) };
+  const index: LibraryIndex = {
+    ...mergeScan(undefined, scan, { revision: 'r1' }),
+    bios: biosInventory(root),
+  };
   const indexes = new IndexStore(userData, noopLogger);
   await indexes.save(index, { durationMs: 0 });
   return indexes;
@@ -226,15 +229,24 @@ async function main(): Promise<void> {
   // ── Folder export (the whole muOS tree) ────────────────────────────────────
   console.log('muOS folder export:');
   const folder = path.join(out, 'card');
-  const summary = await runFor(indexes, root, { kind: 'folder', path: folder }, false, options, live.signal);
+  const summary = await runFor(
+    indexes,
+    root,
+    { kind: 'folder', path: folder },
+    false,
+    options,
+    live.signal,
+  );
 
   check(
     'ROM lands under ROMS/<folder>',
-    (await readFile(path.join(folder, 'ROMS/gba/Golden Sun (USA, Europe).gba'), 'utf8')) === 'ROM-GOLDEN-SUN',
+    (await readFile(path.join(folder, 'ROMS/gba/Golden Sun (USA, Europe).gba'), 'utf8')) ===
+      'ROM-GOLDEN-SUN',
   );
   check(
     'box art keyed by catalogue name, from covers',
-    (await readFile(path.join(folder, `${GBA_CAT}/box/Golden Sun (USA, Europe).png`), 'utf8')) === 'COVER-GOLDEN-SUN',
+    (await readFile(path.join(folder, `${GBA_CAT}/box/Golden Sun (USA, Europe).png`), 'utf8')) ===
+      'COVER-GOLDEN-SUN',
   );
 
   // The join muOS matches case-sensitively: the on-disk source is lower-cased,
@@ -245,7 +257,10 @@ async function main(): Promise<void> {
   );
   check(
     'the lower-cased source content travelled under the new name',
-    (await readFile(path.join(folder, `${GBA_CAT}/preview/Golden Sun (USA, Europe).png`), 'utf8')) === 'TITLE-GOLDEN-SUN',
+    (await readFile(
+      path.join(folder, `${GBA_CAT}/preview/Golden Sun (USA, Europe).png`),
+      'utf8',
+    )) === 'TITLE-GOLDEN-SUN',
   );
   check(
     'mp4 video carried when chosen',
@@ -253,21 +268,36 @@ async function main(): Promise<void> {
   );
   check(
     'description written verbatim to text/<basename>.txt',
-    (await readFile(path.join(folder, `${GBA_CAT}/text/Golden Sun (USA, Europe).txt`), 'utf8')) === 'Isaac & his friends set out.',
+    (await readFile(path.join(folder, `${GBA_CAT}/text/Golden Sun (USA, Europe).txt`), 'utf8')) ===
+      'Isaac & his friends set out.',
   );
 
   const nameJson = JSON.parse(await readFile(path.join(folder, 'MUOS/info/name/gba.json'), 'utf8'));
-  check('name/<folder>.json keyed by lowercased basename → display name', nameJson['golden sun (usa, europe)'] === 'Golden Sun');
+  check(
+    'name/<folder>.json keyed by lowercased basename → display name',
+    nameJson['golden sun (usa, europe)'] === 'Golden Sun',
+  );
   // Advance Wars' <name> ("Advance Wars") differs from its basename ("Advance Wars (USA)").
-  check('a game whose name differs from its basename is written', nameJson['advance wars (usa)'] === 'Advance Wars');
+  check(
+    'a game whose name differs from its basename is written',
+    nameJson['advance wars (usa)'] === 'Advance Wars',
+  );
 
-  const folderJson = JSON.parse(await readFile(path.join(folder, 'MUOS/info/name/folder.json'), 'utf8'));
-  check('folder.json maps the short folder to the full system name', folderJson['gba'] === 'Nintendo Game Boy Advance');
+  const folderJson = JSON.parse(
+    await readFile(path.join(folder, 'MUOS/info/name/folder.json'), 'utf8'),
+  );
+  check(
+    'folder.json maps the short folder to the full system name',
+    folderJson['gba'] === 'Nintendo Game Boy Advance',
+  );
 
   // Favourites collection — the FNV hash names the file (§18.5).
   const onDevice = '/mnt/mmc/ROMS/gba/Golden Sun (USA, Europe).gba';
   const hash = fnv1a32Hex(onDevice);
-  const cfgPath = path.join(folder, `MUOS/info/collection/Favourites/Golden Sun (USA, Europe)-${hash}.cfg`);
+  const cfgPath = path.join(
+    folder,
+    `MUOS/info/collection/Favourites/Golden Sun (USA, Europe)-${hash}.cfg`,
+  );
   check('favourite .cfg named by the FNV-1a hash of the on-device path', await exists(cfgPath));
   if (await exists(cfgPath)) {
     const body = await readFile(cfgPath, 'utf8');
@@ -283,53 +313,104 @@ async function main(): Promise<void> {
     (plan.muos?.collisions ?? []).some((c) => c.path === 'ROMS/arcade/Street Fighter.zip'),
   );
   const arcadeReport = plan.muos?.systems.find((s) => s.folder === 'arcade');
-  check('preflight shows arcade as a merge of mame + fbneo', (arcadeReport?.mergedFrom ?? []).length === 2);
+  check(
+    'preflight shows arcade as a merge of mame + fbneo',
+    (arcadeReport?.mergedFrom ?? []).length === 2,
+  );
 
   // Unknown system exported as a plain folder, flagged.
-  check('unknown system exported as a plain ROMS/<key> folder', await exists(path.join(folder, 'ROMS/weirdsystem/Mystery Game.bin')));
+  check(
+    'unknown system exported as a plain ROMS/<key> folder',
+    await exists(path.join(folder, 'ROMS/weirdsystem/Mystery Game.bin')),
+  );
   check(
     'unknown system has no catalogue art',
     !(await exists(path.join(folder, 'MUOS/info/catalogue'))) ||
-      !(await readdir(path.join(folder, 'MUOS/info/catalogue')).catch(() => [])).some((d) => d.toLowerCase().includes('weird')),
+      !(await readdir(path.join(folder, 'MUOS/info/catalogue')).catch(() => [])).some((d) =>
+        d.toLowerCase().includes('weird'),
+      ),
   );
-  check('unknown system flagged unsupported in the preflight', plan.muos?.systems.find((s) => s.esdeKey === 'weirdsystem')?.supported === false);
+  check(
+    'unknown system flagged unsupported in the preflight',
+    plan.muos?.systems.find((s) => s.esdeKey === 'weirdsystem')?.supported === false,
+  );
 
   // BIOS routed to MUOS/bios, not BIOS.
-  check('identified BIOS routed to MUOS/bios/', await exists(path.join(folder, 'MUOS/bios/scph5501.bin')));
-  check('no ES-DE BIOS/ folder in a muOS export', !(await exists(path.join(folder, 'BIOS/scph5501.bin'))));
+  check(
+    'identified BIOS routed to MUOS/bios/',
+    await exists(path.join(folder, 'MUOS/bios/scph5501.bin')),
+  );
+  check(
+    'no ES-DE BIOS/ folder in a muOS export',
+    !(await exists(path.join(folder, 'BIOS/scph5501.bin'))),
+  );
 
-  check('summary counts files and documents written', summary.filesWritten > 0 && summary.documentsWritten > 0);
+  check(
+    'summary counts files and documents written',
+    summary.filesWritten > 0 && summary.documentsWritten > 0,
+  );
 
   // ── JSON merge reads the destination (§18.4) ───────────────────────────────
   console.log('name/*.json merge (existing keys survive):');
   // A name the user "typed on the device", plus one that clashes with the export.
   await writeFile(
     path.join(folder, 'MUOS/info/name/gba.json'),
-    JSON.stringify({ 'user typed (usa)': 'Hand Named', 'golden sun (usa, europe)': 'Kept By User' }, null, 2),
+    JSON.stringify(
+      { 'user typed (usa)': 'Hand Named', 'golden sun (usa, europe)': 'Kept By User' },
+      null,
+      2,
+    ),
   );
   await runFor(indexes, root, { kind: 'folder', path: folder }, false, options, live.signal);
   const merged = JSON.parse(await readFile(path.join(folder, 'MUOS/info/name/gba.json'), 'utf8'));
-  check('a name only on the device survives the export', merged['user typed (usa)'] === 'Hand Named');
-  check("an existing key is not clobbered without overwrite", merged['golden sun (usa, europe)'] === 'Kept By User');
+  check(
+    'a name only on the device survives the export',
+    merged['user typed (usa)'] === 'Hand Named',
+  );
+  check(
+    'an existing key is not clobbered without overwrite',
+    merged['golden sun (usa, europe)'] === 'Kept By User',
+  );
 
   console.log('name/*.json merge with overwrite:');
   await runFor(indexes, root, { kind: 'folder', path: folder }, true, options, live.signal);
-  const overwritten = JSON.parse(await readFile(path.join(folder, 'MUOS/info/name/gba.json'), 'utf8'));
-  check('overwrite lets the export win the shared key', overwritten['golden sun (usa, europe)'] === 'Golden Sun');
-  check('overwrite still keeps a device-only key', overwritten['user typed (usa)'] === 'Hand Named');
+  const overwritten = JSON.parse(
+    await readFile(path.join(folder, 'MUOS/info/name/gba.json'), 'utf8'),
+  );
+  check(
+    'overwrite lets the export win the shared key',
+    overwritten['golden sun (usa, europe)'] === 'Golden Sun',
+  );
+  check(
+    'overwrite still keeps a device-only key',
+    overwritten['user typed (usa)'] === 'Hand Named',
+  );
 
   // ── Zip export of the same tree ────────────────────────────────────────────
   console.log('muOS zip export:');
   const zipPath = path.join(out, 'muos.zip');
-  const zipSummary = await runFor(indexes, root, { kind: 'zip', path: zipPath }, false, options, live.signal);
+  const zipSummary = await runFor(
+    indexes,
+    root,
+    { kind: 'zip', path: zipPath },
+    false,
+    options,
+    live.signal,
+  );
   check('archive written', await exists(zipPath));
   const buffer = await readFile(zipPath);
   const entries = readCentralDirectory(buffer);
-  check('archive holds every file plus documents', entries.length === zipSummary.filesWritten + zipSummary.documentsWritten);
+  check(
+    'archive holds every file plus documents',
+    entries.length === zipSummary.filesWritten + zipSummary.documentsWritten,
+  );
   const boxEntry = entries.find((e) => e.name === `${GBA_CAT}/box/Golden Sun (USA, Europe).png`);
   check('archive carries the catalogue box art at its forward-slash path', boxEntry !== undefined);
   if (boxEntry) {
-    check('archived box art inflates to the source bytes', extractEntry(buffer, boxEntry).toString('utf8') === 'COVER-GOLDEN-SUN');
+    check(
+      'archived box art inflates to the source bytes',
+      extractEntry(buffer, boxEntry).toString('utf8') === 'COVER-GOLDEN-SUN',
+    );
   }
   const textEntry = entries.find((e) => e.name === `${GBA_CAT}/text/Golden Sun (USA, Europe).txt`);
   check('archive carries the description text', textEntry !== undefined);

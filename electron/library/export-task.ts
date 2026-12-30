@@ -8,7 +8,7 @@ import type {
   LibraryExportResult,
   MuosExportPayloadOptions,
 } from '../../src/shared/ipc/tasks';
-import { planExport } from '../../src/shared/library/export-plan';
+import { exportTargetConflict, planExport } from '../../src/shared/library/export-plan';
 import type {
   ExportFormat,
   ExportPlan,
@@ -61,6 +61,13 @@ export function createExportRunner(
       throw invalid('library:export needs a folder or zip destination.');
     }
 
+    const gamelistLocation = (await settings.read()).gamelistLocation;
+    // M7: never into the library's own ROM or gamelist folders.
+    const conflict = exportTargetConflict(fs, rootPath, gamelistLocation, target);
+    if (conflict !== undefined) {
+      throw invalid(conflict);
+    }
+
     const index = await store.load(rootPath);
     if (index === undefined) {
       throw fail('not-found', `${rootPath} has no library index; rescan before exporting.`);
@@ -81,7 +88,6 @@ export function createExportRunner(
       plan = applyTargetProfile(plan, profile, { overwrite: payload?.overwrite === true }).plan;
     }
 
-    const gamelistLocation = (await settings.read()).gamelistLocation;
     const summary = await runExport(fs, exportLog, {
       rootPath,
       plan,

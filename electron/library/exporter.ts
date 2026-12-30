@@ -15,6 +15,7 @@ import type {
 } from '../../src/shared/library/export-plan';
 import type { LibraryFs } from '../../src/shared/library/fs';
 import { readSystemGamelist } from '../../src/shared/library/gamelist-io';
+import { decodeTextFile, encodeTextFile } from '../../src/shared/library/text-encoding';
 import { resolveLibraryLayout } from '../../src/shared/library/layout';
 import type { GamelistLocation } from '../../src/shared/library/layout';
 import { samePath } from '../../src/shared/library/paths';
@@ -163,23 +164,26 @@ async function exportToFolder(
     if (document.kind === 'json-merge') {
       const existingText = await readTargetToMerge(destination);
       const text = mergeNameJson(existingText, document.entries, options.overwrite);
-      await writeFileAtomic(destination, text);
+      const bytes = encodeTextFile(text);
+      await writeFileAtomic(destination, bytes);
       documentsWritten++;
-      bytesWritten += Buffer.byteLength(text);
+      bytesWritten += bytes.length;
     } else if (document.kind === 'gamelist' && document.mergeTarget === true) {
       // Sync: union this run's entries into the card's own gamelist rather than
       // replacing it, so games already on the card survive (§19.4).
       const cardText = await readTargetToMerge(destination);
       const runText = await filteredGamelistText(fs, options, document);
       const text = mergeGamelists(cardText, runText, options.overwrite);
-      await writeFileAtomic(destination, text);
+      const bytes = encodeTextFile(text);
+      await writeFileAtomic(destination, bytes);
       documentsWritten++;
-      bytesWritten += Buffer.byteLength(text);
+      bytesWritten += bytes.length;
     } else if (options.overwrite || !(await targetOccupied(destination))) {
       const text = await documentText(fs, options, document);
-      await writeFileAtomic(destination, text);
+      const bytes = encodeTextFile(text);
+      await writeFileAtomic(destination, bytes);
       documentsWritten++;
-      bytesWritten += Buffer.byteLength(text);
+      bytesWritten += bytes.length;
     }
     completed++;
     report(`Wrote ${documentsWritten} file${documentsWritten === 1 ? '' : 's'}`);
@@ -230,7 +234,7 @@ async function targetOccupied(target: string): Promise<boolean> {
  */
 async function readTargetToMerge(target: string): Promise<string | undefined> {
   try {
-    return await readFile(target, 'utf8');
+    return decodeTextFile(await readFile(target));
   } catch (cause) {
     if (isNotFound(cause)) {
       return undefined;
@@ -298,7 +302,7 @@ async function exportToArchive(
         document.kind === 'json-merge'
           ? mergeNameJson(undefined, document.entries, options.overwrite)
           : await documentText(fs, options, document);
-      const bytes = Buffer.from(text, 'utf8');
+      const bytes = Buffer.from(encodeTextFile(text));
       await writer.addFile(document.path, Readable.from(bytes), bytes.length, ZIP_EPOCH, {
         signal: options.signal,
       });

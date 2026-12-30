@@ -95,14 +95,21 @@ async function systemOf(file: string): Promise<string | undefined> {
 
 async function main(): Promise<void> {
   if (!existsSync(REAL_BIOS)) {
-    console.error(`Reference BIOS folder not found at ${REAL_BIOS}. Set ROM_BIOS_PATH to override.`);
-    process.exitCode = 1;
+    // Only a path someone asked for is an error; a machine without the reference
+    // files (CI) skips, like the suites that find no Syncthing or RetroArch.
+    const asked = process.env['ROM_BIOS_PATH'] !== undefined;
+    console.log(
+      `${asked ? '' : 'SKIP: '}Reference BIOS folder not found at ${REAL_BIOS}. Set ROM_BIOS_PATH to override.`,
+    );
+    process.exitCode = asked ? 1 : 0;
     return;
   }
   const realFiles = readdirSync(REAL_BIOS, { withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name);
-  console.log(`Phase 24 — BIOS breadth safeguards\n\nReference BIOS folder: ${REAL_BIOS} (${realFiles.length} files)`);
+  console.log(
+    `Phase 24 — BIOS breadth safeguards\n\nReference BIOS folder: ${REAL_BIOS} (${realFiles.length} files)`,
+  );
 
   // ── 1. Provenance (24.1) ──────────────────────────────────────────────────
   console.log('\nprovenance (§22.5, task 24.1):');
@@ -128,7 +135,9 @@ async function main(): Promise<void> {
     `${flatPresent.length}/${realFiles.length} present`,
   );
   const flatShape = coverageShape(flatScan.inventory);
-  console.log(`  · coverage: ${unsatisfiedBiosSystemCount(deriveBiosCoverage(flatScan.inventory))} unsatisfied`);
+  console.log(
+    `  · coverage: ${unsatisfiedBiosSystemCount(deriveBiosCoverage(flatScan.inventory))} unsatisfied`,
+  );
 
   // ── 3. The same set, in per-system subfolders (24.3) ──────────────────────
   console.log('\nsubfolder layout (§22.6, task 24.3) — the same images, one level down:');
@@ -210,10 +219,7 @@ async function main(): Promise<void> {
     fixed.path === path.join(fixing.biosDir, system, canonical),
     fixed.path,
   );
-  check(
-    'and not in the BIOS root',
-    !existsSync(path.join(fixing.biosDir, canonical)),
-  );
+  check('and not in the BIOS root', !existsSync(path.join(fixing.biosDir, canonical)));
   check(
     'the original is kept (copy-and-keep, §10.6)',
     existsSync(path.join(fixing.biosDir, system, 'wrong-name.bin')),
@@ -236,7 +242,9 @@ async function main(): Promise<void> {
   for (const dir of [flat.root, nested.root, both.root, fixing.root]) {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
-  console.log(failures === 0 ? '\nPhase 24 BIOS QA: all checks passed.' : `\n${failures} check(s) FAILED.`);
+  console.log(
+    failures === 0 ? '\nPhase 24 BIOS QA: all checks passed.' : `\n${failures} check(s) FAILED.`,
+  );
   process.exit(failures === 0 ? 0 : 1);
 }
 

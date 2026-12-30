@@ -1,4 +1,4 @@
-import type { BiosCoverage } from '../bios/bios-coverage';
+import type { BiosCoverage, BiosCoverageEntry, LaunchBiosCoverage } from '../bios/bios-coverage';
 import type { BiosRequirement } from '../bios/bios-table';
 import {
   coreRecommendationFor,
@@ -81,10 +81,31 @@ export interface BiosLaunchGate {
   /** True only when coverage was actually consulted — false when the table does
    * not cover this system's BIOS, so presence could not be verified (§10.3, Q5). */
   readonly checked: boolean;
-  /** The launch should not proceed: a required BIOS is missing or `bad` (§11.4). */
+  /** The launch should not proceed: a required BIOS is missing, `bad` or misnamed (§11.4). */
   readonly blocked: boolean;
   /** The required BIOS still needed, for the warning ("needs dc_flash.bin"). */
   readonly missing: readonly BiosRequirement[];
+  /**
+   * Required BIOS the user *has*, under a name the core will not look for — the
+   * fix is the BIOS panel's *Fix name* (§10.6), not an import. Each one's
+   * requirement is also in `missing`, since the launch is blocked on it (M26).
+   */
+  readonly misnamed: readonly BiosFileAt[];
+  /**
+   * Required BIOS found only in a `BIOS/<folder>/` subfolder (§22.6). Counted —
+   * the table cannot say where each core reads, and a false block is worse than
+   * a miss — but worth telling the user if the core then fails to boot. Never
+   * blocks (M26).
+   */
+  readonly unverifiedLocation: readonly BiosFileAt[];
+}
+
+/** A required BIOS and the file on disk that stands for it. */
+export interface BiosFileAt {
+  readonly requirement: BiosRequirement;
+  readonly path: string;
+  /** The file's current name, when it is not the one the core wants. */
+  readonly presentAs?: string;
 }
 
 /**
@@ -93,18 +114,22 @@ export interface BiosLaunchGate {
  * A system whose BIOS the table does not cover is *not* blocked blind: the gate
  * reports `checked: false` so the UI can note it could not verify, rather than
  * fabricate an always-missing requirement (§10.3's narrow-and-correct posture).
+ *
+ * The coverage is the **launch** reading (`launchCoverageForSystem`), not the
+ * collection view's: a misnamed copy blocks, a subfolder copy warns (M26).
  */
 export function biosLaunchGate(
   system: string,
   kind: EmulatorKind,
-  coverage: BiosCoverage | undefined,
+  coverage: LaunchBiosCoverage | undefined,
 ): BiosLaunchGate {
   const required = kind === 'retroarch' && systemNeedsBios(system);
+  const none = { missing: [], misnamed: [], unverifiedLocation: [] };
   if (!required) {
-    return { required: false, satisfied: true, checked: false, blocked: false, missing: [] };
+    return { required: false, satisfied: true, checked: false, blocked: false, ...none };
   }
   if (coverage === undefined || coverage.entries.length === 0) {
-    return { required: true, satisfied: true, checked: false, blocked: false, missing: [] };
+    return { required: true, satisfied: true, checked: false, blocked: false, ...none };
   }
   return {
     required: true,
@@ -112,7 +137,22 @@ export function biosLaunchGate(
     checked: true,
     blocked: !coverage.satisfied,
     missing: coverage.missingRequired,
+    misnamed: coverage.misnamed.flatMap(fileAt),
+    unverifiedLocation: coverage.unverifiedLocation.flatMap(fileAt),
   };
+}
+
+function fileAt(entry: BiosCoverageEntry): BiosFileAt[] {
+  if (entry.path === undefined) {
+    return [];
+  }
+  return [
+    {
+      requirement: entry.requirement,
+      path: entry.path,
+      ...(entry.presentAs === undefined ? {} : { presentAs: entry.presentAs }),
+    },
+  ];
 }
 
 /** The coverage row for a system, from the derived list (case-insensitive). */
@@ -126,32 +166,61 @@ export function findSystemCoverage(
 
 /**
  * Whether a launch is blocked by an emulator path that no longer exists (§17.4,
- * task 15.4). Pure so the branch is unit-tested; the caller supplies the four
+ * task 15.4). Pure so the branch is unit-tested; the caller supplies the
  * filesystem facts (does the custom `.exe` exist, was RetroArch's exe found, was
  * the RetroArch folder user-set-and-broken) and this decides the outcome:
  *
  * - `custom-missing` — a custom emulator whose `.exe` is gone → recovery dialog.
+ * - `custom-script` — a custom emulator that is a `.bat`/`.cmd` batch script,
+ *   which cannot be launched safely at all → {@link BATCH_SCRIPT_REFUSAL}.
  * - `user-retroarch-missing` — the user pointed at an external RetroArch folder
  *   that has no `retroarch.exe` → recovery dialog.
  * - `needs-preparation` — the *managed* RetroArch simply is not downloaded yet;
  *   the normal, portable download path, kept distinct from the two above.
  * - `ok` — the path is healthy; proceed.
  */
-export type EmulatorPathOutcome = 'ok' | 'custom-missing' | 'user-retroarch-missing' | 'needs-preparation';
+export type EmulatorPathOutcome =
+  'ok' | 'custom-missing' | 'custom-script' | 'user-retroarch-missing' | 'needs-preparation';
 
 export interface EmulatorPathFacts {
   readonly kind: EmulatorKind;
   /** `custom`: whether the configured executable exists on disk. */
   readonly customExecutableExists?: boolean;
+  /** `custom`: the configured executable, for the batch-script check. */
+  readonly customExecutablePath?: string;
   /** `retroarch`: whether a `retroarch.exe` was found (managed or user folder). */
   readonly retroarchExeFound?: boolean;
   /** `retroarch`: whether the user set an external folder that has no `retroarch.exe`. */
   readonly userRetroarchDirBroken?: boolean;
 }
 
+/**
+ * True for a Windows batch script (`.bat`/`.cmd`), however its name is cased or
+ * padded — Windows ignores trailing dots and spaces, and so does Node's check.
+ *
+ * Node refuses to spawn one without a shell (the CVE-2024-27980 hardening): the
+ * `spawn` call throws `EINVAL` synchronously. Running it *through* `cmd.exe`
+ * instead is not a fix: a ROM path is an argument, and `cmd.exe` expands `%…%`
+ * and, with delayed expansion, `!…!` inside it and treats `&` as a command
+ * separator — there is no escaping that holds for every ROM name. A `.com` is
+ * an ordinary executable image and spawns fine (verified on Node 26).
+ */
+export function isBatchScript(executablePath: string): boolean {
+  return /\.(bat|cmd)[\s.]*$/i.test(executablePath.trim());
+}
+
+/** What the user is told when a batch script is configured as an emulator (M22). */
+export const BATCH_SCRIPT_REFUSAL =
+  'Batch files (.bat, .cmd) cannot be launched directly. Windows would run one through cmd.exe, which misreads ROM names containing %, ! or &. Choose the emulator’s .exe in Settings instead.';
+
 export function emulatorPathOutcome(facts: EmulatorPathFacts): EmulatorPathOutcome {
   if (facts.kind === 'custom') {
-    return facts.customExecutableExists === true ? 'ok' : 'custom-missing';
+    if (facts.customExecutableExists !== true) {
+      return 'custom-missing';
+    }
+    return facts.customExecutablePath !== undefined && isBatchScript(facts.customExecutablePath)
+      ? 'custom-script'
+      : 'ok';
   }
   if (facts.retroarchExeFound === true) {
     return 'ok';

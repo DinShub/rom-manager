@@ -13,6 +13,7 @@ import { LibraryService } from '../../../../core/library/library.service';
 import { LibraryStore } from '../../../../core/library/library-store';
 import { mediaLabel } from '../../../../core/media/media-slots';
 import { MediaService } from '../../../../core/media/media.service';
+import { HoldOpenWhile } from '../../../../core/ui/hold-open';
 import { NotificationService } from '../../../../core/ui/notification.service';
 
 type ManageMode = 'rename' | 'move' | 'delete';
@@ -38,6 +39,7 @@ type ManageMode = 'rename' | 'move' | 'delete';
     HlmDialogImports,
     HlmInputImports,
     HlmSelectImports,
+    HoldOpenWhile,
     NgIcon,
   ],
   templateUrl: './rom-manage.html',
@@ -137,15 +139,23 @@ export class RomManage {
     this.#mode.set('delete');
   }
 
+  /** The Cancel button: an operation in flight keeps its dialog. */
   close(): void {
     if (!this.busy()) {
       this.#mode.set(undefined);
     }
   }
 
-  onVisible(visible: boolean): void {
-    if (!visible) {
-      this.close();
+  /**
+   * The `mode` dialog has actually closed — whatever closed it. While busy it
+   * is held open (`holdOpenWhile`), so this is never a close mid-operation;
+   * left set, `mode` would keep the dialog "open" in name only and the Manage
+   * menu could not reopen it (M34). Only its own mode is cleared: the last
+   * dialog's close can land after the next one has opened.
+   */
+  onClosed(mode: ManageMode): void {
+    if (this.#mode() === mode) {
+      this.#mode.set(undefined);
     }
   }
 
@@ -158,7 +168,10 @@ export class RomManage {
 
   async confirmRename(): Promise<void> {
     const game = this.game();
-    if (game === undefined || this.plan() === undefined) {
+    // Enter in the name field reaches here as well as the button, which is
+    // disabled while busy and the field is not: a second Enter must not
+    // rename again (the first one's plan is already stale).
+    if (game === undefined || this.plan() === undefined || this.busy()) {
       return;
     }
     const newName = this.newName().trim();
@@ -171,7 +184,12 @@ export class RomManage {
   async confirmMove(): Promise<void> {
     const game = this.game();
     const targetSystem = this.moveTarget();
-    if (game === undefined || targetSystem === undefined || this.plan() === undefined) {
+    if (
+      game === undefined ||
+      targetSystem === undefined ||
+      this.plan() === undefined ||
+      this.busy()
+    ) {
       return;
     }
     await this.#run(
@@ -182,7 +200,7 @@ export class RomManage {
 
   async confirmDelete(): Promise<void> {
     const game = this.game();
-    if (game === undefined) {
+    if (game === undefined || this.busy()) {
       return;
     }
     const name = game.basename;

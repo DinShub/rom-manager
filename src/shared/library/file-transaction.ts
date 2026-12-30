@@ -1,5 +1,14 @@
 import { isFileLike, type LibraryMutateFs } from './fs';
-import { directoryOf, fileNameOf } from './paths';
+import { directoryOf, fileNameOf, samePath } from './paths';
+
+/**
+ * Part of every staging name. Unique to this run and to each file, because a
+ * failed rollback leaves a staged original behind on purpose, and a later
+ * transaction reusing its name would overwrite the only copy.
+ */
+const RUN_ID = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+let stagingCounter = 0;
+const nextStagingId = (): string => `${RUN_ID}-${stagingCounter++}`;
 
 /**
  * The transactional file-operation primitive (§8.4, task 8.1).
@@ -30,7 +39,7 @@ import { directoryOf, fileNameOf } from './paths';
  * error, and it fails the transaction so the caller is told.
  *
  * The whole thing is serialised by its caller (`RomFileStore`'s queue), so two
- * transactions never share a staging name or race the same file.
+ * transactions never race the same file.
  */
 export class FileTransaction {
   readonly #fs: LibraryMutateFs;
@@ -38,7 +47,6 @@ export class FileTransaction {
   readonly #undo: Array<() => Promise<void>> = [];
   /** Deferred removals of staged files, run only once every step succeeds. */
   readonly #cleanup: Array<() => Promise<void>> = [];
-  #tempCounter = 0;
   #moved = 0;
   #deleted = 0;
   #written = 0;
@@ -52,10 +60,36 @@ export class FileTransaction {
    * is occupied, how to put *that* file back too.
    */
   async move(from: string, to: string): Promise<void> {
+    if (samePath(from, to)) {
+      // A case-only rename (`Game.zip` → `game.zip`). On a case-insensitive
+      // filesystem the "file at the destination" *is* the source: stashing it
+      // moved the ROM itself aside and the move then found nothing to move. So
+      // nothing is stashed, and the rename goes through a temporary name, as
+      // does its undo — a straight move back would see the target "occupied".
+      await this.#renameViaTemporary(from, to);
+      this.#moved++;
+      this.#undo.push(() => this.#renameViaTemporary(to, from));
+      return;
+    }
     await this.#stashExisting(to);
     await this.#fs.moveFile(from, to);
     this.#moved++;
     this.#undo.push(this.#restore(to, from));
+  }
+
+  /** `from` → temp → `to`, putting it back if the second step fails. */
+  async #renameViaTemporary(from: string, to: string): Promise<void> {
+    if (from === to) {
+      return;
+    }
+    const temporary = this.#temporaryPath(to);
+    await this.#fs.moveFile(from, temporary);
+    try {
+      await this.#fs.moveFile(temporary, to);
+    } catch (cause) {
+      await this.#fs.moveFile(temporary, from).catch(() => undefined);
+      throw cause;
+    }
   }
 
   /**
@@ -130,11 +164,18 @@ export class FileTransaction {
    * version when there was one — the same courtesy the gamelist writer already
    * extends (§6). Undone by restoring the previous bytes, or removing the file
    * if the write created it.
+   *
+   * `backupPath` overrides where the previous version goes — a recovered
+   * gamelist's original is kept where no later write replaces it (M12).
    */
-  async writeText(path: string, contents: string): Promise<void> {
+  async writeText(
+    path: string,
+    contents: string,
+    backupPath: string = `${path}.bak`,
+  ): Promise<void> {
     const previous = await this.#fs.readTextFile(path);
     if (previous !== undefined) {
-      await this.#fs.writeTextFile(`${path}.bak`, previous);
+      await this.#fs.writeTextFile(backupPath, previous);
     }
     await this.#fs.writeTextFile(path, contents);
     this.#written++;
@@ -168,7 +209,7 @@ export class FileTransaction {
 
   #temporaryPath(path: string): string {
     const directory = directoryOf(path);
-    const name = `.${fileNameOf(path)}.romop-${this.#tempCounter++}.tmp`;
+    const name = `.${fileNameOf(path)}.romop-${nextStagingId()}.tmp`;
     if (directory === '') {
       return name;
     }
@@ -181,6 +222,47 @@ export interface FileTransactionReport {
   readonly moved: number;
   readonly deleted: number;
   readonly written: number;
+}
+
+/** One file to put in place: where it goes, and how to produce its bytes. */
+export interface StagedPlacement {
+  readonly to: string;
+  /** Writes the new file's bytes to `temporaryPath` (a copy, an extraction…). */
+  readonly stage: (temporaryPath: string) => Promise<void>;
+}
+
+/**
+ * Puts several new files in place as one transaction (M9): each is first
+ * staged under a hidden sibling name, then *moved* over its destination — and a
+ * move stashes whatever it replaces. So when the third copy of an Overwrite
+ * import fails, the two already in place go back to being the files they
+ * replaced, rather than being deleted along with the originals they had
+ * overwritten. Staged files that never made it into place are removed.
+ */
+export async function placeStagedFiles(
+  fs: LibraryMutateFs,
+  placements: readonly StagedPlacement[],
+): Promise<FileTransactionReport> {
+  const staged: string[] = [];
+  try {
+    return await runFileTransaction(fs, async (tx) => {
+      for (const placement of placements) {
+        const directory = directoryOf(placement.to);
+        const name = `.${fileNameOf(placement.to)}.romimport-${nextStagingId()}.tmp`;
+        const separator = placement.to.includes('\\') ? '\\' : '/';
+        const temporary = directory === '' ? name : `${directory}${separator}${name}`;
+        staged.push(temporary);
+        await placement.stage(temporary);
+        await tx.move(temporary, placement.to);
+      }
+    });
+  } finally {
+    // After a commit these are already gone; after a rollback they hold the
+    // copies that were taken back out of place.
+    for (const temporary of staged) {
+      await fs.deleteFile(temporary).catch(() => undefined);
+    }
+  }
 }
 
 /**

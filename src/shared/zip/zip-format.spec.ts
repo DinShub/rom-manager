@@ -82,6 +82,8 @@ describe('localFileHeader', () => {
   it('flags entries that need ZIP64 by size', () => {
     expect(entryNeedsZip64(10)).toBe(false);
     expect(entryNeedsZip64(MAX_UINT32)).toBe(true);
+    // Incompressible data grows a little, past the 32-bit field.
+    expect(entryNeedsZip64(MAX_UINT32 - 1000)).toBe(true);
   });
 });
 

@@ -20,7 +20,9 @@ export function createImportRunner(store: ImportStore): TaskRunner {
       throw invalid('library:import needs the library root path.');
     }
     const paths = Array.isArray(payload?.paths)
-      ? payload.paths.filter((path): path is string => typeof path === 'string' && path.trim() !== '')
+      ? payload.paths.filter(
+          (path): path is string => typeof path === 'string' && path.trim() !== '',
+        )
       : [];
     if (paths.length === 0) {
       throw invalid('library:import needs at least one file or folder.');

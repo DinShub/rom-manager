@@ -125,9 +125,7 @@ export function describeSaveMigration(plan: SaveMigrationPlan, destination: stri
     parts.push(`${states} savestate${states === 1 ? '' : 's'}`);
   }
   const moving =
-    parts.length === 0
-      ? 'Nothing to move'
-      : `Move ${parts.join(' and ')} into ${destination}`;
+    parts.length === 0 ? 'Nothing to move' : `Move ${parts.join(' and ')} into ${destination}`;
   const kept =
     plan.skipped.length === 0
       ? ''

@@ -4,6 +4,7 @@ import {
   emulatorConfigFor,
   normaliseEmulatorConfig,
   normaliseLaunchSettings,
+  retroarchExeName,
 } from './launch-settings';
 
 describe('launch settings (§11.1, task 13.1)', () => {
@@ -23,7 +24,9 @@ describe('launch settings (§11.1, task 13.1)', () => {
 
     it('keeps an absolute retroarchDir and drops a relative one', () => {
       expect(normaliseLaunchSettings({ retroarchDir: 'C:\\RA' }).retroarchDir).toBe('C:\\RA');
-      expect(normaliseLaunchSettings({ retroarchDir: 'relative\\ra' }).retroarchDir).toBeUndefined();
+      expect(
+        normaliseLaunchSettings({ retroarchDir: 'relative\\ra' }).retroarchDir,
+      ).toBeUndefined();
       expect(normaliseLaunchSettings({ retroarchDir: '   ' }).retroarchDir).toBeUndefined();
     });
 
@@ -38,17 +41,23 @@ describe('launch settings (§11.1, task 13.1)', () => {
           .retroarchSource,
       ).toBeUndefined();
       expect(
-        normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchSource: 'wat' })
-          .retroarchSource,
+        normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchSource: 'wat' }).retroarchSource,
       ).toBeUndefined();
       // With no folder there is nothing for the flag to describe.
-      expect(normaliseLaunchSettings({ retroarchSource: 'external' }).retroarchSource).toBeUndefined();
+      expect(
+        normaliseLaunchSettings({ retroarchSource: 'external' }).retroarchSource,
+      ).toBeUndefined();
     });
 
     it('keeps a valid custom emulator and drops one with no executable', () => {
       const settings = normaliseLaunchSettings({
         emulators: {
-          ps2: { system: 'ps2', kind: 'custom', executablePath: 'C:\\PCSX2\\pcsx2.exe', argsTemplate: '%ROM%' },
+          ps2: {
+            system: 'ps2',
+            kind: 'custom',
+            executablePath: 'C:\\PCSX2\\pcsx2.exe',
+            argsTemplate: '%ROM%',
+          },
           gc: { system: 'gc', kind: 'custom' }, // no executable — dropped
           '': { system: '', kind: 'retroarch' }, // empty key — dropped
         },
@@ -67,7 +76,9 @@ describe('launch settings (§11.1, task 13.1)', () => {
 
   describe('normaliseEmulatorConfig', () => {
     it('rejects a custom config without an absolute executable', () => {
-      expect(normaliseEmulatorConfig('ps2', { kind: 'custom', executablePath: 'pcsx2.exe' })).toBeUndefined();
+      expect(
+        normaliseEmulatorConfig('ps2', { kind: 'custom', executablePath: 'pcsx2.exe' }),
+      ).toBeUndefined();
       expect(normaliseEmulatorConfig('ps2', { kind: 'custom' })).toBeUndefined();
     });
 
@@ -92,7 +103,12 @@ describe('launch settings (§11.1, task 13.1)', () => {
     it('upserts a per-system emulator and makes its kind the new default (§11.5)', () => {
       const before = defaultLaunchSettings();
       const after = applyLaunchPatch(before, {
-        setEmulator: { system: 'ps2', kind: 'custom', executablePath: 'C:\\x\\pcsx2.exe', argsTemplate: '%ROM%' },
+        setEmulator: {
+          system: 'ps2',
+          kind: 'custom',
+          executablePath: 'C:\\x\\pcsx2.exe',
+          argsTemplate: '%ROM%',
+        },
       });
       expect(after.emulators['ps2']?.kind).toBe('custom');
       expect(after.defaultKind).toBe('custom');
@@ -129,11 +145,57 @@ describe('launch settings (§11.1, task 13.1)', () => {
       expect(external.retroarchSource).toBe('external');
       // Moving the managed folder afterwards is not a claim of ownership, so the
       // flag goes back to managed rather than quietly sticking.
-      expect(applyLaunchPatch(external, { retroarchDir: 'D:\\RA' }).retroarchSource).toBeUndefined();
+      expect(
+        applyLaunchPatch(external, { retroarchDir: 'D:\\RA' }).retroarchSource,
+      ).toBeUndefined();
       // Clearing the folder (the §17.4 recovery) returns to the managed default.
       expect(applyLaunchPatch(external, { retroarchDir: '' }).retroarchSource).toBeUndefined();
       // An unrelated patch leaves it alone.
-      expect(applyLaunchPatch(external, { defaultKind: 'custom' }).retroarchSource).toBe('external');
+      expect(applyLaunchPatch(external, { defaultKind: 'custom' }).retroarchSource).toBe(
+        'external',
+      );
+    });
+
+    describe('a renamed RetroArch is remembered by name (M27)', () => {
+      const renamed = applyLaunchPatch(defaultLaunchSettings(), {
+        retroarchDir: 'C:\\Games\\RetroArch',
+        retroarchSource: 'external',
+        retroarchExe: 'C:\\Games\\RetroArch\\retroarch_nightly.exe',
+      });
+
+      it('keeps the picked file name, so the lookup asks for it and not retroarch.exe', () => {
+        expect(renamed.retroarchExe).toBe('retroarch_nightly.exe');
+        expect(retroarchExeName(renamed)).toBe('retroarch_nightly.exe');
+        // It survives the round trip through settings.json.
+        expect(retroarchExeName(normaliseLaunchSettings(JSON.parse(JSON.stringify(renamed))))).toBe(
+          'retroarch_nightly.exe',
+        );
+      });
+
+      it('looks for retroarch.exe everywhere else', () => {
+        expect(retroarchExeName(defaultLaunchSettings())).toBe('retroarch.exe');
+        // The default name is never written out.
+        const plain = applyLaunchPatch(defaultLaunchSettings(), {
+          retroarchDir: 'C:\\RA',
+          retroarchSource: 'external',
+          retroarchExe: 'C:\\RA\\RetroArch.EXE',
+        });
+        expect(plain.retroarchExe).toBeUndefined();
+        // A managed install is always retroarch.exe, whatever a hand edit says.
+        expect(
+          retroarchExeName(
+            normaliseLaunchSettings({ retroarchDir: 'C:\\RA', retroarchExe: 'x.exe' }),
+          ),
+        ).toBe('retroarch.exe');
+      });
+
+      it('forgets the name when the folder changes without one', () => {
+        expect(applyLaunchPatch(renamed, { retroarchDir: 'D:\\RA' }).retroarchExe).toBeUndefined();
+        expect(applyLaunchPatch(renamed, { retroarchDir: '' }).retroarchExe).toBeUndefined();
+        expect(applyLaunchPatch(renamed, { defaultKind: 'custom' }).retroarchExe).toBe(
+          'retroarch_nightly.exe',
+        );
+      });
     });
 
     it('does not store an invalid custom upsert', () => {

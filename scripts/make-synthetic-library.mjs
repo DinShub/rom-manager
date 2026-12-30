@@ -281,7 +281,9 @@ if (process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('make-synthe
   void (async () => {
     const { root, options } = parseCliArgs(process.argv.slice(2));
     if (root === undefined) {
-      console.error('usage: node scripts/make-synthetic-library.mjs <dir> [--systems=N] [--roms=N]');
+      console.error(
+        'usage: node scripts/make-synthetic-library.mjs <dir> [--systems=N] [--roms=N]',
+      );
       process.exitCode = 1;
       return;
     }

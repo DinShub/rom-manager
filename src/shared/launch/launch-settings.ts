@@ -1,4 +1,5 @@
-import { isAbsolutePath } from '../library/paths';
+import { fileNameOf, isAbsolutePath } from '../library/paths';
+import { RETROARCH_EXE_NAME } from './retroarch';
 
 /**
  * Launch settings (§11.1, task 13.1).
@@ -57,6 +58,14 @@ export interface LaunchSettings {
   readonly retroarchDir?: string;
   /** Where `retroarchDir` came from (§21.2). Absent means the managed default. */
   readonly retroarchSource?: RetroArchSource;
+  /**
+   * The executable's file name inside an **external** `retroarchDir`, kept only
+   * when it is not `retroarch.exe` — the renamed or forked build §21.2 accepts
+   * with a note (M27). Without it the confirmed install was saved as a folder
+   * alone, every lookup asked that folder for `retroarch.exe`, and every launch
+   * was `emulator-path-invalid`. A managed install is always `retroarch.exe`.
+   */
+  readonly retroarchExe?: string;
   /** The pinned buildbot version the app fetches (§11.2); absent means the app default. */
   readonly retroarchVersion?: string;
   /** Per-system overrides, keyed by system key. */
@@ -74,6 +83,12 @@ export interface LaunchSettingsPatch {
   readonly retroarchDir?: string;
   /** Set alongside `retroarchDir` when the user picked their own install (§21.2). */
   readonly retroarchSource?: RetroArchSource;
+  /**
+   * The picked executable (a full path or a bare name; only its file name is
+   * kept), alongside `retroarchDir` + `external` (M27). A folder change that
+   * does not name one returns to `retroarch.exe`.
+   */
+  readonly retroarchExe?: string;
   readonly retroarchVersion?: string;
   /** Upsert a per-system override; also nudges the default kind to match (§11.5). */
   readonly setEmulator?: EmulatorConfig;
@@ -99,17 +114,24 @@ export function normaliseLaunchSettings(value: unknown): LaunchSettings {
     retroarchDir !== undefined && raw['retroarchSource'] === 'external'
       ? ('external' as const)
       : undefined;
+  // Only an external install can be called anything else (M27).
+  const retroarchExe =
+    retroarchSource === 'external' ? customExeName(raw['retroarchExe']) : undefined;
   return {
     defaultKind: emulatorKind(raw['defaultKind']),
     ...(retroarchDir === undefined ? {} : { retroarchDir }),
     ...(retroarchSource === undefined ? {} : { retroarchSource }),
+    ...(retroarchExe === undefined ? {} : { retroarchExe }),
     ...(retroarchVersion === undefined ? {} : { retroarchVersion }),
     emulators: normaliseEmulators(raw['emulators']),
   };
 }
 
 /** Applies a targeted change and re-normalises (task 13.1). */
-export function applyLaunchPatch(settings: LaunchSettings, patch: LaunchSettingsPatch): LaunchSettings {
+export function applyLaunchPatch(
+  settings: LaunchSettings,
+  patch: LaunchSettingsPatch,
+): LaunchSettings {
   let emulators = settings.emulators;
   if (patch.forgetEmulator !== undefined) {
     emulators = withoutSystem(emulators, patch.forgetEmulator);
@@ -139,9 +161,27 @@ export function applyLaunchPatch(settings: LaunchSettings, patch: LaunchSettings
         ? {}
         : { retroarchSource: undefined }
       : { retroarchSource: patch.retroarchSource }),
+    // Same rule for the exe name: it describes one particular folder, so a new
+    // folder that does not name its exe is back to `retroarch.exe`.
+    ...(patch.retroarchExe === undefined
+      ? patch.retroarchDir === undefined
+        ? {}
+        : { retroarchExe: undefined }
+      : { retroarchExe: patch.retroarchExe }),
     ...(patch.retroarchVersion === undefined ? {} : { retroarchVersion: patch.retroarchVersion }),
     emulators,
   });
+}
+
+/**
+ * The file name to look for in the RetroArch folder (M27): the external
+ * install's own name when the user picked a renamed one, else `retroarch.exe`.
+ */
+export function retroarchExeName(settings: LaunchSettings): string {
+  return (
+    (settings.retroarchSource === 'external' ? settings.retroarchExe : undefined) ??
+    RETROARCH_EXE_NAME
+  );
 }
 
 /** The per-system override for a system, or `undefined` when there is none. */
@@ -175,7 +215,10 @@ function normaliseEmulators(value: unknown): Record<string, EmulatorConfig> {
  * config always survives (the core falls back to the table default); a `custom`
  * one needs an absolute executable path, or it is dropped rather than trusted.
  */
-export function normaliseEmulatorConfig(system: string, value: unknown): EmulatorConfig | undefined {
+export function normaliseEmulatorConfig(
+  system: string,
+  value: unknown,
+): EmulatorConfig | undefined {
   const key = system.trim();
   if (key === '' || typeof value !== 'object' || value === null) {
     return undefined;
@@ -216,6 +259,23 @@ function emulatorKind(value: unknown): EmulatorKind {
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+/**
+ * A renamed RetroArch's file name: the last segment of whatever was given, kept
+ * only when it is a plain name that is not `retroarch.exe` itself (that is the
+ * default and is never written out).
+ */
+function customExeName(value: unknown): string | undefined {
+  const trimmed = nonEmptyString(value);
+  if (trimmed === undefined) {
+    return undefined;
+  }
+  const name = fileNameOf(trimmed).trim();
+  if (name === '' || name === '.' || name === '..' || name.toLowerCase() === RETROARCH_EXE_NAME) {
+    return undefined;
+  }
+  return name;
 }
 
 function absoluteDirectory(value: unknown): string | undefined {

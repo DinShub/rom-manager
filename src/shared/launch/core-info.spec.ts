@@ -43,7 +43,10 @@ describe('core labels from info/*.info (§22.2, task 23.3)', () => {
   });
 
   it('degrades field by field on a malformed file', () => {
-    const info = parseCoreInfo('mystery', '# nothing but a comment\nbroken line\ndisplay_name = ""');
+    const info = parseCoreInfo(
+      'mystery',
+      '# nothing but a comment\nbroken line\ndisplay_name = ""',
+    );
     expect(info).toEqual({ core: 'mystery' });
     expect(labelFor('mystery', info)).toBe('mystery');
   });

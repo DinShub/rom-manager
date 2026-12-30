@@ -110,13 +110,17 @@ export class SyncthingRemotes {
     if (baseUrl === undefined) {
       return refuse('That is not an address. Type its IP address, such as 192.168.1.50.');
     }
-    let fingerprint: string;
+    let fingerprint: string | undefined;
     try {
       const socket = await openTls(baseUrl);
       fingerprint = socket.getPeerCertificate().fingerprint256;
       socket.destroy();
     } catch (cause) {
       return refuse(`Nothing answered at ${baseUrl}. ${describe(cause)}`);
+    }
+    if (fingerprint === undefined || fingerprint === '') {
+      // Nothing to pin means nothing to recognise it by, and the key goes next.
+      return refuse(`${baseUrl} did not show a certificate, so its identity cannot be checked.`);
     }
     const client = this.#client({ baseUrl, apiKey: apiKey.trim(), fingerprint });
     const presence = await probe(client);
@@ -296,7 +300,10 @@ function pinnedFetch(fingerprint: string): HttpFetch {
         (response) => {
           const chunks: Buffer[] = [];
           response.on('data', (chunk: Buffer) => chunks.push(chunk));
-          response.on('error', reject);
+          response.on('error', (cause) => {
+            socket.destroy();
+            reject(cause);
+          });
           response.on('end', () => {
             socket.destroy();
             const status = response.statusCode ?? 0;

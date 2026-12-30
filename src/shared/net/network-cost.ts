@@ -52,7 +52,14 @@ export const METERED_PROBE_COMMAND = [
 
 /** The argv for the probe — no shell, no quoting, one `-Command` argument. */
 export function meteredProbeArgs(): readonly string[] {
-  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', METERED_PROBE_COMMAND];
+  return [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-Command',
+    METERED_PROBE_COMMAND,
+  ];
 }
 
 /**
@@ -117,7 +124,11 @@ export interface MeteredProbeResult {
  * false, which is the §22.1 rule stated as code rather than as a comment.
  */
 export function meteredFromProbe(result: MeteredProbeResult): boolean {
-  if (result.unsupportedPlatform === true || result.spawnFailed === true || result.timedOut === true) {
+  if (
+    result.unsupportedPlatform === true ||
+    result.spawnFailed === true ||
+    result.timedOut === true
+  ) {
     return false;
   }
   if (result.code !== 0) {

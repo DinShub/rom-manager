@@ -23,9 +23,9 @@ describe('what probing found (§23.10, task 27.4)', () => {
     expect(describePresence({ status: 'not-running', baseUrl: 'http://127.0.0.1:8384' })).toContain(
       'not running',
     );
-    expect(describePresence({ status: 'unauthorised', baseUrl: 'http://127.0.0.1:8384' })).toContain(
-      'rejected the API key',
-    );
+    expect(
+      describePresence({ status: 'unauthorised', baseUrl: 'http://127.0.0.1:8384' }),
+    ).toContain('rejected the API key');
   });
 
   it('names the version when it has one', () => {
@@ -40,10 +40,7 @@ describe('what probing found (§23.10, task 27.4)', () => {
 });
 
 describe('the pre-launch check (§23.5, Q33, task 27.7)', () => {
-  const needed = [
-    'file/mGBA/Advance Wars (USA).srm',
-    'state/mGBA/Golden Sun (USA).state',
-  ];
+  const needed = ['file/mGBA/Advance Wars (USA).srm', 'state/mGBA/Golden Sun (USA).state'];
 
   it('warns only about the game being launched, not any transfer at all', () => {
     // Warning on every launch during any transfer is a warning people learn to

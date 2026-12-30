@@ -9,6 +9,7 @@ import {
   indexMeta,
   parseLibraryIndex,
   patchIndex,
+  patchedGameKeys,
 } from '../../src/shared/library/library-index';
 import type { IndexPatch, LibraryIndex } from '../../src/shared/library/library-index';
 import { samePath } from '../../src/shared/library/paths';
@@ -39,6 +40,12 @@ import type { Logger } from '../logger';
  */
 const FLUSH_DEBOUNCE_MS = 2_000;
 
+/** A scan in flight, and the game keys patched since it began (M4). */
+export interface ScanWindow {
+  readonly rootPath: string;
+  readonly keys: Set<string>;
+}
+
 export class IndexStore {
   readonly directory: string;
   readonly #logger: Logger;
@@ -49,6 +56,8 @@ export class IndexStore {
   /** Set when `#cached` holds changes the file does not, with the meta to write. */
   #unwritten: { durationMs: number; appVersion?: string } | undefined;
   #flushTimer: NodeJS.Timeout | undefined;
+  /** Scans in flight, each collecting the games patched since it began (M4). */
+  readonly #scans = new Set<ScanWindow>();
 
   constructor(userDataPath: string, logger: Logger) {
     this.directory = path.join(userDataPath, INDEX_DIRECTORY_NAME);
@@ -76,6 +85,13 @@ export class IndexStore {
   }
 
   async load(rootPath: string): Promise<LibraryIndex | undefined> {
+    // Reading adopts what it read, so it takes its turn like every other change
+    // to `#cached`; an index already in memory needs neither.
+    return this.current(rootPath) ?? this.#run(() => this.#load(rootPath));
+  }
+
+  /** {@link load}, for callers already inside {@link #run}. */
+  async #load(rootPath: string): Promise<LibraryIndex | undefined> {
     const cached = this.current(rootPath);
     if (cached !== undefined) {
       return cached;
@@ -111,15 +127,45 @@ export class IndexStore {
       games: index.gameCount,
       scannedAt: index.scannedAt,
     });
-    // Reading megabytes of JSON is not instant, and a save or patch can land in
-    // the meantime. What came off the disk is by definition older than that, so
-    // it is adopted only if nothing arrived while this was in flight.
-    const fresher = this.current(rootPath);
-    if (fresher !== undefined) {
-      return fresher;
-    }
-    this.#cached = index;
+    await this.#adopt(index);
     return index;
+  }
+
+  /**
+   * Opened by a scan before it reads the disk. Every patch to the same root
+   * from then until {@link endScan} records the games it touched, and the
+   * scan's commit lets those win over what it read (M4): its view of a game
+   * patched mid-walk may predate the write.
+   */
+  beginScan(rootPath: string): ScanWindow {
+    const window: ScanWindow = { rootPath, keys: new Set<string>() };
+    this.#scans.add(window);
+    return window;
+  }
+
+  endScan(window: ScanWindow): void {
+    this.#scans.delete(window);
+  }
+
+  /**
+   * Makes `index` the cached one. Only one root is cached at a time, so if the
+   * one being replaced still has patches the file has not seen, they are
+   * written first — switching libraries used to drop them, and the next start
+   * then loaded the older file.
+   */
+  async #adopt(index: LibraryIndex): Promise<void> {
+    const previous = this.#cached;
+    const pending = this.#unwritten;
+    this.#cached = index;
+    if (
+      previous !== undefined &&
+      pending !== undefined &&
+      !samePath(previous.rootPath, index.rootPath)
+    ) {
+      this.#unwritten = undefined;
+      this.#cancelFlush();
+      await this.#writeToDisk(previous, pending);
+    }
   }
 
   /**
@@ -142,12 +188,14 @@ export class IndexStore {
     extra: { durationMs: number; appVersion?: string },
   ): Promise<void> {
     await this.#run(async () => {
-      this.#cached = index;
+      await this.#adopt(index);
       // A scan is a milestone and happens once, so it writes through rather
-      // than joining the debounce below. Anything still unwritten is dropped
-      // rather than flushed first: this index replaces `#cached` wholesale, so
-      // flushing the old one would only write bytes that are about to be
-      // overwritten. A full scan superseding a patch is the existing contract.
+      // than joining the debounce below. Anything still unwritten for this
+      // same root is dropped rather than flushed first: this index replaces
+      // `#cached` wholesale, so flushing the old one would only write bytes
+      // that are about to be overwritten. A full scan superseding a patch is
+      // the existing contract. (Another root's pending patches were written by
+      // `#adopt` — those bytes go to a different file.)
       this.#unwritten = undefined;
       this.#cancelFlush();
       await this.#writeToDisk(index, extra);
@@ -180,9 +228,9 @@ export class IndexStore {
     extra: { durationMs: number; appVersion?: string },
   ): Promise<{ index: LibraryIndex; diff: LibraryDiff | undefined }> {
     return this.#run(async () => {
-      const base = this.current(rootPath) ?? (await this.load(rootPath));
+      const base = await this.#load(rootPath);
       const next = merge(base);
-      this.#cached = next;
+      await this.#adopt(next);
       // Written through, like `save` — a scan is a milestone, and the debounce
       // exists for streams of small patches, not for this.
       this.#unwritten = undefined;
@@ -216,25 +264,39 @@ export class IndexStore {
    * concurrency of 4 bought nothing, because every worker ended up waiting on
    * the same rewrite.
    *
+   * A patch that depends on what the index says now is passed as a function, so
+   * nothing can change the index between reading it and applying the patch.
+   *
    * The returned diff is unaffected — the renderer still sees each change the
    * moment it happens. Only the file lags, by at most {@link FLUSH_DEBOUNCE_MS},
    * and {@link flush} closes that at the end of a task and on quit.
    */
   async patch(
     rootPath: string,
-    patch: IndexPatch,
+    change: IndexPatch | ((current: LibraryIndex) => IndexPatch | undefined),
     extra: { durationMs?: number; appVersion?: string } = {},
   ): Promise<LibraryDiff | undefined> {
     return this.#run(async () => {
       // The current in-memory index reflects every patch already applied ahead
       // of this one in the queue; only fall back to disk when nothing is cached.
-      const previous = this.current(rootPath) ?? (await this.load(rootPath));
+      const previous = await this.#load(rootPath);
       if (previous === undefined) {
+        return undefined;
+      }
+      const patch = typeof change === 'function' ? change(previous) : change;
+      if (patch === undefined) {
         return undefined;
       }
       const next = patchIndex(previous, patch, this.nextRevision(previous.scannedAt));
       this.#cached = next;
       this.#markUnwritten({ durationMs: extra.durationMs ?? 0, ...extra });
+      for (const scan of this.#scans) {
+        if (samePath(scan.rootPath, rootPath)) {
+          for (const key of patchedGameKeys(patch)) {
+            scan.keys.add(key);
+          }
+        }
+      }
       return diffIndexes(previous, next);
     });
   }

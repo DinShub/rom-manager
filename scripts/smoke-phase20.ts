@@ -32,7 +32,11 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { FORCE_DEV_UPDATES_ENV, createUpdater, resolveUpdateAvailability } from '../electron/update/updater';
+import {
+  FORCE_DEV_UPDATES_ENV,
+  createUpdater,
+  resolveUpdateAvailability,
+} from '../electron/update/updater';
 import { SettingsStore } from '../electron/settings-store';
 import type { Logger } from '../electron/logger';
 import type { UpdateState } from '../src/shared/app/update';
@@ -118,7 +122,11 @@ async function serveFeed(dir: string, name: string): Promise<Feed> {
   const port = typeof address === 'object' && address !== null ? address.port : 0;
   const url = `http://127.0.0.1:${port}/`;
   const configPath = path.join(dir, `${name}-app-update.yml`);
-  await writeFile(configPath, `provider: generic\nurl: ${url}\nupdaterCacheDirName: rom-manager-smoke\n`, 'utf8');
+  await writeFile(
+    configPath,
+    `provider: generic\nurl: ${url}\nupdaterCacheDirName: rom-manager-smoke\n`,
+    'utf8',
+  );
   return {
     dir,
     url,
@@ -159,7 +167,9 @@ function checkPipelineConfiguration(): void {
   const publish = pkg.build?.publish?.[0];
   check(
     'build.publish names the GitHub repository, which is what writes app-update.yml',
-    publish?.provider === 'github' && publish?.owner === 'DinShub' && publish?.repo === 'rom-manager',
+    publish?.provider === 'github' &&
+      publish?.owner === 'DinShub' &&
+      publish?.repo === 'rom-manager',
     `${publish?.provider}:${publish?.owner}/${publish?.repo}`,
   );
 
@@ -247,8 +257,7 @@ async function main(): Promise<void> {
   await inert.download();
   check(
     'its state is unavailable, carrying the portable reason',
-    inertState.status === 'unavailable' &&
-      inertState.availability.capability === 'notify-only',
+    inertState.status === 'unavailable' && inertState.availability.capability === 'notify-only',
     inertState.status === 'unavailable' ? inertState.availability.reason.slice(0, 48) + '…' : '',
   );
   check('and it made no HTTP request at all', feed.requests() === 0, `${feed.requests()} requests`);
@@ -275,7 +284,10 @@ async function main(): Promise<void> {
   });
 
   const afterCheck = await updater.check(true);
-  check('the check ran through the checking state', states.some((state) => state.status === 'checking'));
+  check(
+    'the check ran through the checking state',
+    states.some((state) => state.status === 'checking'),
+  );
   check(
     'the feed reports 999.0.0 as available',
     afterCheck.status === 'available' && afterCheck.version === '999.0.0',
@@ -342,13 +354,32 @@ async function main(): Promise<void> {
   );
   autoUpdater.updateConfigPath = badFeed.configPath;
 
-  const badCheck = await updater.check(true);
+  // M31 (review 2026-12): a check from `ready` used to run, replacing the ready
+  // state with the feed's next answer while the download stayed armed to install
+  // on quit. It must be refused — so the corrupted-feed run below needs an
+  // updater that has nothing downloaded yet.
+  const recheck = await updater.check(true);
+  check(
+    'a check while an update is ready is refused, and the ready state kept (M31)',
+    recheck.status === 'ready' && recheck.version === '999.0.0',
+    recheck.status,
+  );
+  const badStates: UpdateState[] = [];
+  const badUpdater = createUpdater({
+    logger: noopLogger,
+    settings,
+    availability: resolveUpdateAvailability(true, 'installed'),
+    currentVersion: '0.0.0',
+    onChanged: (state) => badStates.push(state),
+  });
+
+  const badCheck = await badUpdater.check(true);
   check(
     'the corrupted release still announces itself as available',
     badCheck.status === 'available' && badCheck.version === '999.0.1',
     badCheck.status,
   );
-  const badDownload = await updater.download();
+  const badDownload = await badUpdater.download();
   check(
     'the download fails rather than completing',
     badDownload.status === 'failed',
@@ -362,10 +393,11 @@ async function main(): Promise<void> {
   );
   check(
     'nothing was ever marked ready from the bad feed',
-    !states.slice(states.indexOf(badCheck)).some((state) => state.status === 'ready'),
+    !badStates.some((state) => state.status === 'ready'),
   );
 
   updater.dispose();
+  badUpdater.dispose();
   inert.dispose();
   await feed.close();
   await badFeed.close();

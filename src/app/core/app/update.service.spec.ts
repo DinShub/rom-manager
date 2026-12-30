@@ -266,6 +266,21 @@ describe('UpdateService', () => {
       expect(ipc.channels()).not.toContain('update:check');
       expect(update.percent()).toBe(10);
     });
+
+    it('does not check while a downloaded update waits to install (M31)', async () => {
+      await createSettled();
+      ipc.emit('update:changed', READY);
+
+      await update.check();
+
+      // A check from here replaced `ready` with the feed's answer — "latest
+      // release" on screen while the download still installed on quit.
+      expect(update.canCheck()).toBe(false);
+      expect(ipc.channels()).not.toContain('update:check');
+      expect(update.ready()).toBe(true);
+      // And `ready` is not busy: the About dialog's *Restart now* stays enabled.
+      expect(update.busy()).toBe(false);
+    });
   });
 
   // ── Dismissal ──────────────────────────────────────────────────────────────

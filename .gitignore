@@ -66,3 +66,6 @@ Thumbs.db
 # member account is entered in-app and stored encrypted via safeStorage.
 /screenscraper.dev.json
 /screenscraper-credentials.local.json
+
+# Claude Code agent worktrees (temporary git worktrees, never part of the repo)
+/.claude/worktrees/

@@ -24,21 +24,34 @@ export interface TechnicalRow {
  * `19950101T000000` → `1 January 1995`. ES-DE stores ISO 8601 basic; showing it
  * raw would read as a serial number. A date-only value (no `T`) is handled too,
  * because legacy gamelists have both.
+ *
+ * A year with an impossible month or day — `19950000`, `19951300`, `19950231`,
+ * all real in the wild — shows as just the year. Handed to `Date` they roll
+ * over into a different, perfectly plausible day (`19950100` is 31 December
+ * 1994), which is worse than showing less.
  */
 export function formatReleaseDate(releasedate: string | undefined): string | undefined {
-  if (releasedate === undefined || releasedate.length < 8) {
+  const match = /^(\d{4})(\d{2})(\d{2})/.exec(releasedate ?? '');
+  if (match === null) {
     return undefined;
   }
-  const year = Number.parseInt(releasedate.slice(0, 4), 10);
-  const month = Number.parseInt(releasedate.slice(4, 6), 10);
-  const day = Number.parseInt(releasedate.slice(6, 8), 10);
-  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day) || month < 1) {
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1) {
     return undefined;
   }
 
   const date = new Date(Date.UTC(year, month - 1, day));
-  if (Number.isNaN(date.getTime())) {
-    return undefined;
+  const real =
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+  if (!real) {
+    return String(year);
   }
   return date.toLocaleDateString(undefined, {
     year: 'numeric',
@@ -49,7 +62,9 @@ export function formatReleaseDate(releasedate: string | undefined): string | und
 }
 
 /** A 0..1 rating as whole and half stars out of five — how ES-DE means it. */
-export function ratingStars(rating: number | undefined): { full: number; half: boolean } | undefined {
+export function ratingStars(
+  rating: number | undefined,
+): { full: number; half: boolean } | undefined {
   if (rating === undefined || !Number.isFinite(rating) || rating <= 0) {
     return undefined;
   }

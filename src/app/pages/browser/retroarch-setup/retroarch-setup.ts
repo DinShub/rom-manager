@@ -24,6 +24,7 @@ import { formatFileSize } from '../../../core/library/game-details';
 import { LibraryService } from '../../../core/library/library.service';
 import { LibraryStore } from '../../../core/library/library-store';
 import { LaunchService } from '../../../core/play/launch.service';
+import { HoldOpenWhile } from '../../../core/ui/hold-open';
 import { NotificationService } from '../../../core/ui/notification.service';
 import type { TaskRun } from '../../../core/ipc/task.service';
 
@@ -65,6 +66,7 @@ interface PickerRow {
     HlmDialogImports,
     HlmProgressImports,
     HlmSelectImports,
+    HoldOpenWhile,
   ],
   templateUrl: './retroarch-setup.html',
   styleUrl: './retroarch-setup.scss',
@@ -99,7 +101,8 @@ export class RetroArchSetup {
   readonly notes = computed(() => this.verdict()?.notes ?? []);
   /** True once an install is verified and waiting for the user's confirmation. */
   readonly awaitingConfirm = computed(
-    () => this.probe() !== undefined && this.verdict()?.accepted === true && this.audit() === undefined,
+    () =>
+      this.probe() !== undefined && this.verdict()?.accepted === true && this.audit() === undefined,
   );
 
   readonly rows = computed<readonly PickerRow[]>(() => {
@@ -112,7 +115,8 @@ export class RetroArchSetup {
     return audit.audit.rows
       .filter((row) => row.coverage !== 'standalone')
       .map((row) => {
-        const core = chosen[row.system] ?? row.installed[0] ?? row.download ?? row.recommended ?? '';
+        const core =
+          chosen[row.system] ?? row.installed[0] ?? row.download ?? row.recommended ?? '';
         const present = row.installed.includes(core);
         return {
           row,
@@ -125,8 +129,12 @@ export class RetroArchSetup {
       });
   });
 
-  readonly uncoveredRows = computed(() => this.rows().filter((row) => row.row.coverage === 'uncovered'));
-  readonly coveredRows = computed(() => this.rows().filter((row) => row.row.coverage === 'covered'));
+  readonly uncoveredRows = computed(() =>
+    this.rows().filter((row) => row.row.coverage === 'uncovered'),
+  );
+  readonly coveredRows = computed(() =>
+    this.rows().filter((row) => row.row.coverage === 'covered'),
+  );
   readonly standaloneRows = computed(
     () => this.audit()?.audit.rows.filter((row) => row.coverage === 'standalone') ?? [],
   );
@@ -135,14 +143,12 @@ export class RetroArchSetup {
   /** The §21.4 arithmetic, stated before anything runs. */
   readonly plan = computed(() =>
     plannedCoreDownloads(
-      this.rows().map(
-        (row): CoreDownloadRow => ({
-          system: row.row.system,
-          core: row.core,
-          include: row.include,
-          present: row.present && this.#replace()[row.row.system] !== true,
-        }),
-      ),
+      this.rows().map((row): CoreDownloadRow => ({
+        system: row.row.system,
+        core: row.core,
+        include: row.include,
+        present: row.present && this.#replace()[row.row.system] !== true,
+      })),
     ),
   );
 
@@ -209,6 +215,9 @@ export class RetroArchSetup {
 
   /** Opens straight into the exe picker (*Use an existing install…*). */
   async showPicker(): Promise<void> {
+    if (this.#reattach()) {
+      return;
+    }
     this.#reset();
     this.open.set(true);
     await this.chooseExe();
@@ -216,11 +225,33 @@ export class RetroArchSetup {
 
   /** Opens on the audit of whatever install is configured (*Check cores*). */
   async showAudit(): Promise<void> {
+    if (this.#reattach()) {
+      return;
+    }
     this.#reset();
     this.open.set(true);
     await this.runAudit();
   }
 
+  /**
+   * A core install still running owns this dialog (M35). Reopening shows that
+   * install's progress rather than starting a fresh flow beside it — a fresh
+   * flow would forget the run, re-enable **Download**, and let a second
+   * install write the same cores folder at the same time.
+   */
+  #reattach(): boolean {
+    if (!this.running()) {
+      return false;
+    }
+    this.open.set(true);
+    return true;
+  }
+
+  /**
+   * Closed, by whatever means. The dialog is held open while an install runs
+   * (`holdOpenWhile`), so this is never mid-install; the run itself survives
+   * either way, and reopening re-attaches to it.
+   */
   onVisible(visible: boolean): void {
     if (!visible) {
       this.open.set(false);
@@ -246,7 +277,7 @@ export class RetroArchSetup {
       return;
     }
     this.busy.set(true);
-    const stored = await this.#launch.useExternalRetroArch(probe.installDir);
+    const stored = await this.#launch.useExternalRetroArch(probe.installDir, probe.exePath);
     this.busy.set(false);
     if (!stored) {
       return;
@@ -433,7 +464,11 @@ export class RetroArchSetup {
   #reset(): void {
     this.probe.set(undefined);
     this.audit.set(undefined);
-    this.run.set(undefined);
+    // An unfinished run is never dropped: it is the only guard against a
+    // second, concurrent install (M35).
+    if (!this.running()) {
+      this.run.set(undefined);
+    }
     this.showCovered.set(false);
     this.elevatedNote.set(undefined);
     this.#chosen.set({});

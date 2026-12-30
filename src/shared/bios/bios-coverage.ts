@@ -1,10 +1,8 @@
-import {
-  biosRequirementsForSystem,
-  biosSystemsWithRequirements,
-} from './bios-table';
+import { biosRequirementsForSystem, biosSystemsWithRequirements } from './bios-table';
 import type { BiosRequirement } from './bios-table';
 import { identifyInventory } from './bios-inventory';
 import type { BiosInventory, IdentifiedBiosFile } from './bios-inventory';
+import { directoryOf, samePath } from '../library/paths';
 
 /**
  * BIOS coverage (§10.5–§10.6, task 12.5).
@@ -67,33 +65,7 @@ export function coverageForSystem(
 ): BiosCoverage {
   const requirements = biosRequirementsForSystem(system);
   const entries = requirements.map((requirement) => resolveEntry(requirement, identified));
-
-  const byGroup = new Map<string, BiosCoverageEntry[]>();
-  const singles: BiosCoverageEntry[] = [];
-  for (const entry of entries) {
-    const group = entry.requirement.group;
-    if (group === undefined) {
-      singles.push(entry);
-    } else {
-      const list = byGroup.get(group) ?? [];
-      list.push(entry);
-      byGroup.set(group, list);
-    }
-  }
-
-  const missingRequired: BiosRequirement[] = [];
-  for (const entry of singles) {
-    if (!entry.requirement.optional && !isMet(entry)) {
-      missingRequired.push(entry.requirement);
-    }
-  }
-  for (const group of byGroup.values()) {
-    const required = group.some((entry) => !entry.requirement.optional);
-    if (required && !group.some(isMet)) {
-      // A group needs one of its members; name the first as the representative.
-      missingRequired.push(group[0]!.requirement);
-    }
-  }
+  const missingRequired = unmetRequirements(entries, isMet);
 
   return {
     system,
@@ -106,6 +78,149 @@ export function coverageForSystem(
 /** A present or misnamed entry has its bytes on disk — that is what satisfies it. */
 function isMet(entry: BiosCoverageEntry): boolean {
   return entry.status === 'present' || entry.status === 'misnamed';
+}
+
+/**
+ * The required requirements `isMet` leaves unmet: each ungrouped required entry
+ * on its own, and each required group once — any one met member satisfies it
+ * (§10.4), and an unmet group is named by its first member.
+ */
+function unmetRequirements(
+  entries: readonly BiosCoverageEntry[],
+  met: (entry: BiosCoverageEntry) => boolean,
+): BiosRequirement[] {
+  const missing: BiosRequirement[] = [];
+  for (const entry of entries) {
+    if (entry.requirement.group === undefined && !entry.requirement.optional && !met(entry)) {
+      missing.push(entry.requirement);
+    }
+  }
+  for (const group of groupsOf(entries)) {
+    const required = group.some((entry) => !entry.requirement.optional);
+    if (required && !group.some(met)) {
+      missing.push(group[0]!.requirement);
+    }
+  }
+  return missing;
+}
+
+/** The grouped entries, one array per group, in table order. */
+function groupsOf(entries: readonly BiosCoverageEntry[]): BiosCoverageEntry[][] {
+  const byGroup = new Map<string, BiosCoverageEntry[]>();
+  for (const entry of entries) {
+    const group = entry.requirement.group;
+    if (group !== undefined) {
+      const list = byGroup.get(group) ?? [];
+      list.push(entry);
+      byGroup.set(group, list);
+    }
+  }
+  return [...byGroup.values()];
+}
+
+/**
+ * Coverage as the **launch gate** reads it (§11.4, review 2026-12 M26) —
+ * deliberately stricter than the collection view above, and deliberately not
+ * stricter than the app can prove.
+ *
+ * The collection view asks "does the user *own* this BIOS?", so a misnamed copy
+ * counts — the bytes are there, and the view nudges a rename. The gate asks
+ * "will the core *load* it?", and the rule is:
+ *
+ * - **Misnamed never satisfies the gate.** Cores look a BIOS up by file name
+ *   (the table's whole reason for carrying names), so a correct image under a
+ *   name no core asks for is invisible to it. The launch is blocked and the
+ *   file is listed in {@link LaunchBiosCoverage.misnamed}, whose remedy is the
+ *   BIOS panel's existing *Fix name* (§10.6) — not an import.
+ * - **A subfolder copy satisfies the gate, with a warning.** `--appendconfig`
+ *   points `system_directory` at the BIOS folder itself (§11.4), and most cores
+ *   read there — but some read a subfolder of it (Flycast's `dc/`), and the
+ *   table does not record which core reads where. Blocking a copy the core may
+ *   well find would be a false gap, which is worse than a missed one; so it
+ *   counts, and is listed in {@link LaunchBiosCoverage.unverifiedLocation} for
+ *   the UI to mention. When the table learns each core's location, this is the
+ *   one place that tightens.
+ * - `bad` and `missing` never satisfy anything, exactly as in the view.
+ */
+export interface LaunchBiosCoverage extends BiosCoverage {
+  /** Required BIOS whose only copy is under a name no core looks for. Blocking. */
+  readonly misnamed: readonly BiosCoverageEntry[];
+  /** Required BIOS met only by a copy in a `BIOS/<folder>/` subfolder. Never blocking. */
+  readonly unverifiedLocation: readonly BiosCoverageEntry[];
+}
+
+export function launchCoverageForSystem(
+  system: string,
+  inventory: BiosInventory | undefined,
+): LaunchBiosCoverage {
+  const identified = identifyInventory(inventory);
+  const biosPath = inventory?.biosPath;
+  const located = biosRequirementsForSystem(system).map((requirement) =>
+    resolveLaunchEntry(requirement, identified, biosPath),
+  );
+  const entries = located.map((item) => item.entry);
+  const loadable = (entry: BiosCoverageEntry): boolean => entry.status === 'present';
+  const missingRequired = unmetRequirements(entries, loadable);
+  const unmet = new Set(missingRequired);
+
+  const misnamed: BiosCoverageEntry[] = [];
+  const unverifiedLocation: BiosCoverageEntry[] = [];
+  for (const { entry, inSubfolder } of located) {
+    if (entry.requirement.optional === true) {
+      continue;
+    }
+    const group = entry.requirement.group;
+    const groupMembers =
+      group === undefined ? [entry] : entries.filter((e) => e.requirement.group === group);
+    const groupUnmet = groupMembers.some((member) => unmet.has(member.requirement));
+    if (entry.status === 'misnamed' && groupUnmet) {
+      misnamed.push(entry);
+    }
+    // Flagged only when the subfolder copy is what carries the requirement: a
+    // group with any member at the top of the folder needs no note.
+    const metAtRoot = located.some(
+      (other) =>
+        groupMembers.includes(other.entry) &&
+        other.entry.status === 'present' &&
+        !other.inSubfolder,
+    );
+    if (entry.status === 'present' && inSubfolder && !metAtRoot) {
+      unverifiedLocation.push(entry);
+    }
+  }
+
+  return {
+    system,
+    entries,
+    satisfied: missingRequired.length === 0,
+    missingRequired,
+    misnamed,
+    unverifiedLocation,
+  };
+}
+
+/**
+ * The launch view of one requirement: a correctly named copy at the top of the
+ * BIOS folder beats one in a subfolder beats a misnamed one beats a bad one.
+ */
+function resolveLaunchEntry(
+  requirement: BiosRequirement,
+  identified: readonly IdentifiedBiosFile[],
+  biosPath: string | undefined,
+): { entry: BiosCoverageEntry; inSubfolder: boolean } {
+  const atRoot = (file: IdentifiedBiosFile): boolean =>
+    biosPath === undefined || samePath(directoryOf(file.file.path), biosPath);
+  const named = identified.filter(
+    (file) => file.requirement?.md5 === requirement.md5 && file.state === 'present',
+  );
+  const best = named.find(atRoot) ?? named[0];
+  if (best !== undefined) {
+    return {
+      entry: { requirement, status: 'present', path: best.file.path },
+      inSubfolder: !atRoot(best),
+    };
+  }
+  return { entry: resolveEntry(requirement, identified), inSubfolder: false };
 }
 
 /**
